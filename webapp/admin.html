@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Warlord RP — Админ-панель</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="app.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #050508; color: #e2e8f0; overflow-x: hidden; }
+        .bg-glow { position: fixed; border-radius: 50%; filter: blur(60px); opacity: 0.25; z-index: -1; animation: float 10s ease-in-out infinite; }
+        .bg-glow:nth-child(1) { top: -10%; left: -10%; width: 400px; height: 400px; background: #3b82f6; animation-delay: 0s; }
+        .bg-glow:nth-child(2) { bottom: -10%; right: -10%; width: 500px; height: 500px; background: #8b5cf6; animation-delay: -3s; }
+        .bg-glow:nth-child(3) { top: 40%; left: 50%; width: 300px; height: 300px; background: #ec4899; animation-delay: -6s; }
+        @keyframes float { 0%, 100% { transform: translate(0, 0) scale(1); } 33% { transform: translate(20px, -40px) scale(1.05); } 66% { transform: translate(-15px, 30px) scale(0.95); } }
+        .header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; background: rgba(15,23,42,0.7); border-bottom: 1px solid rgba(255,255,255,0.06); position: sticky; top: 0; z-index: 100; backdrop-filter: blur(10px); }
+        .logo { display: inline-flex; align-items: center; gap: 8px; font-size: 1.5rem; font-weight: 900; background: linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+        .logo-icon { font-size: 2rem; }
+        .btn-logout { padding: 8px 16px; border-radius: 8px; border: none; background: rgba(239,68,68,0.15); color: #f87171; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: all 0.1s; }
+        .btn-logout:hover { background: rgba(239,68,68,0.25); color: #fca5a5; }
+        .container { max-width: 100%; padding: 16px; }
+        .ptitle { font-size: 1.5rem; font-weight: 800; margin-bottom: 20px; background: linear-gradient(90deg, #fff, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .tabs { display: flex; gap: 8px; margin-bottom: 20px; overflow-x: auto; padding-bottom: 8px; }
+        .tab-btn { flex: 0 0 auto; padding: 10px 16px; border: none; border-radius: 8px; background: rgba(15,23,42,0.5); color: #94a3b8; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+        .tab-btn:hover { background: rgba(255,255,255,0.05); color: #cbd5e1; }
+        .tab-btn.active { background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: #fff; box-shadow: 0 4px 15px -5px rgba(59,130,246,0.4); }
+        .card-section { background: rgba(30,41,59,0.6); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+        .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
+        .section-header h2 { font-size: 1.2rem; font-weight: 700; color: #e2e8f0; }
+        .filter-row { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; align-items: center; }
+        .filter-row input[type="text"] { flex: 1; min-width: 180px; padding: 8px 12px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; background: rgba(15,23,42,0.6); color: #e2e8f0; font-size: 0.9rem; outline: none; }
+        .filter-row select { padding: 8px 12px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; background: rgba(15,23,42,0.6); color: #e2e8f0; font-size: 0.9rem; outline: none; cursor: pointer; }
+        .filter-row button { padding: 8px 14px; border-radius: 8px; border: none; background: rgba(59,130,246,0.15); color: #60a5fa; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+        .filter-row button:hover { background: rgba(59,130,246,0.25); }
+        .table-wrap { overflow-x: auto; border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; margin-bottom: 16px; }
+        .countries-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; white-space: nowrap; }
+        .countries-table th, .countries-table td { padding: 10px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.04); white-space: nowrap; }
+        .countries-table th { background: rgba(15,23,42,0.4); font-weight: 600; color: #94a3b8; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.4px; }
+        .countries-table tr:hover { background: rgba(255,255,255,0.02); }
+        .status-chip { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; white-space: nowrap; }
+        .status-chip.status-active { background: rgba(76,175,80,0.2); color: #4ade80; }
+        .status-chip.status-inactive { background: rgba(158,158,158,0.2); color: #94a3b8; }
+        .status-chip.status-afk { background: rgba(255,152,0,0.2); color: #fbbf24; }
+        .status-chip.status-neutral { background: rgba(156,39,176,0.2); color: #f0abfc; }
+        .status-chip.status-not_accepted { background: rgba(244,67,54,0.2); color: #f87171; }
+        .status-chip.status-anreg { background: rgba(96,125,139,0.2); color: #94a3b8; }
+        .btn { width: 100%; padding: 8px 14px; border: none; border-radius: 10px; font-size: 0.875rem; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+        .btn-primary { background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: #fff; box-shadow: 0 6px 18px -5px rgba(59,130,246,0.35); }
+        .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 10px 24px -8px rgba(59,130,246,0.45); }
+        .btn-primary:active { transform: scale(0.985); }
+        .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; filter: grayscale(0.4); }
+        .btn-secondary { background: rgba(15,23,42,0.6); border: 1px solid rgba(255,255,255,0.08); color: #cbd5e1; }
+        .btn-secondary:hover { background: rgba(255,255,255,0.05); }
+        .btn-danger { background: rgba(239,68,68,0.15); color: #f87171; }
+        .btn-danger:hover { background: rgba(239,68,68,0.25); }
+        .btn-sm { padding: 5px 12px; font-size: 0.8rem; }
+        .btn-action { background: rgba(59,130,246,0.2); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); }
+        .btn-action:hover { background: rgba(59,130,246,0.35); color: #bfdbfe; }
+        .empty-state { text-align: center; color: #94a3b8; padding: 30px; font-size: 0.9rem; }
+        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.65); backdrop-filter: blur(8px); z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .modal-overlay.hidden { display: none !important; }
+        .modal { background: rgba(30,41,59,0.95); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; width: 100%; max-width: 520px; max-height: 85vh; overflow-y: auto; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.6); }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 20px 24px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+        .modal-header h3 { font-size: 1.25rem; font-weight: 700; color: #e2e8f0; margin: 0; }
+        .btn-close-modal { background: transparent; border: none; color: #94a3b8; cursor: pointer; padding: 6px; font-size: 1.2rem; }
+        .btn-close-modal:hover { color: #ef4444; }
+        .modal-body { padding: 20px 24px; }
+        .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .modal-col { display: flex; flex-direction: column; gap: 14px; }
+        .modal-footer { display: flex; gap: 10px; padding: 20px 24px; border-top: 1px solid rgba(255,255,255,0.08); justify-content: flex-end; }
+        .save-notice { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(76,175,80,0.95); color: #fff; padding: 10px 24px; border-radius: 30px; font-size: 0.9rem; font-weight: 600; z-index: 2000; box-shadow: 0 10px 30px -10px rgba(76,175,80,0.4); }
+        .save-notice.hidden { display: none !important; }
+        @media (max-width: 640px) { .container { padding: 14px; } .modal-grid { grid-template-columns: 1fr; } .filter-row { flex-direction: column; align-items: stretch; } .section-header { flex-direction: column; align-items: flex-start; gap: 10px; } }
+    </style>
+</head>
+<body onload="initAdminPage()">
+    <div id="app">
+        <div class="bg-glow"></div>
+        <div class="bg-glow"></div>
+        <div class="bg-glow"></div>
+        <header class="header">
+            <div class="logo"><div class="logo-icon">⚔️</div><div class="logo-text">WARLORD<span>RP</span></div></div>
+            <button class="btn-logout" id="btn-logout" onclick="doLogout()">Выйти</button>
+        </header>
+        <main class="container">
+            <div class="ptitle">🛠 Админ-панель</div>
+            <div class="tabs">
+                <button class="tab-btn active" data-tab="countries" onclick="switchAdminTab('countries')">🏴 Страны</button>
+                <button class="tab-btn" data-tab="users" onclick="switchAdminTab('users')">👥 Пользователи</button>
+                <button class="tab-btn" data-tab="requests" onclick="switchAdminTab('requests')">📥 Заявки</button>
+                <button class="tab-btn" data-tab="tops" onclick="switchAdminTab('tops')">🏆 Топы</button>
+            </div>
+
+            <section id="tab-countries" class="tab-panel active">
+                <div class="card-section">
+                    <div class="section-header">
+                        <h2>🏴 Управление странами</h2>
+                        <button class="btn btn-primary" onclick="openCreateCountryModal()">➕ Создать страну</button>
+                    </div>
+                    <div class="filter-row">
+                        <input type="text" id="country-search" placeholder="Поиск по названию..." oninput="renderCountries()">
+                        <select id="country-status-filter" onchange="renderCountries()">
+                            <option value="">Все статусы</option>
+                            <option value="active">Активные</option>
+                            <option value="inactive">Неактивные</option>
+                            <option value="afk">АФК</option>
+                            <option value="neutral">Нейтральные</option>
+                            <option value="not_accepted">Не приняты</option>
+                            <option value="anreg">Анрег</option>
+                        </select>
+                        <button class="btn btn-secondary" onclick="loadCountries()">Обновить</button>
+                    </div>
+                    <div class="table-wrap" id="countries-table-wrap">
+                        <table class="countries-table">
+                            <thead>
+                                <tr><th>Флаг</th><th>Страна</th><th>Население</th><th>Бюджет</th><th>Армия</th><th>Стабильность</th><th>Счастье</th><th>Статус</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="countries-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section id="tab-users" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header"><h2>👥 Пользователи</h2></div>
+                    <div id="users-table-wrap"><p class="empty-state">Загрузка...</p></div>
+                </div>
+            </section>
+
+            <section id="tab-requests" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header"><h2>📥 Заявки на регистрацию</h2></div>
+                    <div id="requests-table-wrap"><p class="empty-state">Загрузка...</p></div>
+                </div>
+            </section>
+
+            <section id="tab-tops" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header"><h2>🏆 Управление топами</h2></div>
+                    <div id="tops-table-wrap"><p class="empty-state">Загрузка...</p></div>
+                </div>
+            </section>
+        </main>
+
+        <div id="modal-edit-country" class="modal-overlay hidden">
+            <div class="modal">
+                <div class="modal-header">
+                    <h3 id="modal-country-title">Редактирование страны</h3>
+                    <button class="btn-close-modal" onclick="closeModal('modal-edit-country')">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="modal-grid">
+                        <div class="modal-col">
+                            <div class="form-group"><label>Название</label><input type="text" id="edit-country-name" placeholder="Название страны"></div>
+                            <div class="form-group"><label>Правитель</label><input type="text" id="edit-country-ruler" placeholder="Правитель"></div>
+                            <div class="form-group"><label>Партия</label><input type="text" id="edit-country-party" placeholder="Партия"></div>
+                            <div class="form-group"><label>Идеология</label><input type="text" id="edit-country-ideology" placeholder="Идеология"></div>
+                            <div class="form-group"><label>Цвет (hex)</label><input type="text" id="edit-country-color" placeholder="#FF0000"></div>
+                            <div class="form-group"><label>Флаг (file_id или URL)</label><input type="text" id="edit-country-flag" placeholder="file_id или https://..."></div>
+                        </div>
+                        <div class="modal-col">
+                            <div class="form-group"><label>Население</label><input type="number" id="edit-country-population" placeholder="0"></div>
+                            <div class="form-group"><label>Бюджет (₽)</label><input type="number" id="edit-country-budget" step="any" placeholder="0"></div>
+                            <div class="form-group"><label>Армия (пехота)</label><input type="number" id="edit-country-army" placeholder="0"></div>
+                            <div class="form-group"><label>Стабильность (%)</label><input type="number" id="edit-country-stability" min="0" max="100" placeholder="0"></div>
+                            <div class="form-group"><label>Счастье (%)</label><input type="number" id="edit-country-happiness" min="0" max="100" placeholder="0"></div>
+                            <div class="form-group"><label>Налоги</label><input type="text" id="edit-country-tax" placeholder="Средний"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" onclick="closeModal('modal-edit-country')">❌ Закрыть</button>
+                    <button class="btn btn-danger" onclick="deleteCurrentCountry()">🗑 Удалить страну</button>
+                    <button class="btn btn-primary" onclick="saveCountryEdits()">💾 Сохранить</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="modal-create-country" class="modal-overlay hidden">
+            <div class="modal">
+                <div class="modal-header"><h3>➕ Создать страну</h3><button class="btn-close-modal" onclick="closeModal('modal-create-country')">✕</button></div>
+                <div class="modal-body">
+                    <div class="form-group"><label>Название</label><input type="text" id="create-country-name" placeholder="Название страны"></div>
+                    <div class="form-group"><label>Правитель</label><input type="text" id="create-country-ruler" placeholder="Правитель"></div>
+                    <div class="form-group"><label>Население</label><input type="number" id="create-country-population" value="1000"></div>
+                    <div class="form-group"><label>Бюджет (₽)</label><input type="number" id="create-country-budget" value="10000"></div>
+                    <div class="form-group"><label>Армия</label><input type="number" id="create-country-army" value="100"></div>
+                    <div class="form-group"><label>Стабильность (%)</label><input type="number" id="create-country-stability" value="70" min="0" max="100"></div>
+                    <div class="form-group"><label>Счастье (%)</label><input type="number" id="create-country-happiness" value="50" min="0" max="100"></div>
+                    <div class="form-group"><label>Статус</label><select id="create-country-status"><option value="active">Активный</option><option value="inactive">Неактивный</option><option value="afk">АФК</option></select></div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" onclick="closeModal('modal-create-country')">❌ Закрыть</button>
+                    <button class="btn btn-primary" onclick="createCountry()">💾 Создать</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="modal-create-top" class="modal-overlay hidden">
+            <div class="modal">
+                <div class="modal-header"><h3>➕ Создать топ</h3><button class="btn-close-modal" onclick="closeModal('modal-create-top')">✕</button></div>
+                <div class="modal-body">
+                    <div class="form-group"><label>Название топа</label><input type="text" id="create-top-name" placeholder="Например: Топ населения"></div>
+                    <div class="form-group"><label>Поле для сортировки</label><select id="create-top-field"><option value="population">Население</option><option value="budget">Бюджет</option><option value="army_infantry">Армия (пехота)</option><option value="stability">Стабильность</option><option value="happiness">Счастье</option><option value="war_support">Поддержка войны</option></select></div>
+                    <div class="form-group"><label>Порядок сортировки</label><select id="create-top-order"><option value="desc">По убыванию</option><option value="asc">По возрастанию</option></select></div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" onclick="closeModal('modal-create-top')">❌ Закрыть</button>
+                    <button class="btn btn-primary" onclick="createTop()">💾 Создать топ</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="save-notice" class="save-notice hidden">✅ Сохранено</div>
+    </div>
+    <script>
+        window.onerror = function(msg, url, line) {
+            console.error("Ошибка JS: ", msg, " строка: ", line);
+            alert("Ошибка JS: " + msg);
+            return true;
+        };
+        var APP_BASE = window.location.origin;
+        console.log("ADMIN PAGE LOADED, APP_BASE=" + APP_BASE);
+        var currentEditingCountry = null;
+        var ADMIN_CACHE = { countries: null, users: null, requests: null, tops: null };
+        function escapeHtml(str) { return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+        var esc = escapeHtml;
+        function showMsg(elId, text, type) { var el = document.getElementById(elId); if(!el) return; el.textContent = text; el.className = "msg " + (type||"error"); }
+        function setTokenCookie(token) { var d = new Date(); d.setTime(d.getTime()+7*24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
+        async function api(path,method,body){
+            var opts={ method:method, headers:{ "Content-Type":"application/json" }, credentials:"include" };
+            if(body) opts.body=JSON.stringify(body);
+            var resp=await fetch(APP_BASE+path,opts);
+            var data=await resp.json().catch(()=>({}));
+            if(!resp.ok) throw new Error(data.detail||"Ошибка запроса");
+            return data;
+        }
+        async function apiGetCountries() { return api("/api/countries","GET"); }
+        async function apiGetRegRequests() { return api("/api/admin/registration_requests","GET"); }
+        async function apiGetUsers() { return api("/api/admin/users","GET"); }
+        async function apiGetTops() { return api("/api/admin/tops","GET"); }
+        async function apiUpdateCountry(name, updates) { return api("/api/admin/country/" + encodeURIComponent(name),"PUT",{updates:updates}); }
+        async function apiDeleteCountry(name) { return api("/api/admin/country/" + encodeURIComponent(name)+"/delete","POST"); }
+        async function apiCreateCountry(data) { return api("/api/admin/country/create","POST",data); }
+        async function apiRenameCountry(name,newName) { return api("/api/admin/country/" + encodeURIComponent(name)+"/rename","POST",{new_name:newName}); }
+        async function apiSetCountryStatus(name,status) { return api("/api/admin/country/" + encodeURIComponent(name)+"/status","POST",{status:status}); }
+        async function apiMergeCountries(c1,c2,newName) { return api("/api/admin/country/merge","POST",{country1_name:c1,country2_name:c2,new_name:newName}); }
+        async function apiCreateTop(data) { return api("/api/admin/top/create","POST",data); }
+        async function apiEditTop(topId, body) { return api("/api/admin/top/"+topId+"/edit","POST",body); }
+        async function apiDeleteTop(topId) { return api("/api/admin/top/"+topId+"/delete","POST"); }
+        async function apiGetTopEntries(topId) { return api("/api/admin/top/"+topId+"/entries","GET"); }
+        async function apiDeleteUser(userId) { return api("/api/admin/users/"+userId+"/delete","POST"); }
+        function switchAdminTab(tabName) {
+            document.querySelectorAll('.tab-btn').forEach(function(b){ b.classList.remove('active'); });
+            document.querySelectorAll('.tab-panel').forEach(function(p){ p.classList.add('inactive'); p.classList.remove('active'); });
+            var btn = document.querySelector('[data-tab="'+tabName+'"]');
+            var panel = document.getElementById('tab-'+tabName);
+            if(btn) btn.classList.add('active');
+            if(panel){ panel.classList.remove('inactive'); panel.classList.add('active'); }
+            if(tabName==='countries') loadCountries();
+            if(tabName==='users') loadUsers();
+            if(tabName==='requests') loadRequests();
+            if(tabName==='tops') loadTops();
+        }
+        async function loadCountries() {
+            try {
+                var cached = ADMIN_CACHE.countries;
+                if (cached) { renderCountries(cached); }
+                var data = await apiGetCountries();
+                window.allCountries = data.countries || [];
+                ADMIN_CACHE.countries = window.allCountries;
+                renderCountries(window.allCountries);
+            } catch(err) {
+                console.error('Ошибка загрузки стран:', err);
+                document.getElementById('countries-table-body').innerHTML = '<tr><td colspan="9">Ошибка: '+err.message+'</td></tr>';
+            }
+        }
+        function renderCountries(countries) {
+            var search = document.getElementById('country-search').value.toLowerCase();
+            var statusFilter = document.getElementById('country-status-filter').value;
+            var filtered = countries.filter(function(c){ return (c.name||'').toLowerCase().includes(search) && (!statusFilter || c.status===statusFilter); });
+            var tbody = document.getElementById('countries-table-body');
+            tbody.innerHTML = filtered.map(function(c){
+                return '<tr>'+
+                    '<td>'+(c.flag_file_id?'🏁':'🏳️')+'</td>'+
+                    '<td><strong>'+escapeHtml(c.name)+'</strong></td>'+
+                    '<td>'+(c.population||0).toLocaleString()+'</td>'+
+                    '<td>'+(c.budget||0).toLocaleString()+' ₽</td>'+
+                    '<td>'+(c.army_infantry||0).toLocaleString()+'</td>'+
+                    '<td>'+(c.stability||0).toFixed(1)+'%</td>'+
+                    '<td>'+(c.happiness||0).toFixed(1)+'%</td>'+
+                    '<td><span class="status-chip status-'+c.status+'">'+c.status+'</span></td>'+
+                    '<td>'+
+                    '<button class="btn btn-sm btn-action" onclick="openEditCountryModal(\''+escapeHtml(c.name)+'\')">✏️ Ред.</button> '+
+                    '<button class="btn btn-sm btn-danger" onclick="deleteCountryConfirm(\''+escapeHtml(c.name)+'\')">🗑</button>'+
+                    '</td></tr>';
+            }).join('');
+        }
+        async function openEditCountryModal(countryName) {
+            try {
+                var country = await api("/api/country/"+encodeURIComponent(countryName),"GET");
+                currentEditingCountry = country.name;
+                document.getElementById('modal-country-title').textContent = 'Редактирование: '+country.name;
+                document.getElementById('edit-country-name').value = country.name||'';
+                document.getElementById('edit-country-ruler').value = country.ruler||'';
+                document.getElementById('edit-country-party').value = country.party||'';
+                document.getElementById('edit-country-ideology').value = country.ideology||'';
+                document.getElementById('edit-country-color').value = country.color||'';
+                document.getElementById('edit-country-flag').value = country.flag_file_id||'';
+                document.getElementById('edit-country-population').value = country.population||0;
+                document.getElementById('edit-country-budget').value = country.budget||0;
+                document.getElementById('edit-country-army').value = country.army_infantry||0;
+                document.getElementById('edit-country-stability').value = country.stability||0;
+                document.getElementById('edit-country-happiness').value = country.happiness||0;
+                document.getElementById('edit-country-tax').value = country.tax_level||'';
+                document.getElementById('modal-edit-country').classList.remove('hidden');
+            } catch(err){ alert('Ошибка загрузки страны: '+err.message); }
+        }
+        function closeModal(modalId){ document.getElementById(modalId).classList.add('hidden'); currentEditingCountry = null; }
+        async function saveCountryEdits() {
+            if(!window.currentEditingCountry) return;
+            var name = window.currentEditingCountry;
+            var updates = {
+                population: document.getElementById('edit-country-population').value,
+                budget: document.getElementById('edit-country-budget').value,
+                army_infantry: document.getElementById('edit-country-army').value,
+                stability: document.getElementById('edit-country-stability').value,
+                happiness: document.getElementById('edit-country-happiness').value,
+                tax_level: document.getElementById('edit-country-tax').value,
+                ruler: document.getElementById('edit-country-ruler').value,
+                party: document.getElementById('edit-country-party').value,
+                ideology: document.getElementById('edit-country-ideology').value,
+                color: document.getElementById('edit-country-color').value,
+                flag_file_id: document.getElementById('edit-country-flag').value
+            };
+            try {
+                await apiUpdateCountry(name, updates);
+                var notice = document.getElementById('save-notice'); notice.classList.remove('hidden'); setTimeout(function(){ notice.classList.add('hidden'); }, 2000);
+                closeModal('modal-edit-country');
+                await loadCountries();
+            } catch(err){ alert('Ошибка сохранения: '+err.message); }
+        }
+        async function deleteCountryConfirm(name) {
+            if(!confirm('Удалить страну "'+name+'"? Это необратимо.')) return;
+            try { await apiDeleteCountry(name); await loadCountries(); } catch(err){ alert('Ошибка удаления: '+err.message); }
+        }
+        async function deleteCurrentCountry(){ if(!window.currentEditingCountry) return; await deleteCountryConfirm(window.currentEditingCountry); }
+        async function createCountry() {
+            var data = { name: document.getElementById('create-country-name').value.trim(), ruler: document.getElementById('create-country-ruler').value.trim(), population: parseInt(document.getElementById('create-country-population').value)||0, budget: parseFloat(document.getElementById('create-country-budget').value)||0, army_infantry: parseInt(document.getElementById('create-country-army').value)||0, stability: parseFloat(document.getElementById('create-country-stability').value)||70, happiness: parseFloat(document.getElementById('create-country-happiness').value)||50, status: document.getElementById('create-country-status').value };
+            if(!data.name){ alert('Введите название страны'); return; }
+            try { await apiCreateCountry(data); closeModal('modal-create-country'); await loadCountries(); } catch(err){ alert('Ошибка создания: '+err.message); }
+        }
+        async function loadUsers() {
+            if (ADMIN_CACHE.users) { renderUsers(ADMIN_CACHE.users); return; }
+            try {
+                var data = await apiGetUsers();
+                ADMIN_CACHE.users = data || [];
+                renderUsers(ADMIN_CACHE.users);
+            } catch(err) {
+                console.error('Ошибка загрузки пользователей:', err);
+                document.getElementById('users-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+err.message+'</p>';
+            }
+        }
+        function renderUsers(users) {
+            var wrap = document.getElementById('users-table-wrap');
+            if(!users||users.length===0){ wrap.innerHTML='<p class="empty-state">Пользователи не найдены</p>'; return; }
+            wrap.innerHTML='<table class="countries-table"><thead><tr><th>ID</th><th>Telegram ID</th><th>Username</th><th>Страна</th><th>Роль</th><th>Статус</th><th>Действия</th></tr></thead><tbody>'+
+            users.map(function(u){
+                return '<tr>'+
+                    '<td>'+u.id+'</td>'+
+                    '<td>'+u.telegram_id+'</td>'+
+                    '<td>'+escapeHtml(u.telegram_username||'—')+'</td>'+
+                    '<td>'+escapeHtml(u.country_name||'—')+'</td>'+
+                    '<td><span class="status-chip '+(u.role==='admin'?'status-active':'')+'">'+u.role+'</span></td>'+
+                    '<td><span class="status-chip '+(u.is_confirmed?'status-active':'status-afk')+'">'+(u.is_confirmed?'Подтверждён':'Ожидает')+'</span></td>'+
+                    '<td><button class="btn btn-sm btn-action" onclick="makeAdminUser('+u.id+')">'+(u.role==='admin'?'Снять админа':'Сделать админом')+'</button> '+
+                    '<button class="btn btn-sm btn-danger" onclick="deleteUser('+u.id+')">Удалить</button></td>'+
+                    '</tr>';
+            }).join('')+'</tbody></table>';
+        }
+        async function makeAdminUser(userId){ try { await api("/api/admin/users/"+userId+"/make_admin","POST"); await loadUsers(); } catch(err){ alert('Ошибка: '+err.message); } }
+        async function deleteUser(userId){ if(!confirm('Удалить пользователя? Это необратимо.')) return; try { await api("/api/admin/users/"+userId+"/delete","POST"); await loadUsers(); } catch(err){ alert('Ошибка: '+err.message); } }
+        async function loadRequests() {
+            if (ADMIN_CACHE.requests) { renderRequests(ADMIN_CACHE.requests); return; }
+            try {
+                var data = await apiGetRegRequests();
+                ADMIN_CACHE.requests = data || [];
+                renderRequests(ADMIN_CACHE.requests);
+            } catch(err) {
+                console.error('Ошибка загрузки заявок:', err);
+                document.getElementById('requests-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+err.message+'</p>';
+            }
+        }
+        function renderRequests(requests) {
+            var wrap = document.getElementById('requests-table-wrap');
+            if(!requests||requests.length===0){ wrap.innerHTML='<p class="empty-state">Заявок нет</p>'; return; }
+            wrap.innerHTML='<table class="countries-table"><thead><tr><th>ID</th><th>Telegram ID</th><th>Username</th><th>Страна</th><th>Дата</th><th>Действия</th></tr></tbody>'+
+            requests.map(function(r){
+                return '<tr>'+
+                    '<td>'+r.id+'</td>'+
+                    '<td>'+r.telegram_id+'</td>'+
+                    '<td>'+escapeHtml(r.telegram_username||'—')+'</td>'+
+                    '<td>'+escapeHtml(r.country_name)+'</td>'+
+                    '<td>'+(r.created_at?r.created_at.substring(0,16):'—')+'</td>'+
+                    '<td>'+
+                    '<button class="btn btn-sm btn-action" onclick="approveRequest('+r.id+')">✅ Принять</button> '+
+                    '<button class="btn btn-sm btn-danger" onclick="rejectRequest('+r.id+')">❌ Отклонить</button>'+
+                    '</td></tr>';
+            }).join('')+'</tbody></table>';
+        }
+        async function approveRequest(requestId){
+            var cn = prompt('Введите название страны для прикрепления пользователя:');
+            if(!cn) return;
+            try { await api("/api/admin/approve_registration/"+requestId,"POST",{country_name:cn}); await loadRequests(); } catch(err){ alert('Ошибка: '+err.message); }
+        }
+        async function rejectRequest(requestId){
+            if(!confirm('Отклонить заявку?')) return;
+            try { await api("/api/admin/reject_registration/"+requestId,"POST"); await loadRequests(); } catch(err){ alert('Ошибка: '+err.message); }
+        }
+        async function loadTops() {
+            if (ADMIN_CACHE.tops) { renderTops(ADMIN_CACHE.tops); return; }
+            try {
+                var data = await apiGetTops();
+                ADMIN_CACHE.tops = data || [];
+                renderTops(ADMIN_CACHE.tops);
+            } catch(err) {
+                console.error('Ошибка загрузки топов:', err);
+                document.getElementById('tops-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+err.message+'</p>';
+            }
+        }
+        function renderTops(tops) {
+            var wrap = document.getElementById('tops-table-wrap');
+            if(!tops||tops.length===0){ wrap.innerHTML='<p class="empty-state">Топы не найдены</p>'; return; }
+            wrap.innerHTML='<table class="countries-table"><thead><tr><th>#</th><th>Топ</th><th>Поле</th><th>Порядок</th><th>Записей</th><th>Действия</th></tr></thead><tbody>'+
+            tops.map(function(top,i){
+                return '<tr>'+
+                    '<td>'+(i+1)+'</td>'+
+                    '<td><strong>'+escapeHtml(top.name)+'</strong></td>'+
+                    '<td>'+esc(top.field)+'</td>'+
+                    '<td>'+top.order_type+'</td>'+
+                    '<td>'+(top.items?top.items.length:0)+'</td>'+
+                    '<td>'+
+                    '<button class="btn btn-sm btn-action" onclick="viewTopEntries('+top.id+')">📋 Записи</button> '+
+                    '<button class="btn btn-sm btn-action" onclick="editTop('+top.id+')">✏️ Ред.</button> '+
+                    '<button class="btn btn-sm btn-danger" onclick="deleteTop('+top.id+')">🗑</button>'+
+                    '</td></tr>';
+            }).join('')+'</tbody></table>';
+        }
+        async function viewTopEntries(topId){
+            try {
+                var entries = await apiGetTopEntries(topId);
+                var topName='';
+                for(var i=0;i<(ADMIN_CACHE.tops||[]).length;i++){ if(ADMIN_CACHE.tops[i].id===topId){ topName=ADMIN_CACHE.tops[i].name; break; } }
+                var entriesStr=(entries||[]).map(function(e,idx){ return (idx+1)+'. '+esc(e.name||e.country_name||'—')+': '+(e.value!==undefined?e.value:e.score); }).join('\n');
+                alert(esc(topName)+'\n\n'+entriesStr);
+            } catch(err){ alert('Ошибка загрузки записей топа: '+err.message); }
+        }
+        async function editTop(topId){
+            var newName=prompt('Введите новое название топа:');
+            if(!newName) return;
+            try { await apiEditTop(topId,{name:newName}); await loadTops(); } catch(err){ alert('Ошибка: '+err.message); }
+        }
+        async function deleteTop(topId){
+            if(!confirm('Удалить этот топ?')) return;
+            try { await apiDeleteTop(topId); await loadTops(); } catch(err){ alert('Ошибка: '+err.message); }
+        }
+        async function openCreateTopModal(){ document.getElementById('modal-create-top').classList.remove('hidden'); }
+        async function createTop(){
+            var name=document.getElementById('create-top-name').value.trim();
+            var field=document.getElementById('create-top-field').value;
+            var order_type=document.getElementById('create-top-order').value;
+            if(!name){ alert('Введите название топа'); return; }
+            try { await apiCreateTop({name:name,field:field,order_type:order_type}); closeModal('modal-create-top'); await loadTops(); } catch(err){ alert('Ошибка создания топа: '+err.message); }
+        }
+        async function doLogout(){
+            try { await api("/api/logout","POST"); } catch(e){}
+            document.cookie="session_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+            window.location.href="/";
+        }
+        function initAdminPage(){ loadCountries(); }
+    </script>
+</body>
+</html>

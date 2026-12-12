@@ -1,0 +1,132 @@
+"""
+Конфигурация бота WARLORD RP (Вердер - судья).
+Все переменные берутся из окружения (.env), с разумными значениями по умолчанию.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+# =====================================================================
+# БОТ
+# =====================================================================
+BOT_TOKEN: str = os.getenv("BOT_TOKEN", "")
+ADMIN_ID: int = int(os.getenv("ADMIN_ID", "0") or "0")
+WEBAPP_URL: str = os.getenv("WEBAPP_URL", "")
+WARLORD_WAR_BOT_TOKEN: str = os.getenv("WARLORD_WAR_BOT_TOKEN", "")
+WARLORD_ADMIN_PASSWORD: str = os.getenv("WARLORD_ADMIN_PASSWORD", "larpim333666999")
+
+# =====================================================================
+# БАЗА ДАННЫХ
+# =====================================================================
+DATABASE_PATH: str = str(DATA_DIR / "warlord.sqlite3")
+
+# =====================================================================
+# ТЕЛЕГРАМ КАНАЛ
+# =====================================================================
+TARGET_CHAT_ID: int = int(os.getenv("TARGET_CHAT_ID", "0") or "0")
+TARGET_TOPIC_ID: int = int(os.getenv("TARGET_TOPIC_ID", "0") or "0")
+
+# =====================================================================
+# АИ (DeepSeek)
+# =====================================================================
+DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
+DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+
+# =====================================================================
+# ТАЙМЕРЫ
+# =====================================================================
+# Время ожидания ответа защитника (секунды)
+DEFENDER_RESPONSE_TIMEOUT_HOURS: int = 24
+
+# =====================================================================
+# ФОРМУЛЫ БОЯ
+# =====================================================================
+# Бонусы тактик (множитель к силе)
+TACTIC_BONUSES: dict[str, float] = {
+    "оборона": 0.20,
+    "наступление": 0.10,
+    "фланг": 0.15,
+    "засада": 0.15,
+    "рекон scatter": 0.10,
+    "морская блокада": 0.05,
+}
+
+# Коэффициент потерь (доля от силы противника)
+LOSS_COEFFICIENT: float = 0.30
+
+# =====================================================================
+# Рост населения
+# =====================================================================
+POPULATION_GROWTH_RATE: float = 0.02
+POPULATION_GROWTH_MIN: int = 1
+POPULATION_GROWTH_MAX: int = 50
+POPULATION_STAGNATION_DAYS: int = 3
+
+# =====================================================================
+# Инфраструктура (вместимость)
+# =====================================================================
+INFRA_CITY: int = 120
+INFRA_PGT: int = 90
+INFRA_SETTLEMENT: int = 70
+INFRA_VILLAGE: int = 50
+INFRA_HOSPITAL: int = 10
+INFRA_SCHOOL: int = 5
+
+# =====================================================================
+# Планировщик
+# =====================================================================
+SCHEDULER_INTERVAL_HOURS: float = 2.0
+
+# =====================================================================
+# Планировщик
+# =====================================================================
+SCHEDULER_INTERVAL_HOURS: float = 2.0
+
+# =====================================================================
+# Белый список полей для ручного редактирования
+# =====================================================================
+EDITABLE_NUMERIC_FIELDS: tuple[str, ...] = (
+    "population", "budget", "army_infantry", "stability", "war_support", "happiness",
+)
+EDITABLE_TEXT_FIELDS: tuple[str, ...] = (
+    "tax_level", "ruler", "party", "ideology", "color",
+)
+EDITABLE_JSON_FIELDS: tuple[str, ...] = (
+    "flag_file_id",
+)
+ALL_EDITABLE_FIELDS: tuple[str, ...] = EDITABLE_NUMERIC_FIELDS + EDITABLE_TEXT_FIELDS + EDITABLE_JSON_FIELDS
+
+ALL_EDITABLE_FIELDS: tuple[str, ...] = EDITABLE_NUMERIC_FIELDS + EDITABLE_TEXT_FIELDS + EDITABLE_JSON_FIELDS
+
+# =====================================================================
+# Статусы стран
+# =====================================================================
+ACTIVITY_STATUSES: tuple[str, ...] = (
+    "active", "inactive", "afk", "neutral", "data_error", "not_accepted"
+)
+FROZEN_STATUSES: tuple[str, ...] = (
+    "inactive", "afk", "neutral", "anreg", "unreg",
+    "not_registered", "not_accepted", "data_error",
+)
+UNPUBLISHABLE_STATUSES: tuple[str, ...] = ("neutral", "data_error")
+STATUS_BANNERED: tuple[str, ...] = (
+    "not_accepted", "not_registered", "unreg", "anreg",
+    "inactive", "afk",
+)
+
+# Логгер
+import logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+log = logging.getLogger("warlord")

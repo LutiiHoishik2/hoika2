@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Warlord RP — Война начинается здесь</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card: #1e293b;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --danger: #f87171;
+            --success: #4ade80;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body {
+            height: 100%;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            overflow-x: hidden;
+        }
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle at 20% 30%, rgba(59,130,246,0.15), transparent 50%),
+                        radial-gradient(circle at 80% 70%, rgba(139,92,246,0.15), transparent 50%);
+            z-index: -1;
+        }
+        header {
+            text-align: center;
+            padding: 60px 0 30px;
+        }
+        .logo {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 2rem;
+            font-weight: 900;
+            letter-spacing: -0.5px;
+            background: linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            filter: drop-shadow(0 0 20px rgba(59,130,246,0.35));
+            animation: glow-pulse 3s ease-in-out infinite;
+        }
+        .logo-icon { font-size: 2.4rem; }
+        @keyframes glow-pulse {
+            0%, 100% { filter: drop-shadow(0 0 15px rgba(59,130,246,0.35)); }
+            50% { filter: drop-shadow(0 0 30px rgba(59,130,246,0.6)); }
+        }
+        .container {
+            max-width: 480px;
+            margin: 0 auto;
+            padding: 0 20px;
+            position: relative;
+            z-index: 10;
+        }
+        .main-btns {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 100px;
+            margin-left: -25px;
+            margin-bottom: 30px;
+        }
+        .btn-main {
+            width: 100%;
+            padding: 20px 24px;
+            border: none;
+            border-radius: 14px;
+            font-size: 1.15rem;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.2s;
+            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            color: #ffffff;
+            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.35);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .btn-main:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(59, 130, 246, 0.45);
+            background: linear-gradient(135deg, #4facfe, #2563eb);
+        }
+        .btn-main:active {
+            transform: scale(0.97);
+        }
+        .btn-main-login::before { content: "🔑 "; }
+        .btn-main-register::before { content: "📝 "; }
+        .btn-main-admin::before { content: "🛡 "; }
+
+        /* Модальные окна */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.65);
+            backdrop-filter: blur(8px);
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            display: none;
+        }
+        .modal-overlay.active { display: flex; }
+        .modal {
+            background: rgba(30,41,59,0.95);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 520px;
+            max-height: 85vh;
+            overflow-y: auto;
+            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.6);
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 24px;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+        }
+        .modal-header h3 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #e2e8f0;
+            margin: 0;
+        }
+        .btn-close-modal {
+            background: transparent;
+            border: none;
+            color: #94a3b8;
+            cursor: pointer;
+            padding: 6px;
+            font-size: 1.2rem;
+        }
+        .btn-close-modal:hover { color: #ef4444; }
+        .modal-body { padding: 20px 24px; }
+
+        /* Поля ввода */
+        .form-group { margin-bottom: 18px; }
+        .form-group label {
+            display: block;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--muted);
+            margin-bottom: 8px;
+        }
+        .form-group input,
+        .form-group select {
+            width: 100%;
+            padding: 14px 16px;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 12px;
+            background: rgba(15,23,42,0.6);
+            color: var(--text);
+            font-size: 1rem;
+            outline: none;
+            transition: all 0.2s;
+        }
+        .form-group input:focus,
+        .form-group select:focus {
+            border-color: var(--accent);
+            background: rgba(15,23,42,0.7);
+        }
+
+        /* Кнопки внутри модальных окон — красивые, как на главном */
+        .btn {
+            width: 100%;
+            padding: 14px 20px;
+            border: none;
+            border-radius: 10px;
+            font-size: 1rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(59,130,246,0.35);
+        }
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 18px rgba(59,130,246,0.45);
+            background: linear-gradient(135deg, #4facfe, #2563eb);
+        }
+        .btn-primary:active { transform: scale(0.97); }
+        .btn-primary:disabled {
+            background: var(--muted);
+            cursor: not-allowed;
+            filter: grayscale(0.4);
+        }
+        .btn-secondary {
+            background: rgba(15,23,42,0.6);
+            border: 1px solid rgba(255,255,255,0.08);
+            color: #cbd5e1;
+        }
+        .btn-secondary:hover { background: rgba(255,255,255,0.05); }
+
+        .msg {
+            margin-top: 16px;
+            font-size: 0.875rem;
+            text-align: center;
+            min-height: 20px;
+        }
+        .msg.error { color: var(--danger); }
+        .msg.success { color: var(--success); }
+
+        .captcha-box {
+            background: rgba(15,23,42,0.45);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 10px;
+            padding: 12px;
+            margin-bottom: 16px;
+        }
+        .captcha-q {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text);
+            margin-bottom: 8px;
+            font-family: monospace;
+        }
+        .captcha-inp {
+            width: 100%;
+            padding: 11px 14px;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 8px;
+            background: rgba(15,23,42,0.6);
+            color: var(--text);
+            font-size: 0.9rem;
+            outline: none;
+        }
+        .captcha-inp:focus { border-color: var(--accent); background: rgba(15,23,42,0.7); }
+        .captcha-refresh {
+            margin-top: 6px;
+            cursor: pointer;
+            color: var(--accent);
+            font-size: 0.82rem;
+        }
+        .captcha-refresh:hover { text-decoration: underline; }
+
+        .footer {
+            text-align: center;
+            padding: 40px;
+            color: var(--muted);
+            font-size: 0.875rem;
+        }
+        .footer-line {
+            width: 100%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
+            margin-bottom: 16px;
+        }
+        @media (max-width: 480px) {
+            .container { padding: 0 16px; }
+            header { padding: 40px 0 24px; }
+            .logo { font-size: 1.6rem; }
+            .main-btns { gap: 10px; margin-bottom: 25px; }
+            .btn-main { padding: 14px 20px; font-size: 0.95rem; }
+            .modal { width: 90%; max-width: 420px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <header class="header">
+            <div class="logo"><div class="logo-icon">⚔️</div><div class="logo-text">WARLORD<span>RP</span></div></div>
+        </header>
+        <main class="container">
+            <div class="main-btns">
+                <button class="btn btn-main btn-main-login" id="btn-main-login">🔑 Вход</button>
+                <button class="btn btn-main btn-main-register" id="btn-main-register">📝 Регистрация</button>
+                <button class="btn btn-main btn-main-admin" id="btn-main-admin">🛡 Вход админа</button>
+            </div>
+        </main>
+
+        <!-- Модалка входа -->
+        <div class="modal-overlay" id="modal-login">
+            <div class="modal">
+                <div class="modal-header">
+                    <h3>🔑 Вход</h3>
+                    <button class="btn-close-modal" onclick="closeAllModals()">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group"><label>Telegram ID или @username</label><input type="text" id="login-login" placeholder="123456789 или @username"></div>
+                    <div class="form-group"><label>Пароль</label><input type="password" id="login-password" placeholder="Введите пароль"></div>
+                    <div class="captcha-box">
+                        <div class="captcha-q" id="login-captcha-q">2 + 3 = ?</div>
+                        <input type="text" id="login-captcha-input" placeholder="Ответ" maxlength="2">
+                        <div class="captcha-refresh" onclick="refreshCaptcha('login')">Обновить</div>
+                    </div>
+                    <button class="btn btn-primary" id="btn-login-submit">Войти</button>
+                    <div id="msg-login" class="msg"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Модалка регистрации -->
+        <div class="modal-overlay" id="modal-register">
+            <div class="modal">
+                <div class="modal-header">
+                    <h3>📝 Регистрация</h3>
+                    <button class="btn-close-modal" onclick="closeAllModals()">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group"><label>Telegram ID или @username</label><input type="text" id="reg-login" placeholder="123456789 или @username"></div>
+                    <div class="form-group"><label>Пароль (мин. 6 символов)</label><input type="password" id="reg-password" placeholder="Придумайте пароль"></div>
+                    <div class="form-group"><label>Повторите пароль</label><input type="password" id="reg-password-confirm" placeholder="Повторите пароль"></div>
+                    <div class="form-group"><label>Страна</label><select id="reg-country"></select></div>
+                    <div class="captcha-box">
+                        <div class="captcha-q" id="reg-captcha-q">2 + 3 = ?</div>
+                        <input type="text" id="reg-captcha-input" placeholder="Ответ" maxlength="2">
+                        <div class="captcha-refresh" onclick="refreshCaptcha('register')">Обновить</div>
+                    </div>
+                    <button class="btn btn-primary" id="btn-register-submit">Зарегистрироваться</button>
+                    <div id="msg-register" class="msg"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Модалка админа -->
+        <div class="modal-overlay" id="modal-admin">
+            <div class="modal">
+                <div class="modal-header">
+                    <h3>🛡 Вход админа</h3>
+                    <button class="btn-close-modal" onclick="closeAllModals()">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group"><label>Пароль администратора</label><input type="password" id="admin-password" placeholder="Введите пароль"></div>
+                    <div class="captcha-box" id="admin-captcha-box" style="display:none;">
+                        <div class="captcha-q" id="admin-captcha-q">2 + 3 = ?</div>
+                        <input type="text" id="admin-captcha-input" placeholder="Ответ" maxlength="2">
+                        <div class="captcha-refresh" onclick="refreshCaptcha('admin')">Обновить</div>
+                    </div>
+                    <button class="btn btn-primary" id="btn-admin-submit">Войти как админа</button>
+                    <div id="msg-admin" class="msg"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer"><div class="footer-line"></div><div class="footer-text">WARLORD RP Web App &nbsp;·&nbsp; Вход через Telegram Web App</div></footer>
+
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

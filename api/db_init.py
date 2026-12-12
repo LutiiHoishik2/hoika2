@@ -1,0 +1,158 @@
+"""
+Инициализация таблиц БД для веб-приложения WARLORD RP.
+Вызывается при старте API.
+"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+
+from bot.config import DATABASE_PATH
+
+_SQL = [
+    # Пользователи (регистрация через анкету)
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telegram_id INTEGER UNIQUE,
+        telegram_username TEXT,
+        password_hash TEXT NOT NULL,
+        role TEXT DEFAULT 'player',
+        country_name TEXT,
+        is_confirmed INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL,
+        last_login TEXT
+    )
+    """,
+    # Сессии (JWT в куках, просто храним токен)
+    """
+    CREATE TABLE IF NOT EXISTS sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        token TEXT UNIQUE NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+    """,
+    # Заявки на регистрацию (ожидают подтверждения админом)
+    """
+    CREATE TABLE IF NOT EXISTS registration_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telegram_id INTEGER NOT NULL,
+        telegram_username TEXT,
+        country_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        status TEXT DEFAULT 'pending'
+    )
+    """,
+    # Кастомные топы
+    """
+    CREATE TABLE IF NOT EXISTS top_tables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        field TEXT NOT NULL,
+        order_type TEXT DEFAULT 'desc',
+        created_at TEXT NOT NULL
+    )
+    """,
+    # Страны
+    """
+    CREATE TABLE IF NOT EXISTS countries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        population INTEGER DEFAULT 0,
+        population_capacity INTEGER DEFAULT 0,
+        budget INTEGER DEFAULT 0,
+        income_daily INTEGER DEFAULT 0,
+        expenses_daily INTEGER DEFAULT 0,
+        army_infantry INTEGER DEFAULT 0,
+        army_light_vehicles INTEGER DEFAULT 0,
+        army_heavy_wheeled INTEGER DEFAULT 0,
+        army_artillery INTEGER DEFAULT 0,
+        army_drones INTEGER DEFAULT 0,
+        army_navy INTEGER DEFAULT 0,
+        stability REAL DEFAULT 70,
+        happiness REAL DEFAULT 50,
+        war_support REAL DEFAULT 50,
+        tax_level TEXT DEFAULT 'Средний',
+        ruler TEXT DEFAULT '',
+        party TEXT DEFAULT '',
+        ideology TEXT DEFAULT '',
+        color TEXT DEFAULT '',
+        owner_telegram_id INTEGER,
+        flag_file_id TEXT DEFAULT '',
+        status TEXT DEFAULT 'active'
+    )
+    """,
+]
+
+def init_db() -> None:
+    """Создаёт таблицы, если их нет. Добавляет owner_telegram_id в countries."""
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        cur = conn.cursor()
+        for sql in _SQL:
+            cur.execute(sql)
+
+        # Добавляем owner_telegram_id в countries, если ещё нет
+        cols = [r[1] for r in cur.execute("PRAGMA table_info(countries)").fetchall()]
+        if "owner_telegram_id" not in cols:
+            cur.execute("ALTER TABLE countries ADD COLUMN owner_telegram_id INTEGER")
+
+        # Миграция: делаем telegram_id nullable в users (для регистрации по @username без Telegram ID)
+        cols_users = [r[1] for r in cur.execute("PRAGMA table_info(users)").fetchall()]
+        if "telegram_id" in cols_users:
+            # Проверяем, есть ли NOT NULL ограничение (через попытку вставки NULL)
+            try:
+                cur.execute("INSERT INTO users (telegram_id) VALUES (NULL)")
+                cur.execute("DELETE FROM users WHERE telegram_id IS NULL")
+            except sqlite3.IntegrityError:
+                # Нужно пересоздать таблицу без NOT NULL на telegram_id
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS users_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        telegram_id INTEGER UNIQUE,
+                        telegram_username TEXT,
+                        password_hash TEXT NOT NULL,
+                        role TEXT DEFAULT 'player',
+                        country_name TEXT,
+                        is_confirmed INTEGER DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        last_login TEXT
+                    )
+                """)
+                cur.execute("""
+                    INSERT INTO users_new (id, telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at, last_login)
+                    SELECT id, telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at, last_login FROM users
+                """)
+                cur.execute("DROP TABLE users")
+                cur.execute("ALTER TABLE users_new RENAME TO users")
+                conn.commit()
+
+        # Миграция: делаем telegram_id nullable в registration_requests
+        cols_req = [r[1] for r in cur.execute("PRAGMA table_info(registration_requests)").fetchall()]
+        if "telegram_id" in cols_req:
+            try:
+                cur.execute("INSERT INTO registration_requests (telegram_id) VALUES (NULL)")
+                cur.execute("DELETE FROM registration_requests WHERE telegram_id IS NULL")
+            except sqlite3.IntegrityError:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS registration_requests_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        telegram_id INTEGER,
+                        telegram_username TEXT,
+                        country_name TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        status TEXT DEFAULT 'pending'
+                    )
+                """)
+                cur.execute("""
+                    INSERT INTO registration_requests_new (id, telegram_id, telegram_username, country_name, created_at, status)
+                    SELECT id, telegram_id, telegram_username, country_name, created_at, status FROM registration_requests
+                """)
+                cur.execute("DROP TABLE registration_requests")
+                cur.execute("ALTER TABLE registration_requests_new RENAME TO registration_requests")
+                conn.commit()
+    finally:
+        conn.close()

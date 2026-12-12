@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Warlord RP — Кабинет страны</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="app.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html { -webkit-font-smoothing: antialiased; }
+        body {
+            height: 100%;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #0a0a0f;
+            color: #e2e8f0;
+            overflow-x: hidden;
+        }
+        .bg {
+            position: fixed;
+            inset: 0;
+            z-index: -1;
+            background: #050508;
+        }
+        .glow {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(60px);
+            opacity: 0.2;
+            z-index: -1;
+        }
+        .g1 { top: -10%; left: -10%; width: 400px; height: 400px; background: #3b82f6; }
+        .g2 { bottom: -10%; right: -10%; width: 500px; height: 500px; background: #8b5cf6; }
+        .g3 { top: 40%; left: 40%; width: 300px; height: 300px; background: #ec4899; }
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 24px;
+            background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0));
+            border-bottom: 2px solid rgba(59,130,246,0.3);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .logo {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 1.7rem;
+            font-weight: 900;
+            letter-spacing: -0.5px;
+            background: linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            filter: drop-shadow(0 0 15px rgba(59,130,246,0.35));
+        }
+        .logo-icon { font-size: 2rem; filter: drop-shadow(0 0 12px rgba(59,130,246,0.4)); }
+        .btn-logout {
+            padding: 10px 20px;
+            border-radius: 10px;
+            border: 1px solid #f87171;
+            background: rgba(239,68,68,0.15);
+            color: #f87171;
+            font-size: 0.9rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.1s;
+        }
+        .btn-logout:hover { background: rgba(239,68,68,0.25); color: #fca5a5; border-color: #fca5a5; }
+        .container { max-width: 100%; padding: 18px; }
+        .ptitle {
+            font-size: 1.7rem;
+            font-weight: 900;
+            margin-bottom: 20px;
+            background: linear-gradient(90deg, #fff, #94a3b8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .tabs {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 20px;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+        .tab-btn {
+            flex: 0 0 auto;
+            padding: 12px 20px;
+            border: none;
+            border-radius: 12px;
+            background: rgba(255,255,255,0.05);
+            color: #94a3b8;
+            font-size: 0.95rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+        .tab-btn:hover { background: rgba(255,255,255,0.1); color: #cbd5e1; }
+        .tab-btn.active { background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: #fff; box-shadow: 0 6px 20px -6px rgba(59,130,246,0.5); }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; animation: fadeIn 0.4s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .country-card {
+            background: linear-gradient(180deg, rgba(30,41,59,0.9), rgba(15,23,42,0.95));
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 20px;
+            padding: 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7);
+        }
+        .country-header {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+        .flag-circle {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            background: rgba(59,130,246,0.2);
+            border: 1px solid rgba(59,130,246,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            color: #fff;
+        }
+        .country-info h2 {
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: #fff;
+            margin-bottom: 4px;
+            background: linear-gradient(90deg, #fff, #94a3b8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .country-info .sub {
+            font-size: 0.88rem;
+            color: #cbd5e1;
+            margin-bottom: 2px;
+        }
+        .country-status {
+            font-size: 0.8rem;
+            color: #4ade80;
+            font-weight: 600;
+        }
+        .stats-row {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+        .stat-card {
+            background: rgba(15,23,42,0.6);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 12px;
+            padding: 14px;
+            transition: transform 0.2s;
+        }
+        .stat-card:hover { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.15); transform: translateY(-2px); }
+        .stat-label {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: #94a3b8;
+            margin-bottom: 6px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .stat-value {
+            font-size: 1.7rem;
+            font-weight: 800;
+            color: #e2e8f0;
+            margin-bottom: 2px;
+        }
+        .stat-bar {
+            height: 6px;
+            border-radius: 3px;
+            background: rgba(255,255,255,0.08);
+            overflow: hidden;
+            margin-top: 4px;
+        }
+        .stat-bar .bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #3b82f6, #8b5cf6);
+            border-radius: 3px;
+            box-shadow: 0 0 15px rgba(59,130,246,0.5);
+        }
+        .army-section {
+            background: rgba(15,23,42,0.55);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 12px;
+            padding: 22px;
+            margin-bottom: 20px;
+        }
+        .army-section h3 {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: #e2e8f0;
+            margin-bottom: 14px;
+        }
+        .army-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+        }
+        .army-unit {
+            background: rgba(15,23,42,0.4);
+            border: 1px solid rgba(255,255,255,0.05);
+            border-radius: 10px;
+            padding: 10px;
+            text-align: center;
+            transition: transform 0.2s;
+        }
+        .army-unit:hover { transform: translateY(-3px); background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.15); }
+        .army-name {
+            font-size: 0.8rem;
+            color: #94a3b8;
+            display: block;
+            margin-bottom: 4px;
+        }
+        .army-value {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #e2e8f0;
+        }
+        .updated-at {
+            font-size: 0.8rem;
+            color: #64748b;
+            text-align: center;
+            margin-top: 12px;
+        }
+        .top-card {
+            background: rgba(30,41,59,0.85);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 16px;
+            padding: 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 20px 40px -10px rgba(0,0,0,0.55);
+        }
+        .tops-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+        .tops-table th, .tops-table td {
+            padding: 10px 8px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255,255,255,0.04);
+        }
+        .tops-table th {
+            background: rgba(15,23,42,0.4);
+            font-weight: 600;
+            color: #94a3b8;
+            text-transform: uppercase;
+            font-size: 0.75rem;
+        }
+        .tops-table tr:hover { background: rgba(255,255,255,0.02); }
+        .top-rank {
+            font-weight: 800;
+            color: #fbbf24;
+        }
+        .empty-state {
+            text-align: center;
+            color: #94a3b8;
+            padding: 40px;
+            font-size: 0.95rem;
+        }
+        .footer {
+            text-align: center;
+            padding: 28px;
+            color: #64748b;
+            font-size: 0.82rem;
+        }
+        .footer-line {
+            width:100%;
+            height:1px;
+            background: linear-gradient(90deg,transparent,rgba(255,255,255,0.05),transparent);
+            margin-bottom:14px;
+        }
+        @media (max-width: 480px) {
+            .container { padding: 14px; }
+            .stats-row { grid-template-columns: repeat(2, 1fr); }
+            .army-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+            .stat-card { padding: 14px; }
+        }
+    </style>
+</head>
+<body onload="initDashboard()">
+    <div id="app">
+        <div class="bg"></div>
+        <div class="glow g1"></div>
+        <div class="glow g2"></div>
+        <div class="glow g3"></div>
+        <header class="header">
+            <div class="logo"><div class="logo-icon">⚔️</div><div class="logo-text">WARLORD<span>RP</span></div></div>
+            <button class="btn-logout" id="btn-logout" onclick="doLogout()">Выйти</button>
+        </header>
+        <main class="container">
+            <div class="ptitle">🏴 Кабинет страны</div>
+
+            <div class="tabs">
+                <button class="tab-btn active" data-tab="my-country" onclick="switchTab('my-country')">🏴 Моя страна</button>
+                <button class="tab-btn" data-tab="all-countries" onclick="switchTab('all-countries')">🌍 Общая статистика</button>
+                <button class="tab-btn" data-tab="tops" onclick="switchTab('tops')">🏆 Топы</button>
+            </div>
+
+            <section id="tab-my-country" class="tab-panel active">
+                <div class="country-card">
+                    <div class="country-header">
+                        <div class="flag-circle" id="d-flag">🏳️</div>
+                        <div class="country-info">
+                            <h2 id="d-name">Загрузка...</h2>
+                            <div class="sub" id="d-ruler">Правитель: —</div>
+                            <div class="sub" id="d-party">Партия: — | Идеология: —</div>
+                            <div class="country-status" id="d-status">Статус: —</div>
+                        </div>
+                    </div>
+                    <div class="stats-row">
+                        <div class="stat-card"><div class="stat-label">Население</div><div class="stat-value" id="d-population">0</div></div>
+                        <div class="stat-card"><div class="stat-label">Казна</div><div class="stat-value" id="d-budget">0 ₽</div></div>
+                        <div class="stat-card"><div class="stat-label">Доход/день</div><div class="stat-value" id="d-income">+0 ₽</div></div>
+                        <div class="stat-card"><div class="stat-label">Расход/день</div><div class="stat-value" id="d-expenses">-0 ₽</div></div>
+                        <div class="stat-card"><div class="stat-label">Стабильность</div><div class="stat-value" id="d-stability">0%</div><div class="stat-bar"><div class="bar-fill" id="d-bar-stab"></div></div></div>
+                        <div class="stat-card"><div class="stat-label">Счастье</div><div class="stat-value" id="d-happiness">0%</div><div class="stat-bar"><div class="bar-fill" id="d-bar-hap"></div></div></div>
+                        <div class="stat-card"><div class="stat-label">Поддержка войны</div><div class="stat-value" id="d-war-support">0%</div><div class="stat-bar"><div class="bar-fill" id="d-bar-ws"></div></div></div>
+                        <div class="stat-card"><div class="stat-label">Армия</div><div class="stat-value" id="d-army">0</div></div>
+                    </div>
+                    <div class="army-section">
+                        <h3>⚔️ Армия</h3>
+                        <div class="army-grid">
+                            <div class="army-unit"><span class="army-name">Пехота</span><span class="army-value" id="d-army-infantry">0</span></div>
+                            <div class="army-unit"><span class="army-name">Лёгкая техника</span><span class="army-value" id="d-army-light">0</span></div>
+                            <div class="army-unit"><span class="army-name">Тяжёлая техника</span><span class="army-value" id="d-army-heavy">0</span></div>
+                            <div class="army-unit"><span class="army-name">Артиллерия</span><span class="army-value" id="d-army-artillery">0</span></div>
+                            <div class="army-unit"><span class="army-name">БПЛА</span><span class="army-value" id="d-army-drones">0</span></div>
+                            <div class="army-unit"><span class="army-name">Флот</span><span class="army-value" id="d-army-navy">0</span></div>
+                        </div>
+                    </div>
+                    <div class="updated-at" id="d-updated">Обновлено: —</div>
+                </div>
+            </section>
+
+            <section id="tab-all-countries" class="tab-panel">
+                <div class="top-card">
+                    <div class="ptitle">🌍 Все страны</div>
+                    <div id="all-countries-list">
+                        <div class="empty-state">Загрузка...</div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="tab-tops" class="tab-panel">
+                <div class="top-card">
+                    <div class="ptitle">🏆 Топы стран</div>
+                    <div id="tops-list">
+                        <div class="empty-state">Загрузка...</div>
+                    </div>
+                </div>
+            </section>
+        </main>
+        <footer class="footer"><div class="footer-line"></div><div class="footer-text">WARLORD RP — Кабинет страны</div></footer>
+    </div>
+    <script>
+        var APP_BASE = window.location.origin;
+        console.log("DASHBOARD LOADED, APP_BASE=" + APP_BASE);
+        function esc(str){ return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+        function setToken(token){ var d=new Date(); d.setTime(d.getTime()+7*24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
+        function doLogout(){
+            try { fetch(APP_BASE+"/api/logout",{ method:"POST", credentials:"include" }); } catch(e){}
+            document.cookie="session_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+            window.location.href="/";
+        }
+        async function api(path,method,body){
+            var opts={ method:method, headers:{ "Content-Type":"application/json" }, credentials:"include" };
+            if(body) opts.body=JSON.stringify(body);
+            var resp=await fetch(APP_BASE+path,opts);
+            var data=await resp.json().catch(()=>({}));
+            if(!resp.ok) throw new Error(data.detail||"Ошибка запроса");
+            return data;
+        }
+        async function switchTab(tab){
+            document.querySelectorAll('.tab-btn').forEach(function(b){ b.classList.remove('active'); });
+            document.querySelectorAll('.tab-panel').forEach(function(p){ p.classList.remove('active'); });
+            document.querySelector('[data-tab="'+tab+'"]').classList.add('active');
+            document.getElementById('tab-'+tab).classList.add('active');
+            if(tab==='my-country'){ await loadMyCountry(); }
+            if(tab==='all-countries'){ await loadAllCountries(); }
+            if(tab==='tops'){ await loadTops(); }
+        }
+        async function loadMyCountry(){
+            try {
+                var c=await api("/api/country/my","GET");
+                renderCountry(c);
+            } catch(err){
+                console.error('Ошибка загрузки страны:',err);
+                document.getElementById('d-name').textContent="Ошибка загрузки: "+err.message;
+            }
+        }
+        function renderCountry(c){
+            document.getElementById('d-name').textContent=c.name||"Неизвестно";
+            document.getElementById('d-ruler').textContent="Правитель: "+(c.ruler||"—");
+            document.getElementById('d-party').textContent="Партия: "+(c.party||"—")+" | Идеология: "+(c.ideology||"—");
+            document.getElementById('d-status').textContent="Статус: "+(c.status||"—");
+            document.getElementById('d-flag').textContent=c.flag_file_id?"🏁":"🏳️";
+            document.getElementById('d-population').textContent=(c.population||0).toLocaleString();
+            document.getElementById('d-budget').textContent=(c.budget||0).toLocaleString()+" ₽";
+            document.getElementById('d-income').textContent="+".concat((c.income_daily||0).toLocaleString()," ₽");
+            document.getElementById('d-expenses').textContent="-".concat((c.expenses_daily||0).toLocaleString()," ₽");
+            document.getElementById('d-stability').textContent=(c.stability||0).toFixed(1)+"%";
+            document.getElementById('d-happiness').textContent=(c.happiness||0).toFixed(1)+"%";
+            document.getElementById('d-war-support').textContent=(c.war_support||0).toFixed(1)+"%";
+            document.getElementById('d-army').textContent=(c.army_infantry||0).toLocaleString();
+            document.getElementById('d-bar-stab').style.width=Math.max(0,Math.min(100,c.stability||0))+"%";
+            document.getElementById('d-bar-hap').style.width=Math.max(0,Math.min(100,c.happiness||0))+"%";
+            document.getElementById('d-bar-ws').style.width=Math.max(0,Math.min(100,c.war_support||0))+"%";
+            document.getElementById('d-army-infantry').textContent=(c.army_infantry||0).toLocaleString();
+            document.getElementById('d-army-light').textContent=(c.army_light_vehicles||0).toLocaleString();
+            document.getElementById('d-army-heavy').textContent=(c.army_heavy_wheeled||0).toLocaleString();
+            document.getElementById('d-army-artillery').textContent=(c.army_artillery||0).toLocaleString();
+            document.getElementById('d-army-drones').textContent=(c.army_drones||0).toLocaleString();
+            document.getElementById('d-army-navy').textContent=(c.army_navy||0).toLocaleString();
+            document.getElementById('d-updated').textContent="Обновлено: "+new Date().toLocaleTimeString('ru-RU');
+        }
+        async function loadAllCountries(){
+            try {
+                var data=await api("/api/countries","GET");
+                var countries=data.countries||[];
+                var html='<table class="tops-table"><thead><tr><th>#</th><th>Флаг</th><th>Страна</th><th>Население</th><th>Бюджет</th><th>Армия</th><th>Статус</th></tr></thead><tbody>';
+                countries.forEach(function(c,i){
+                    html+='<tr><td class="top-rank">'+(i+1)+'</td><td>'+(c.flag_file_id?'🏁':'🏳️')+'</td><td><strong>'+esc(c.name)+'</strong></td><td>'+(c.population||0).toLocaleString()+'</td><td>'+(c.budget||0).toLocaleString()+' ₽</td><td>'+(c.army_infantry||0).toLocaleString()+'</td><td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:0.75rem;color:#4ade80">'+c.status+'</span></td></tr>';
+                });
+                html+='</tbody></table>';
+                document.getElementById('all-countries-list').innerHTML=html;
+            } catch(err){
+                console.error('Ошибка загрузки стран:',err);
+                document.getElementById('all-countries-list').innerHTML='<div class="empty-state">Ошибка: '+err.message+'</div>';
+            }
+        }
+        async function loadTops(){
+            try {
+                var tops=await api("/api/tops","GET");
+                var html='<table class="tops-table"><thead><tr><th>#</th><th>Топ</th><th>1-е место</th><th>2-е место</th><th>3-е место</th></tr></thead><tbody>';
+                tops.forEach(function(top,i){
+                    var items=top.items||[];
+                    html+='<tr><td class="top-rank">'+(i+1)+'</td><td><strong>'+esc(top.name)+'</strong></td><td>'+(items[0]?esc(items[0].name||items[0].country_name):'—')+'</td><td>'+(items[1]?esc(items[1].name||items[1].country_name):'—')+'</td><td>'+(items[2]?esc(items[2].name||items[2].country_name):'—')+'</td></tr>';
+                });
+                html+='</tbody></table>';
+                document.getElementById('tops-list').innerHTML=html;
+            } catch(err){
+                console.error('Ошибка загрузки топов:',err);
+                document.getElementById('tops-list').innerHTML='<div class="empty-state">Ошибка: '+err.message+'</div>';
+            }
+        }
+        async function loadCountries() {
+            await loadAllCountries();
+        }
+
+        function initDashboard(){ loadMyCountry(); setInterval(loadMyCountry,60000); }
+    </script>
+</body>
+</html>

@@ -1,0 +1,452 @@
+"""
+Аутентификация и регистрация пользователей (раздел 3 ТЗ).
+Регистрация через Telegram ID / @username, пароль, привязка к стране.
+Подтверждение через админа в боте.
+Пароли хранятся через bcrypt. Сессии — JWT-подобные токены в httpOnly cookie.
+"""
+from __future__ import annotations
+
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from fastapi import HTTPException, status
+
+from bot.config import DATABASE_PATH, ADMIN_ID
+
+try:
+    from bcrypt import hashpw, gensalt, checkpw
+
+    def _hash_password(password: str) -> str:
+        return hashpw(password.encode("utf-8"), gensalt()).decode("utf-8")
+
+    def _verify_password(password: str, hashed: str) -> bool:
+        return checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+except ImportError:  # fallback, если bcrypt не установлен
+    import hashlib
+
+    def _hash_password(password: str) -> str:
+        return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+    def _verify_password(password: str, hashed: str) -> bool:
+        return hashlib.sha256(password.encode("utf-8")).hexdigest() == hashed
+
+
+def _generate_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# =====================================================================
+# Инициализация таблиц пользователей
+# =====================================================================
+
+def init_auth_tables() -> None:
+    """Создает таблицы users, sessions, registration_requests если их нет."""
+    conn = _connect()
+    try:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER UNIQUE NOT NULL,
+            telegram_username TEXT,
+            password_hash TEXT NOT NULL,
+            role TEXT DEFAULT 'player',
+            country_name TEXT,
+            is_confirmed INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL,
+            last_login TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token TEXT UNIQUE NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS registration_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL,
+            telegram_username TEXT,
+            country_name TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            status TEXT DEFAULT 'pending'
+        );
+
+        CREATE TABLE IF NOT EXISTS top_tables (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            field TEXT NOT NULL,
+            order_type TEXT DEFAULT 'desc',
+            created_at TEXT NOT NULL
+        );
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# =====================================================================
+# Регистрация (раздел 3.1)
+# =====================================================================
+
+def _parse_login(login: str) -> tuple[Optional[int], Optional[str]]:
+    """Разбирает login: если только цифры — telegram_id, иначе — username."""
+    login = login.strip()
+    if login.startswith("@"):
+        login = login[1:]
+    if login.isdigit():
+        return int(login), None
+    return None, login
+
+
+def register_user(
+    login: str,
+    password: str,
+    country_name: str,
+) -> dict[str, Any]:
+    """Регистрирует пользователя. Создает заявку на подтверждение."""
+    telegram_id, telegram_username = _parse_login(login)
+
+    conn = _connect()
+    try:
+        cur = conn.cursor()
+
+        # Проверяем дубликат по telegram_id или username
+        if telegram_id is not None:
+            existing = cur.execute(
+                "SELECT id FROM users WHERE telegram_id = ?", (telegram_id,)
+            ).fetchone()
+            if existing:
+                raise ValueError("Этот Telegram ID уже зарегистрирован")
+        if telegram_username:
+            existing = cur.execute(
+                "SELECT id FROM users WHERE telegram_username = ?", (telegram_username,)
+            ).fetchone()
+            if existing:
+                raise ValueError("Этот @username уже занят")
+
+        # Проверяем, что страна не занята другим владельцем
+        country = cur.execute(
+            "SELECT owner_telegram_id FROM countries WHERE name = ?", (country_name,)
+        ).fetchone()
+        if not country:
+            raise ValueError("Страна не найдена")
+        if country["owner_telegram_id"] is not None:
+            raise ValueError("Эта страна уже принадлежит другому игроку")
+
+        # Проверяем, нет ли уже заявки от этого пользователя
+        if telegram_id is not None:
+            existing_req = cur.execute(
+                "SELECT id FROM registration_requests WHERE telegram_id = ? AND status = 'pending'",
+                (telegram_id,),
+            ).fetchone()
+            if existing_req:
+                raise ValueError("У вас уже есть необработанная заявка")
+
+        password_hash = _hash_password(password)
+        now = _now_iso()
+
+        # Создаем пользователя (неподтвержденный)
+        try:
+            cur.execute(
+                """INSERT INTO users (telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at)
+                   VALUES (?, ?, ?, 'player', ?, 0, ?)""",
+                (telegram_id, telegram_username, password_hash, country_name, now)
+            )
+            user_id = cur.lastrowid
+
+            # Создаем заявку на регистрацию
+            cur.execute(
+                """INSERT INTO registration_requests (telegram_id, telegram_username, country_name, created_at, status)
+                   VALUES (?, ?, ?, ?, 'pending')""",
+                (telegram_id, telegram_username, country_name, now)
+            )
+            conn.commit()
+        except Exception as e:
+            raise ValueError(f"Ошибка базы данных: {str(e)}")
+
+        conn.commit()
+
+        return {
+            "user_id": user_id,
+            "telegram_id": telegram_id,
+            "telegram_username": telegram_username,
+            "country_name": country_name,
+            "status": "pending",
+            "message": "Заявка отправлена. Ожидайте подтверждения админа.",
+        }
+    finally:
+        conn.close()
+
+
+# =====================================================================
+# Логин (раздел 3.4)
+# =====================================================================
+
+def login_user(login: str, password: str) -> dict[str, Any]:
+    """Вход пользователя по login (telegram_id или @username) и паролю."""
+    telegram_id, telegram_username = _parse_login(login)
+
+    conn = _connect()
+    try:
+        if telegram_id is not None:
+            cur = conn.execute(
+                "SELECT * FROM users WHERE telegram_id = ?", (telegram_id,)
+            )
+        else:
+            cur = conn.execute(
+                "SELECT * FROM users WHERE telegram_username = ?", (telegram_username,)
+            )
+        user = cur.fetchone()
+        if not user:
+            raise ValueError("Пользователь не найден")
+
+        if not _verify_password(password, user["password_hash"]):
+            raise ValueError("Неверный пароль")
+
+        if not user["is_confirmed"]:
+            raise ValueError("Заявка на регистрацию еще не подтверждена админом")
+
+        # Обновляем время входа
+        conn.execute(
+            "UPDATE users SET last_login = ? WHERE id = ?",
+            (_now_iso(), user["id"])
+        )
+        conn.commit()
+
+        # Создаем сессию
+        token = _generate_token()
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(timespec="seconds")
+        conn.execute(
+            """INSERT INTO sessions (user_id, token, expires_at, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (user["id"], token, expires_at, _now_iso())
+        )
+        conn.commit()
+
+        return {
+            "user_id": user["id"],
+            "telegram_id": user["telegram_id"],
+            "telegram_username": user["telegram_username"],
+            "role": user["role"],
+            "country_name": user["country_name"],
+            "is_confirmed": user["is_confirmed"],
+            "token": token,
+        }
+    finally:
+        conn.close()
+
+
+def admin_login(password: str) -> dict[str, Any]:
+    """Вход администратора по паролю из .env (WARLORD_ADMIN_PASSWORD)."""
+    from bot.config import WARLORD_ADMIN_PASSWORD
+
+    if password != WARLORD_ADMIN_PASSWORD:
+        raise ValueError("Неверный пароль администратора")
+
+    conn = _connect()
+    try:
+        # Создаём или находим пользователя-админа в таблице users
+        cur = conn.execute(
+            "SELECT id, telegram_id, telegram_username FROM users WHERE telegram_id = ?",
+            (ADMIN_ID,)
+        )
+        admin = cur.fetchone()
+        if not admin:
+            cur.execute(
+                """INSERT INTO users (telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at)
+                   VALUES (?, 'admin', ?, 'admin', '', 1, ?)""",
+                (ADMIN_ID, _hash_password(WARLORD_ADMIN_PASSWORD), _now_iso())
+            )
+            admin_id = cur.lastrowid
+        else:
+            # Обновляем роль на admin, если пользователь уже существует
+            cur.execute(
+                "UPDATE users SET role = 'admin', is_confirmed = 1 WHERE id = ?",
+                (admin["id"],)
+            )
+            admin_id = admin["id"]
+        conn.commit()
+    finally:
+        conn.close()
+
+    token = _generate_token()
+    expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(timespec="seconds")
+
+    # Создаём сессию для пользователя-админа
+    conn = _connect()
+    try:
+        conn.execute(
+            """INSERT INTO sessions (user_id, token, expires_at, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (admin_id, token, expires_at, _now_iso())
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "role": "admin",
+        "telegram_id": ADMIN_ID,
+        "token": token,
+        "expires_at": expires_at,
+    }
+
+
+def verify_session(token: str) -> Optional[dict[str, Any]]:
+    """Проверяет сессию по токену."""
+    if not token:
+        return None
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            """SELECT s.*, u.* FROM sessions s
+               JOIN users u ON s.user_id = u.id
+               WHERE s.token = ? AND s.expires_at > ?""",
+            (token, _now_iso())
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def logout_user(token: str) -> None:
+    """Удаляет сессию."""
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# =====================================================================
+# Админ: проверка прав
+# =====================================================================
+
+def is_admin(user: dict) -> bool:
+    return user.get("role") == "admin"
+
+
+def make_admin(telegram_id: int) -> bool:
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "UPDATE users SET role = 'admin' WHERE telegram_id = ?",
+            (telegram_id,)
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def get_all_users() -> list[dict]:
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT id, telegram_id, telegram_username, role, country_name, is_confirmed, created_at FROM users ORDER BY id"
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_registration_requests() -> list[dict]:
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM registration_requests WHERE status = 'pending' ORDER BY created_at"
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def approve_registration(request_id: int, admin_id: int, country_name: str = None) -> dict[str, Any]:
+    """Подтверждает регистрацию: привязывает страну к пользователю."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM registration_requests WHERE id = ? AND status = 'pending'",
+            (request_id,)
+        )
+        req = cur.fetchone()
+        if not req:
+            raise ValueError("Заявка не найдена или уже обработана")
+
+        # Используем страну из заявки, если админ не выбрал другую
+        final_country = country_name or req["country_name"]
+
+        # Привязываем страну к пользователю
+        cur.execute(
+            "UPDATE users SET is_confirmed = 1, country_name = ? WHERE telegram_id = ?",
+            (final_country, req["telegram_id"])
+        )
+        # Привязываем владельца к стране
+        cur.execute(
+            "UPDATE countries SET owner_telegram_id = ? WHERE name = ?",
+            (req["telegram_id"], final_country)
+        )
+        # Помечаем заявку как одобренную
+        cur.execute(
+            "UPDATE registration_requests SET status = 'approved' WHERE id = ?",
+            (request_id,)
+        )
+        conn.commit()
+        return {"ok": True, "country_name": final_country}
+    finally:
+        conn.close()
+
+
+def reject_registration(request_id: int) -> dict[str, Any]:
+    """Отклоняет заявку на регистрацию."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM registration_requests WHERE id = ? AND status = 'pending'",
+            (request_id,)
+        )
+        req = cur.fetchone()
+        if not req:
+            raise ValueError("Заявка не найдена или уже обработана")
+
+        # Удаляем пользователя, если был создан
+        cur.execute(
+            "DELETE FROM users WHERE telegram_id = ? AND is_confirmed = 0",
+            (req["telegram_id"],)
+        )
+        cur.execute(
+            "UPDATE registration_requests SET status = 'rejected' WHERE id = ?",
+            (request_id,)
+        )
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+def reject_request(request_id: int) -> dict[str, Any]:
+    """Alias для reject_registration (совместимость с bot handlers)."""
+    return reject_registration(request_id)
+
+
+# Инициализируем таблицы при импорте
+init_auth_tables()

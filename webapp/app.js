@@ -1,0 +1,229 @@
+console.log("Файл инициализирован");
+
+window.onerror = function(msg, url, line) {
+    alert("ОШИБКА JS: " + msg + "\nСтрока: " + line);
+    return true;
+};
+
+window.APP_BASE = window.location.origin;
+
+function closeAllModals() {
+    document.querySelectorAll('.modal-overlay').forEach(function(el) {
+        el.classList.remove('active');
+    });
+}
+
+// Кнопка Входа
+var btnLogin = document.getElementById('btn-main-login');
+if (btnLogin) {
+    btnLogin.addEventListener('click', function() {
+        var modal = document.getElementById('modal-login');
+        if (modal) modal.classList.add('active');
+    }) ;
+} else {
+    console.error("Кнопка btn-main-login не найдена");
+}
+
+// Отправка логина
+var btnLoginSubmit = document.getElementById('btn-login-submit');
+if (btnLoginSubmit) {
+    btnLoginSubmit.addEventListener('click', function(e) {
+        e.preventDefault();
+        var tgId = document.getElementById('login-login').value.trim();
+        var password = document.getElementById('login-password').value.trim();
+        var msg = document.getElementById('msg-login');
+        if (!msg) return;
+        msg.textContent = '';
+        if (!tgId || !password) {
+            showMsg('msg-login', 'Заполните все поля');
+            return;
+        }
+        btnLoginSubmit.disabled = true;
+        btnLoginSubmit.textContent = 'Вход...';
+        fetch(window.APP_BASE + '/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ login: tgId, password: password })
+        })
+        .then(function(response) {
+            if (!response.ok) {
+                return response.json().then(function(err) { throw new Error(err.detail || 'Ошибка входа'); });
+            }
+            return response.json();
+        })
+        .then(function(data) {
+            var d = new Date();
+            d.setTime(d.getTime() + 7 * 24 * 60 * 60 * 1000);
+            document.cookie = "session_token=" + data.token + "; expires=" + d.toUTCString() + "; path=/; SameSite=Lax";
+            closeAllModals();
+            window.location.href = '/dashboard.html';
+        })
+        .catch(function(err) {
+            console.error('Ошибка входа:', err);
+            showMsg('msg-login', err.message || 'Ошибка сети');
+        })
+        .finally(function() {
+            btnLoginSubmit.disabled = false;
+            btnLoginSubmit.textContent = 'Войти';
+        });
+    });
+} else {
+    console.error("Кнопка btn-login-submit не найдена");
+}
+
+// Кнопка Регистрации
+var btnRegister = document.getElementById('btn-main-register');
+if (btnRegister) {
+    btnRegister.addEventListener('click', function() {
+        var modal = document.getElementById('modal-register');
+        if (modal) modal.classList.add('active');
+    });
+} else {
+    console.error("Кнопка btn-main-register не найдена");
+}
+
+// Отправка регистрации
+var btnRegisterSubmit = document.getElementById('btn-register-submit');
+if (btnRegisterSubmit) {
+    btnRegisterSubmit.addEventListener('click', function(e) {
+        e.preventDefault();
+        var tgId = document.getElementById('reg-login').value.trim();
+        var password = document.getElementById('reg-password').value.trim();
+        var passwordConfirm = document.getElementById('reg-password-confirm').value.trim();
+        var countryName = document.getElementById('reg-country').value;
+        var msg = document.getElementById('msg-register');
+        if (!msg) return;
+        msg.textContent = '';
+        if (!tgId || !password || !countryName) {
+            showMsg('msg-register', 'Заполните все поля');
+            return;
+        }
+        if (password !== passwordConfirm) {
+            showMsg('msg-register', 'Пароли не совпадают');
+            return;
+        }
+        if (password.length < 6) {
+            showMsg('msg-register', 'Пароль минимум 6 символов');
+            return;
+        }
+        btnRegisterSubmit.disabled = true;
+        btnRegisterSubmit.textContent = 'Регистрация...';
+        fetch(window.APP_BASE + '/api/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ login: tgId, password: password, country_name: countryName })
+        })
+        .then(function(response) {
+            if (!response.ok) {
+                return response.json().then(function(err) { throw new Error(err.detail || 'Ошибка регистрации'); });
+            }
+            return response.json();
+        })
+        .then(function() {
+            showMsg('msg-register', 'Заявка отправлена. Ожидайте подтверждения админа.', 'success');
+        })
+        .catch(function(err) {
+            console.error('Ошибка регистрации:', err);
+            showMsg('msg-register', err.message || 'Ошибка сети');
+        })
+        .finally(function() {
+            btnRegisterSubmit.disabled = false;
+            btnRegisterSubmit.textContent = 'Зарегистрироваться';
+        });
+    });
+} else {
+    console.error("Кнопка btn-register-submit не найдена");
+}
+
+// Кнопка Входа админа
+var btnAdmin = document.getElementById('btn-main-admin');
+if (btnAdmin) {
+    btnAdmin.addEventListener('click', function() {
+        var modal = document.getElementById('modal-admin');
+        if (modal) modal.classList.add('active');
+    });
+} else {
+    console.error("Кнопка btn-main-admin не найдена");
+}
+
+// Отправка входа админа
+var btnAdminSubmit = document.getElementById('btn-admin-submit');
+if (btnAdminSubmit) {
+    btnAdminSubmit.addEventListener('click', function(e) {
+        e.preventDefault();
+        var password = document.getElementById('admin-password').value.trim();
+        var msg = document.getElementById('msg-admin');
+        if (!msg) return;
+        msg.textContent = '';
+        if (!password) {
+            showMsg('msg-admin', 'Введите пароль');
+            return;
+        }
+        btnAdminSubmit.disabled = true;
+        btnAdminSubmit.textContent = 'Вход...';
+        fetch(window.APP_BASE + '/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ password: password })
+        })
+        .then(function(response) {
+            if (!response.ok) {
+                return response.json().then(function(err) { throw new Error(err.detail || 'Неверный пароль'); });
+            }
+            return response.json();
+        })
+        .then(function(data) {
+            var d = new Date();
+            d.setTime(d.getTime() + 7 * 24 * 60 * 60 * 1000);
+            document.cookie = "session_token=" + data.token + "; expires=" + d.toUTCString() + "; path=/; SameSite=Lax";
+            closeAllModals();
+            window.location.href = '/admin.html';
+        })
+        .catch(function(err) {
+            console.error('Ошибка входа админа:', err);
+            showMsg('msg-admin', err.message || 'Ошибка сети');
+        })
+        .finally(function() {
+            btnAdminSubmit.disabled = false;
+            btnAdminSubmit.textContent = 'Войти как админа';
+        });
+    });
+} else {
+    console.error("Кнопка btn-admin-submit не найдена");
+}
+
+// CAPTCHA helpers
+window.CAPTCHA_CODES = window.CAPTCHA_CODES || {};
+function genCaptcha(type) {
+    var a = Math.floor(Math.random() * 9) + 1;
+    var b = Math.floor(Math.random() * 9) + 1;
+    window.CAPTCHA_CODES[type] = a + b;
+    var el = document.getElementById(type + '-captcha-q');
+    if (el) el.textContent = a + ' + ' + b + ' = ?';
+    var el2 = document.getElementById(type + '-captcha-input');
+    if (el2) el2.value = '';
+}
+function valCaptcha(type) {
+    var inp = document.getElementById(type + '-captcha-input');
+    if (!inp) return true;
+    var val = parseInt(inp.value);
+    return !isNaN(val) && val === window.CAPTCHA_CODES[type];
+}
+function showMsg(elId, text, type) {
+    var el = document.getElementById(elId);
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'msg ' + (type || 'error');
+}
+function setBtnLoad(btnId, loading) {
+    var btn = document.getElementById(btnId);
+    if (!btn) return;
+    if (loading) { btn.classList.add('btn-loading'); btn.disabled = true; }
+    else { btn.classList.remove('btn-loading'); btn.disabled = false; }
+}
+function refreshCaptcha(type) {
+    genCaptcha(type);
+}

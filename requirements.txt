@@ -1,0 +1,8 @@
+aiogram>=3.13,<4
+aiohttp>=3.9
+aiosqlite>=0.20
+python-dotenv>=1.0
+PyYAML>=6.0
+fastapi>=0.104.0
+uvicorn>=0.24.0
+python-multipart>=0.0.6

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Warlord RP — Вход администратора</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="auth-container">
+        <div class="auth-card">
+            <div class="auth-header">
+                <div class="logo">⚔️ WARLORD RP</div>
+                <div class="subtitle">Административный вход</div>
+            </div>
+
+            <form id="login-form">
+                <div class="form-group">
+                    <label>Пароль администратора</label>
+                    <input type="password" id="password" placeholder="Введите пароль" required autocomplete="current-password">
+                </div>
+                <button type="submit" class="btn btn-primary btn-login">Войти</button>
+            </form>
+
+            <div id="login-error" class="error-msg"></div>
+        </div>
+    </div>
+
+    <script src="app.js?v=6"></script>
+    <script>
+        document.getElementById('login-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const password = document.getElementById('password').value;
+            const errorEl = document.getElementById('login-error');
+            errorEl.textContent = '';
+
+            try {
+                const resp = await fetch('/api/auth/admin', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password }),
+                    credentials: 'include',
+                });
+
+                if (resp.ok) {
+                    window.location.href = '/admin.html';
+                } else {
+                    errorEl.textContent = 'Неверный пароль';
+                }
+            } catch (err) {
+                errorEl.textContent = 'Ошибка подключения к серверу';
+            }
+        });
+    </script>
+</body>
+</html>

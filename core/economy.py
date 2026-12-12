@@ -1,0 +1,219 @@
+"""
+core/economy.py
+All economic formulas for WARLORD RP country statistics.
+Strictly follows the approved formulas. No approximations.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+
+FACTORY_INCOME_TABLE: list[int] = [500, 450, 400, 350, 300, 250, 200, 150, 100, 50]
+
+TICKS_PER_DAY = 12
+
+
+def calculate_income_bonus(
+    num_schools: int,
+    stability: float,
+) -> float:
+    """
+    B = min(0.15, 0.05 * num_schools)
+        + (0.10 if stability >= 80 else 0)
+        - (0.50 if 25 <= stability <= 49 else 0)
+    """
+    school_bonus = min(0.15, 0.05 * num_schools)
+    stability_bonus = 0.10 if stability >= 80 else 0.0
+    stability_penalty = 0.50 if 25 <= stability <= 49 else 0.0
+    return school_bonus + stability_bonus - stability_penalty
+
+
+def calculate_factory_income(num_factories: int, bonus: float) -> int:
+    """
+    F_sum: 1st=500, 2nd=450, 3rd=400, 4th=350, 5th=300,
+           6th=250, 7th=200, 8th=150, 9th=100, 10th=50, 11+=0.
+    F_sum = F_sum * (1 + B)
+    """
+    f_sum = 0
+    for i in range(num_factories):
+        if i < len(FACTORY_INCOME_TABLE):
+            f_sum += FACTORY_INCOME_TABLE[i]
+        # 11th and beyond contribute 0
+    return math.floor(f_sum * (1 + bonus))
+
+
+def calculate_port_income(num_ports: int, bonus: float) -> int:
+    """
+    P = (num_ports * 300) * (1 + B)
+    """
+    return math.floor((num_ports * 300) * (1 + bonus))
+
+
+def calculate_daily_income(
+    population: int,
+    tax_rate: float,
+    factory_income: int,
+    port_income: int,
+    num_trade_deals: int,
+) -> int:
+    """
+    Income = 1000 + (population * (3 + tax_rate)) + F_sum + P + (num_trade_deals * 250)
+    """
+    return math.floor(
+        1000 + population * (3 + tax_rate) + factory_income + port_income
+        + num_trade_deals * 250
+    )
+
+
+def calculate_daily_expense(
+    soldiers: int,
+    light_tech: int,
+    heavy_tech: int,
+    r_sm: int,
+    r_md: int,
+    r_hi: int,
+    r_vh: int,
+) -> int:
+    """
+    Expense = soldiers*5 + light_tech*20 + heavy_tech*50
+              + r_sm*15 + r_md*30 + r_hi*50 + r_vh*75
+    """
+    return math.floor(
+        soldiers * 5
+        + light_tech * 20
+        + heavy_tech * 50
+        + r_sm * 15
+        + r_md * 30
+        + r_hi * 50
+        + r_vh * 75
+    )
+
+
+def apply_tick_income(
+    budget: int,
+    income_accumulator: float,
+    daily_income: int,
+) -> tuple[int, float]:
+    """
+    tick_income = math.floor(Income / 12).
+    Remainder per tick = (Income % 12) / 12 -> added to income_accumulator.
+    If accumulator >= 1: add 1 to budget, subtract 1 from accumulator.
+    """
+    tick_income = math.floor(daily_income / TICKS_PER_DAY)
+    remainder_per_tick = (daily_income % TICKS_PER_DAY) / TICKS_PER_DAY
+    income_accumulator += remainder_per_tick
+
+    while income_accumulator >= 1.0:
+        budget += 1
+        income_accumulator -= 1.0
+
+    return budget + tick_income, income_accumulator
+
+
+def apply_tick_expense(
+    budget: int,
+    expense_accumulator: float,
+    daily_expense: int,
+) -> tuple[int, float]:
+    """
+    tick_expense = math.floor(Expense / 12).
+    Remainder per tick = (Expense % 12) / 12 -> added to expense_accumulator.
+    If accumulator >= 1: subtract 1 from budget, subtract 1 from accumulator.
+    """
+    tick_expense = math.floor(daily_expense / TICKS_PER_DAY)
+    remainder_per_tick = (daily_expense % TICKS_PER_DAY) / TICKS_PER_DAY
+    expense_accumulator += remainder_per_tick
+
+    while expense_accumulator >= 1.0:
+        budget -= 1
+        expense_accumulator -= 1.0
+
+    return budget - tick_expense, expense_accumulator
+
+
+def apply_economy_tick(
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Apply one economy tick (1 of 12 per day) to country data.
+    Returns updated data dict.
+    """
+    bonus = calculate_income_bonus(
+        data.get("num_schools", 0),
+        data.get("stability", 70),
+    )
+
+    factory_income = calculate_factory_income(
+        data.get("num_factories", 0),
+        bonus,
+    )
+    port_income = calculate_port_income(
+        data.get("num_ports", 0),
+        bonus,
+    )
+
+    daily_income = calculate_daily_income(
+        data.get("population", 0),
+        data.get("tax_rate", 1.0),
+        factory_income,
+        port_income,
+        data.get("num_trade_deals", 0),
+    )
+
+    daily_expense = calculate_daily_expense(
+        data.get("soldiers", 0),
+        data.get("light_tech", 0),
+        data.get("heavy_tech", 0),
+        data.get("r_sm", 0),
+        data.get("r_md", 0),
+        data.get("r_hi", 0),
+        data.get("r_vh", 0),
+    )
+
+    budget, income_acc = apply_tick_income(
+        data.get("budget", 0),
+        data.get("income_accumulator", 0.0),
+        daily_income,
+    )
+    budget, expense_acc = apply_tick_expense(
+        budget,
+        data.get("expense_accumulator", 0.0),
+        daily_expense,
+    )
+
+    data["budget"] = budget
+    data["income_accumulator"] = income_acc
+    data["expense_accumulator"] = expense_acc
+    return data
+
+
+def apply_bankruptcy(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    If balance < 0 for more than 3 days:
+      stability = min(stability, 25)
+      soldiers = floor(soldiers * 0.5)
+      population = floor(population * 0.9)
+    """
+    if data.get("negative_budget_days", 0) >= 3:
+        data["stability"] = min(data.get("stability", 70), 25)
+        data["soldiers"] = math.floor(data.get("soldiers", 0) * 0.5)
+        data["population"] = math.floor(data.get("population", 0) * 0.9)
+        data["negative_budget_days"] = 0
+    return data
+
+
+def check_afk_budget_limit(
+    budget: int,
+    afk_budget_start: int,
+    afk_income_daily: int,
+) -> int:
+    """
+    AFK: Max budget = afk_budget_start + (3 * Income_daily).
+    If budget exceeds this, excess is removed (burned).
+    """
+    max_budget = afk_budget_start + (3 * afk_income_daily)
+    if budget > max_budget:
+        budget = max_budget
+    return budget
