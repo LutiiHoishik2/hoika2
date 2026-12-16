@@ -1,5 +1,5 @@
 import sys
-sys.path.insert(0, r'C:\Users\PC\Desktop\snoser-codex-deploy-bot-to-railway.app')
+sys.path.insert(0, r"C:\Users\PC\Desktop\snoser-codex-deploy-bot-to-railway.app")
 import sqlite3
 from bot.config import DATABASE_PATH
 
@@ -14,7 +14,8 @@ for c in countries:
     print("ID:", c["id"], "Название:", c["name"], "Статус:", c["status"])
 
 if len(countries) == 0:
-    cur.execute("""
+    cur.execute(
+        """
         INSERT INTO countries (
             name, status, population, population_capacity, budget,
             income_daily, expenses_daily, army_infantry, army_light_vehicles,
@@ -22,16 +23,18 @@ if len(countries) == 0:
             stability, happiness, war_support, tax_level, ruler, party,
             ideology, color, flag_file_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
+        """,
+        (
             "Россия", "active", 1000000, 1000000,
             1000000, 100000, 50000,
             100000, 10000, 5000, 1000, 1000, 5000,
             70.0, 50.0, 50.0,
             "Средний", "Путин", "Единая Россия",
             "Единство", "#FF0000", ""
-        ))
-        conn.commit()
-        print("Страна Россия добавлена с ID:", cur.lastrowid)
+        ),
+    )
+    conn.commit()
+    print("Страна Россия добавлена с ID:", cur.lastrowid)
 
 cur = conn.execute("SELECT id, name, status FROM countries")
 countries = cur.fetchall()
@@ -40,4 +43,4 @@ for c in countries:
     print("ID:", c["id"], "Название:", c["name"], "Статус:", c["status"])
 
 conn.close()
-print("Готово! Страна добавлена.")
+print("Готово!")

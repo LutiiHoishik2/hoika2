@@ -117,6 +117,17 @@ def get_country_by_id(cid: int) -> dict | None:
         conn.close()
 
 
+def get_country_by_name(name: str) -> dict | None:
+    """Возвращает страну по названию."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT * FROM countries WHERE name = ?", (name,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
 def update_country_field(country_name: str, field: str, value: str) -> tuple[bool, str]:
     """Обновить поле страны по имени."""
     conn = _connect()
