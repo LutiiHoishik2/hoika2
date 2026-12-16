@@ -61,12 +61,12 @@ _SQL = [
     CREATE TABLE IF NOT EXISTS countries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
-        population INTEGER DEFAULT 0,
+        population INTEGER DEFAULT 120,
         population_capacity INTEGER DEFAULT 0,
-        budget INTEGER DEFAULT 0,
+        budget INTEGER DEFAULT 100000,
         income_daily INTEGER DEFAULT 0,
         expenses_daily INTEGER DEFAULT 0,
-        army_infantry INTEGER DEFAULT 0,
+        army_infantry INTEGER DEFAULT 50,
         army_light_vehicles INTEGER DEFAULT 0,
         army_heavy_wheeled INTEGER DEFAULT 0,
         army_artillery INTEGER DEFAULT 0,
@@ -85,11 +85,59 @@ _SQL = [
         status TEXT DEFAULT 'active'
     )
     """,
+    # Фракции (группировки)
+    """
+    CREATE TABLE IF NOT EXISTS factions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        strength INTEGER DEFAULT 0,
+        budget INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'active',
+        owner_telegram_id INTEGER,
+        description TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """,
+    # Очередь новостей на модерацию (бот сохраняет сюда посты из темы новостей)
+    """
+    CREATE TABLE IF NOT EXISTS pending_news (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        country_name TEXT,
+        content TEXT NOT NULL,
+        message_id INTEGER,
+        chat_id INTEGER,
+        thread_id INTEGER,
+        created_at TEXT NOT NULL,
+        processed INTEGER DEFAULT 0
+    )
+    """,
+    # Лог изменений стран и фракций (после обработки событий)
+    """
+    CREATE TABLE IF NOT EXISTS changes_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        country_name TEXT,
+        content TEXT,
+        event_type TEXT,
+        created_at TEXT NOT NULL
+    )
+    """,
+    # Сохранённые сообщения карточек стран (для редактирования в теме, без спама)
+    """
+    CREATE TABLE IF NOT EXISTS country_cards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        country_name TEXT NOT NULL UNIQUE,
+        message_id INTEGER NOT NULL,
+        chat_id INTEGER NOT NULL,
+        thread_id INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
 ]
 
 def init_db() -> None:
     """Создаёт таблицы, если их нет. Добавляет owner_telegram_id в countries."""
     conn = sqlite3.connect(DATABASE_PATH)
+    conn.execute("PRAGMA journal_mode=WAL")
     try:
         cur = conn.cursor()
         for sql in _SQL:
@@ -99,6 +147,42 @@ def init_db() -> None:
         cols = [r[1] for r in cur.execute("PRAGMA table_info(countries)").fetchall()]
         if "owner_telegram_id" not in cols:
             cur.execute("ALTER TABLE countries ADD COLUMN owner_telegram_id INTEGER")
+
+        # Миграция: дорисовать недостающие колонки countries (защита от устаревшей схемы БД после вайпа)
+        expected_country_cols = {
+            "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
+            "name": "TEXT NOT NULL",
+            "population": "INTEGER DEFAULT 120",
+            "population_capacity": "INTEGER DEFAULT 0",
+            "budget": "INTEGER DEFAULT 100000",
+            "income_daily": "INTEGER DEFAULT 0",
+            "expenses_daily": "INTEGER DEFAULT 0",
+            "army_infantry": "INTEGER DEFAULT 50",
+            "army_light_vehicles": "INTEGER DEFAULT 0",
+            "army_heavy_wheeled": "INTEGER DEFAULT 0",
+            "army_artillery": "INTEGER DEFAULT 0",
+            "army_drones": "INTEGER DEFAULT 0",
+            "army_navy": "INTEGER DEFAULT 0",
+            "stability": "REAL DEFAULT 70",
+            "happiness": "REAL DEFAULT 50",
+            "war_support": "REAL DEFAULT 50",
+            "tax_level": "TEXT DEFAULT 'Средний'",
+            "ruler": "TEXT DEFAULT ''",
+            "party": "TEXT DEFAULT ''",
+            "ideology": "TEXT DEFAULT ''",
+            "color": "TEXT DEFAULT ''",
+            "owner_telegram_id": "INTEGER",
+            "flag_file_id": "TEXT DEFAULT ''",
+            "status": "TEXT DEFAULT 'active'",
+            "ruler_user_id": "INTEGER",
+        }
+        cols_set = {r[1] for r in cur.execute("PRAGMA table_info(countries)").fetchall()}
+        for col, ddl in expected_country_cols.items():
+            if col not in cols_set:
+                try:
+                    cur.execute(f"ALTER TABLE countries ADD COLUMN {col} {ddl}")
+                except sqlite3.OperationalError:
+                    pass
 
         # Миграция: делаем telegram_id nullable в users (для регистрации по @username без Telegram ID)
         cols_users = [r[1] for r in cur.execute("PRAGMA table_info(users)").fetchall()]

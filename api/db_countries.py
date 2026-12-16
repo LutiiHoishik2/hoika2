@@ -12,6 +12,7 @@ def _connect():
 
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
@@ -120,16 +121,16 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 army_heavy_wheeled, army_artillery, army_drones, army_navy,
                 stability, happiness, war_support, tax_level, ruler, party,
                 ideology, color, ruler_user_id, flag_file_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 data["name"],
                 data.get("status", "active"),
-                data.get("population", 0),
+                data.get("population", 120),
                 data.get("population_capacity", 0),
-                data.get("budget", 0),
+                data.get("budget", 100000),
                 data.get("income_daily", 0),
                 data.get("expenses_daily", 0),
-                data.get("army_infantry", 0),
+                data.get("army_infantry", 50),
                 data.get("army_light_vehicles", 0),
                 data.get("army_heavy_wheeled", 0),
                 data.get("army_artillery", 0),
@@ -149,6 +150,34 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         )
         conn.commit()
         return True, f"Страна '{data['name']}' создана"
+    finally:
+        conn.close()
+
+
+def create_faction(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
+    """Создать новую группировку (фракцию) со стартовыми значениями."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT id FROM factions WHERE name = ?", (data["name"],))
+        if cur.fetchone():
+            return False, f"Группировка '{data['name']}' уже существует"
+
+        conn.execute(
+            """INSERT INTO factions (
+                name, strength, budget, status, owner_telegram_id, description, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                data["name"],
+                data.get("strength", 0),
+                data.get("budget", 0),
+                data.get("status", "active"),
+                data.get("owner_telegram_id"),
+                data.get("description", ""),
+                _now_iso(),
+            ),
+        )
+        conn.commit()
+        return True, f"Группировка '{data['name']}' создана"
     finally:
         conn.close()
 

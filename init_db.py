@@ -5,6 +5,7 @@ from bot.config import DATABASE_PATH
 
 conn = sqlite3.connect(DATABASE_PATH)
 conn.row_factory = sqlite3.Row
+conn.execute("PRAGMA journal_mode=WAL")
 
 # Проверяем текущие страны
 cur = conn.execute("SELECT * FROM countries")

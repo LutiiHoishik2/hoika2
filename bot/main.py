@@ -24,6 +24,7 @@ from core.scheduler import Scheduler, scheduler as scheduler_instance
 from bot.handlers_start import router as start_router, assistant_router
 from bot.handlers_edit import router as edit_router
 from bot.handlers_anreg import router as anreg_router
+from bot.news import router as news_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,6 +58,7 @@ class WarlordBot:
         self.dp.include_router(assistant_router)
         self.dp.include_router(edit_router)
         self.dp.include_router(anreg_router)
+        self.dp.include_router(news_router)
 
         # Планировщик (ядро core/)
         self.scheduler = Scheduler(self.bot)

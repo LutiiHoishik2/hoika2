@@ -264,6 +264,7 @@ def api_admin_country_my(request: Request, user=Depends(require_admin)):
     import sqlite3
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     try:
         cur = conn.execute(
             "SELECT * FROM countries WHERE owner_telegram_id = ?",

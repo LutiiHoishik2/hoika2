@@ -1,0 +1,322 @@
+"""
+bot/news.py
+Модерация новостей из темы (раздел 3 ТЗ).
+
+Хэндлер ловит сообщения из темы новостей (TARGET_CHAT_ID + TARGET_TOPIC_ID),
+сохраняет их в pending_news. Планировщик обрабатывает их пачками (по 10 за цикл):
+LLM извлекает событие, Python применяет изменения по жёстким формулам,
+карточка страны обновляется в теме.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import aiohttp
+from typing import Any
+
+from aiogram import Router, F, Bot
+from aiogram.types import Message
+from aiogram.enums import ParseMode
+
+from .config import (
+    TARGET_CHAT_ID,
+    TARGET_TOPIC_ID,
+    DEEPSEEK_API_KEY,
+    DEEPSEEK_BASE_URL,
+    DEEPSEEK_MODEL,
+    ADMIN_ID,
+    log,
+)
+from .db import (
+    save_pending_news,
+    get_pending_news,
+    mark_news_processed,
+    save_change_log,
+    get_country_by_name,
+    update_country_field_by_id,
+    get_country_by_id,
+    get_card_message,
+    save_card_message,
+    safe_get,
+)
+from .cards import build_country_card
+
+router = Router(name="warlord_news")
+
+# ---------------------------------------------------------------------------
+# ХЭНДЛЕР: ловим посты из темы новостей и кладем в pending_news
+# ---------------------------------------------------------------------------
+
+@router.message(F.chat.id == TARGET_CHAT_ID, F.message_thread_id == TARGET_TOPIC_ID)
+async def handle_news_topic(message: Message) -> None:
+    """Сохраняет пост из темы новостей в pending_news на последующую модерацию."""
+    if not TARGET_CHAT_ID or not TARGET_TOPIC_ID:
+        log.warning("TARGET_CHAT_ID / TARGET_TOPIC_ID не настроены — новости не принимаются")
+        return
+
+    text = message.text or message.caption or ""
+    if not text.strip():
+        return
+
+    # Пытаемся определить страну по названию в тексте (простой поиск)
+    country_name: str | None = None
+    from .db import get_active_countries
+    countries = get_active_countries()
+    for c in countries:
+        cn = safe_get(c, "name")
+        if cn and cn in text:
+            country_name = cn
+            break
+
+    news_id = save_pending_news(
+        country_name=country_name,
+        content=text,
+        message_id=message.message_id,
+        chat_id=message.chat.id,
+        thread_id=message.message_thread_id,
+    )
+    log.info("Новость сохранена в pending_news id=%s country=%s", news_id, country_name)
+
+
+# ---------------------------------------------------------------------------
+# LLM: извлечение события из текста новости
+# ---------------------------------------------------------------------------
+
+NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP. Твоя задача — извлечь событие из текста новости.
+
+Возможные типы событий:
+1. faction_recruit — набор в группировку. Пример: "Набор в ЧВК Вагнер: +10 бойцов". Поля: faction_name, count.
+2. country_event — событие страны (война, стихийное бедствие, праздник, реформа и т.п.). Поля: country_name, field_changes (объект с полями population, budget, army_infantry, stability, happiness, war_support), summary.
+3. other — не относится к игре.
+
+Верни ТОЛЬКО валидный JSON без markdown-обёртки, без ```json, без текста до и после.
+
+Примеры:
+Вход: "Набор в ЧВК X: +15 бойцов"
+Выход: {"event_type":"faction_recruit","faction_name":"ЧВК X","count":15}
+
+Вход: "В России произошла стачка, población снизилась на 5000, стабильность -10"
+Выход: {"event_type":"country_event","country_name":"Россия","field_changes":{"population":-5000,"stability":-10},"summary":"Стачка в России"}
+
+Вход: "Привет всем, как дела?"
+Выход: {"event_type":"other"}
+
+Текст новости: {text}
+
+JSON:"""
+
+
+async def extract_event_from_news(text: str) -> dict[str, Any]:
+    """Отправляет текст новости в LLM и возвращает извлечённое событие (dict)."""
+    if not DEEPSEEK_API_KEY:
+        return {"event_type": "other"}
+
+    headers = {
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": DEEPSEEK_MODEL,
+        "messages": [
+            {"role": "system", "content": "Ты извлекаешь события из новостей Warlord RP. Отвечай только JSON."},
+            {"role": "user", "content": NEWS_EXTRACTION_PROMPT.format(text=text)},
+        ],
+        "temperature": 0.1,
+        "max_tokens": 500,
+    }
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{DEEPSEEK_BASE_URL}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                if resp.status != 200:
+                    log.error("LLM error %s: %s", resp.status, await resp.text())
+                    return {"event_type": "other"}
+                data = await resp.json()
+                raw = data["choices"][0]["message"]["content"].strip()
+                # Убираем возможные markdown-обёртки
+                if raw.startswith("```json"):
+                    raw = raw[7:]
+                if raw.startswith("```"):
+                    raw = raw[3:]
+                if raw.endswith("```"):
+                    raw = raw[:-3]
+                raw = raw.strip()
+                return json.loads(raw)
+    except Exception as e:
+        log.exception("Ошибка извлечения события из новости: %s", e)
+        return {"event_type": "other"}
+
+
+# ---------------------------------------------------------------------------
+# Применение события (Python, жёсткие формулы — без галлюцинаций ИИ)
+# ---------------------------------------------------------------------------
+
+async def apply_extracted_event(event: dict[str, Any], bot: Bot) -> None:
+    """Применяет извлечённое событие: обновляет БД, пишет changes_log, обновляет карточку."""
+    event_type = event.get("event_type")
+
+    if event_type == "faction_recruit":
+        await _apply_faction_recruit(event)
+    elif event_type == "country_event":
+        await _apply_country_event(event, bot)
+    else:
+        log.info("Событие пропущено (type=%s): %s", event_type, event)
+
+
+async def _apply_faction_recruit(event: dict[str, Any]) -> None:
+    """Увеличивает strength фракции на count. Формула жёсткая: strength += count."""
+    faction_name = event.get("faction_name")
+    count = event.get("count", 0)
+    if not faction_name or not count:
+        return
+
+    from .db import _connect
+    import sqlite3
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
+        ).fetchone()
+        if not row:
+            log.warning("Фракция '%s' не найдена для набора", faction_name)
+            return
+        new_strength = int(row["strength"] or 0) + int(count)
+        conn.execute(
+            "UPDATE factions SET strength = ? WHERE id = ?",
+            (new_strength, row["id"]),
+        )
+        conn.commit()
+        save_change_log(
+            country_name=None,
+            content=f"Набор в '{faction_name}': +{count} бойцов (strength {row['strength']} → {new_strength})",
+            event_type="faction_recruit",
+        )
+        log.info("Фракция %s: strength %s → %s", faction_name, row["strength"], new_strength)
+    finally:
+        conn.close()
+
+
+async def _apply_country_event(event: dict[str, Any], bot: Bot) -> None:
+    """Применяет изменения к полям страны и обновляет её карточку."""
+    country_name = event.get("country_name")
+    field_changes = event.get("field_changes", {}) or {}
+    summary = event.get("summary", "")
+
+    if not country_name:
+        return
+
+    country = get_country_by_name(country_name)
+    if not country:
+        log.warning("Страна '%s' не найдена для события", country_name)
+        return
+
+    cid = country["id"]
+    changes_parts: list[str] = []
+
+    for field, delta in field_changes.items():
+        allowed = {"population", "budget", "army_infantry", "stability", "happiness", "war_support"}
+        if field not in allowed:
+            continue
+        cur = safe_get(country, field, 0)
+        try:
+            new_val = int(cur) + int(delta)
+        except (ValueError, TypeError):
+            continue
+        # Жёсткие границы
+        if field in ("stability", "happiness", "war_support"):
+            new_val = max(0, min(100, new_val))
+        elif field == "population":
+            new_val = max(0, new_val)
+        elif field == "army_infantry":
+            new_val = max(0, new_val)
+        elif field == "budget":
+            new_val = max(0, new_val)
+
+        ok, msg = update_country_field_by_id(cid, field, str(new_val), admin_id=None)
+        if ok:
+            changes_parts.append(f"{field}: {cur} → {new_val}")
+
+    # Лог изменений
+    if changes_parts:
+        content = f"{summary}\n" + "; ".join(changes_parts) if summary else "; ".join(changes_parts)
+        save_change_log(country_name=country_name, content=content, event_type="country_event")
+    else:
+        # Нет реальных изменений — не перерисовываем карточку (не спамим)
+        log.info("Страна %s: изменений нет, карточку не перерисовываем", country_name)
+        return
+
+    # Обновляем карточку в теме (редактируем существующее сообщение, иначе шлём новое)
+    updated_country = get_country_by_id(cid)
+    if not updated_country or not TARGET_CHAT_ID or not TARGET_TOPIC_ID:
+        return
+
+    card_text = build_country_card(updated_country)
+    card = get_card_message(country_name)
+
+    async def _send_or_edit() -> int | None:
+        if card:
+            try:
+                await bot.edit_message_text(
+                    chat_id=TARGET_CHAT_ID,
+                    message_id=card["message_id"],
+                    text=card_text,
+                    parse_mode=ParseMode.HTML,
+                    message_thread_id=TARGET_TOPIC_ID,
+                )
+                log.info("Карточка страны %s отредактирована (msg %s)", country_name, card["message_id"])
+                return card["message_id"]
+            except Exception as e:
+                log.warning("Не удалось отредактировать карточку %s (%s), шлю новую", country_name, e)
+        msg = await bot.send_message(
+            TARGET_CHAT_ID,
+            card_text,
+            parse_mode=ParseMode.HTML,
+            message_thread_id=TARGET_TOPIC_ID,
+        )
+        log.info("Карточка страны %s отправлена новой (msg %s)", country_name, msg.message_id)
+        return msg.message_id
+
+    try:
+        message_id = await _send_or_edit()
+        if message_id:
+            save_card_message(
+                country_name=country_name,
+                message_id=message_id,
+                chat_id=TARGET_CHAT_ID,
+                thread_id=TARGET_TOPIC_ID,
+            )
+    except Exception as e:
+        log.exception("Не удалось обновить карточку страны %s: %s", country_name, e)
+
+
+# ---------------------------------------------------------------------------
+# Пакетная обработка pending_news (вызывается из планировщика)
+# ---------------------------------------------------------------------------
+
+async def process_pending_news(bot: Bot, batch_size: int = 10) -> int:
+    """Обрабатывает до batch_size необработанных новостей. Вернуть число обработанных."""
+    news_list = get_pending_news(limit=batch_size)
+    if not news_list:
+        return 0
+
+    processed = 0
+    for news in news_list:
+        news_id = news["id"]
+        text = news["content"]
+        try:
+            event = await extract_event_from_news(text)
+            await apply_extracted_event(event, bot)
+            mark_news_processed(news_id)
+            processed += 1
+        except Exception as e:
+            log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
+            # Помечаем как обработанную, чтобы не зацикливаться
+            mark_news_processed(news_id)
+
+    log.info("Обработано новостей: %d", processed)
+    return processed

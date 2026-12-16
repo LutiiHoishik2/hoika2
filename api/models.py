@@ -122,12 +122,12 @@ class CountryEdit(BaseModel):
 class CountryCreate(BaseModel):
     name: str
     status: str = "active"
-    population: int = 0
+    population: int = 120
     population_capacity: int = 0
-    budget: float = 0.0
+    budget: float = 100000.0
     income_daily: float = 0.0
     expenses_daily: float = 0.0
-    army_infantry: int = 0
+    army_infantry: int = 50
     army_light_vehicles: int = 0
     army_heavy_wheeled: int = 0
     army_artillery: int = 0

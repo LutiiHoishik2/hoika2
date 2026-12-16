@@ -12,6 +12,7 @@ def _connect() -> sqlite3.Connection:
     from bot.config import DATABASE_PATH
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
@@ -27,12 +28,12 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS countries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            population INTEGER DEFAULT 0,
+            population INTEGER DEFAULT 120,
             population_capacity INTEGER DEFAULT 0,
-            budget INTEGER DEFAULT 0,
+            budget INTEGER DEFAULT 100000,
             income_daily INTEGER DEFAULT 0,
             expenses_daily INTEGER DEFAULT 0,
-            army_infantry INTEGER DEFAULT 0,
+            army_infantry INTEGER DEFAULT 50,
             army_light_vehicles INTEGER DEFAULT 0,
             army_heavy_wheeled INTEGER DEFAULT 0,
             army_artillery INTEGER DEFAULT 0,
@@ -49,6 +50,45 @@ def init_db() -> None:
             owner_telegram_id INTEGER,
             flag_file_id TEXT DEFAULT '',
             status TEXT DEFAULT 'active'
+        );
+
+        CREATE TABLE IF NOT EXISTS factions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            strength INTEGER DEFAULT 0,
+            budget INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            owner_telegram_id INTEGER,
+            description TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS pending_news (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            country_name TEXT,
+            content TEXT NOT NULL,
+            message_id INTEGER,
+            chat_id INTEGER,
+            thread_id INTEGER,
+            created_at TEXT NOT NULL,
+            processed INTEGER DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS changes_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            country_name TEXT,
+            content TEXT,
+            event_type TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS country_cards (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            country_name TEXT NOT NULL UNIQUE,
+            message_id INTEGER NOT NULL,
+            chat_id INTEGER NOT NULL,
+            thread_id INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
         );
         """)
         conn.commit()
@@ -166,3 +206,117 @@ def safe_get(row: sqlite3.Row | None, key: str, default: Any = None) -> Any:
         return default
     val = row[key]
     return val if val is not None else default
+
+
+# =====================================================================
+# Pending news (модерация новостей из темы)
+# =====================================================================
+
+def save_pending_news(
+    country_name: str | None,
+    content: str,
+    message_id: int | None = None,
+    chat_id: int | None = None,
+    thread_id: int | None = None,
+) -> int:
+    """Сохранить необработанную новость в pending_news. Вернуть ID записи."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            """INSERT INTO pending_news
+               (country_name, content, message_id, chat_id, thread_id, created_at, processed)
+               VALUES (?, ?, ?, ?, ?, ?, 0)""",
+            (country_name, content, message_id, chat_id, thread_id, _now_iso()),
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def get_pending_news(limit: int = 10) -> list[dict]:
+    """Получить необработанные новости (по limit штук)."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM pending_news WHERE processed = 0 ORDER BY id ASC LIMIT ?",
+            (limit,),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def mark_news_processed(news_id: int) -> None:
+    """Пометить новость как обработанную."""
+    conn = _connect()
+    try:
+        conn.execute(
+            "UPDATE pending_news SET processed = 1 WHERE id = ?",
+            (news_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def save_change_log(
+    country_name: str | None,
+    content: str,
+    event_type: str | None = None,
+) -> None:
+    """Записать событие в changes_log."""
+    conn = _connect()
+    try:
+        conn.execute(
+            """INSERT INTO changes_log (country_name, content, event_type, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (country_name, content, event_type, _now_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# =====================================================================
+# Карточки стран (хранение message_id для редактирования в теме)
+# =====================================================================
+
+def get_card_message(country_name: str) -> dict | None:
+    """Вернуть сохранённое сообщение карточки страны (или None)."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM country_cards WHERE country_name = ?",
+            (country_name,),
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def save_card_message(
+    country_name: str,
+    message_id: int,
+    chat_id: int,
+    thread_id: int,
+) -> None:
+    """Создать или обновить запись о сообщении карточки страны."""
+    conn = _connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO country_cards (country_name, message_id, chat_id, thread_id, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(country_name) DO UPDATE SET
+                message_id = excluded.message_id,
+                chat_id = excluded.chat_id,
+                thread_id = excluded.thread_id,
+                updated_at = excluded.updated_at
+            """,
+            (country_name, message_id, chat_id, thread_id, _now_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()

@@ -15,8 +15,10 @@ class CountryDB:
     def __init__(self, db_path: str):
         self.db_path = db_path
 
-    def _connect(self) -> aiosqlite.Connection:
-        return aiosqlite.connect(self.db_path)
+    async def _connect(self) -> aiosqlite.Connection:
+        conn = await aiosqlite.connect(self.db_path)
+        await conn.execute("PRAGMA journal_mode=WAL")
+        return conn
 
     async def init_db(self) -> None:
         """Create the countries table if it does not exist."""
@@ -25,12 +27,12 @@ class CountryDB:
                 CREATE TABLE IF NOT EXISTS countries (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
-                    population INTEGER DEFAULT 0,
+                    population INTEGER DEFAULT 120,
                     population_capacity INTEGER DEFAULT 0,
-                    budget INTEGER DEFAULT 0,
+                    budget INTEGER DEFAULT 100000,
                     income_daily INTEGER DEFAULT 0,
                     expenses_daily INTEGER DEFAULT 0,
-                    army_infantry INTEGER DEFAULT 0,
+                    army_infantry INTEGER DEFAULT 50,
                     army_light_vehicles INTEGER DEFAULT 0,
                     army_heavy_wheeled INTEGER DEFAULT 0,
                     army_artillery INTEGER DEFAULT 0,
@@ -68,7 +70,42 @@ class CountryDB:
                     build_slots_used INTEGER DEFAULT 0,
                     np_slots_used INTEGER DEFAULT 0,
                     res_slots_used INTEGER DEFAULT 0
-                )
+                );
+                CREATE TABLE IF NOT EXISTS factions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    strength INTEGER DEFAULT 0,
+                    budget INTEGER DEFAULT 0,
+                    status TEXT DEFAULT 'active',
+                    owner_telegram_id INTEGER,
+                    description TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pending_news (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    country_name TEXT,
+                    content TEXT NOT NULL,
+                    message_id INTEGER,
+                    chat_id INTEGER,
+                    thread_id INTEGER,
+                    created_at TEXT NOT NULL,
+                    processed INTEGER DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS changes_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    country_name TEXT,
+                    content TEXT,
+                    event_type TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS country_cards (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    country_name TEXT NOT NULL UNIQUE,
+                    message_id INTEGER NOT NULL,
+                    chat_id INTEGER NOT NULL,
+                    thread_id INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
             """)
             await conn.commit()
 
@@ -93,9 +130,8 @@ class CountryDB:
             await conn.execute(
                 """
                 UPDATE countries SET
-                    budget = ?, population = ?, soldiers = ?, stability = ?,
-                    support_war = ?, support_gov = ?, happiness = ?, life_level = ?,
-                    tax_rate = ?,
+                    budget = ?, population = ?, army_infantry = ?, stability = ?,
+                    war_support = ?, happiness = ?, tax_level = ?,
                     income_accumulator = ?, expense_accumulator = ?, pop_accumulator = ?,
                     tech_stock = ?, num_factories = ?, num_military_factories = ?,
                     num_ports = ?, num_schools = ?, num_trade_deals = ?,
@@ -109,13 +145,11 @@ class CountryDB:
                 (
                     data.get("budget", 0),
                     data.get("population", 0),
-                    data.get("soldiers", 0),
+                    data.get("army_infantry", data.get("soldiers", 0)),
                     data.get("stability", 70),
-                    data.get("support_war", 50),
-                    data.get("support_gov", 50),
+                    data.get("war_support", data.get("support_war", 50)),
                     data.get("happiness", 50),
-                    data.get("life_level", 50),
-                    data.get("tax_rate", 1.0),
+                    data.get("tax_level", data.get("tax_rate", "Средний")),
                     data.get("income_accumulator", 0),
                     data.get("expense_accumulator", 0),
                     data.get("pop_accumulator", 0),
@@ -158,3 +192,98 @@ class CountryDB:
             )
             await conn.commit()
             return cur.rowcount > 0
+
+    # =====================================================================
+    # Pending news (модерация новостей из темы)
+    # =====================================================================
+
+    async def save_pending_news(
+        self,
+        country_name: str | None,
+        content: str,
+        message_id: int | None = None,
+        chat_id: int | None = None,
+        thread_id: int | None = None,
+    ) -> int:
+        async with self._connect() as conn:
+            cur = await conn.execute(
+                """INSERT INTO pending_news
+                   (country_name, content, message_id, chat_id, thread_id, created_at, processed)
+                   VALUES (?, ?, ?, ?, ?, ?, 0)""",
+                (country_name, content, message_id, chat_id, thread_id, self._now_iso()),
+            )
+            await conn.commit()
+            return cur.lastrowid
+
+    async def get_pending_news(self, limit: int = 10) -> list[dict[str, Any]]:
+        async with self._connect() as conn:
+            async with conn.execute(
+                "SELECT * FROM pending_news WHERE processed = 0 ORDER BY id ASC LIMIT ?",
+                (limit,),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def mark_news_processed(self, news_id: int) -> None:
+        async with self._connect() as conn:
+            await conn.execute(
+                "UPDATE pending_news SET processed = 1 WHERE id = ?",
+                (news_id,),
+            )
+            await conn.commit()
+
+    async def save_change_log(
+        self,
+        country_name: str | None,
+        content: str,
+        event_type: str | None = None,
+    ) -> None:
+        async with self._connect() as conn:
+            await conn.execute(
+                """INSERT INTO changes_log (country_name, content, event_type, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (country_name, content, event_type, self._now_iso()),
+            )
+            await conn.commit()
+
+    # =====================================================================
+    # Карточки стран (хранение message_id для редактирования в теме)
+    # =====================================================================
+
+    async def get_card_message(
+        self, country_name: str
+    ) -> Optional[dict[str, Any]]:
+        async with self._connect() as conn:
+            async with conn.execute(
+                "SELECT * FROM country_cards WHERE country_name = ?",
+                (country_name,),
+            ) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row else None
+
+    async def save_card_message(
+        self,
+        country_name: str,
+        message_id: int,
+        chat_id: int,
+        thread_id: int,
+    ) -> None:
+        async with self._connect() as conn:
+            await conn.execute(
+                """
+                INSERT INTO country_cards (country_name, message_id, chat_id, thread_id, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(country_name) DO UPDATE SET
+                    message_id = excluded.message_id,
+                    chat_id = excluded.chat_id,
+                    thread_id = excluded.thread_id,
+                    updated_at = excluded.updated_at
+                """,
+                (country_name, message_id, chat_id, thread_id, self._now_iso()),
+            )
+            await conn.commit()
+
+    @staticmethod
+    def _now_iso() -> str:
+        from datetime import datetime, timezone
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")

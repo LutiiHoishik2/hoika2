@@ -15,7 +15,8 @@ from core.economy import apply_economy_tick, apply_bankruptcy
 from core.population import apply_population_tick, calculate_capacity
 from core.military import apply_stability_change
 
-from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID
+from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID, TARGET_CHAT_ID, TARGET_TOPIC_ID
+from bot.news import process_pending_news
 
 log = logging.getLogger(__name__)
 
@@ -56,8 +57,17 @@ class Scheduler:
                 log.exception("Планировщик упал: %s", exc)
 
     async def run_cycle(self) -> None:
-        """Один тик: экономика + население + стабильность для всех стран."""
+        """Один тик: новости (пачками) + экономика + население + стабильность для всех стран."""
         log.info("Цикл обновления начат: %s", datetime.now(timezone.utc).isoformat())
+
+        # 1. Обрабатываем pending_news пачками по 10, чтобы не перегружать LLM
+        if TARGET_CHAT_ID and TARGET_TOPIC_ID and self.bot:
+            try:
+                processed = await process_pending_news(self.bot, batch_size=10)
+                if processed:
+                    log.info("Новостей обработано в этом цикле: %d", processed)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ошибка обработки новостей: %s", e)
 
         countries = await self.db.get_all_countries()
         updated = 0

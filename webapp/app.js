@@ -195,6 +195,37 @@ if (btnAdminSubmit) {
     console.error("Кнопка btn-admin-submit не найдена");
 }
 
+// Заполнить список стран в форме регистрации из /api/countries
+(function loadRegisterCountries() {
+    var select = document.getElementById('reg-country');
+    if (!select) return;
+    fetch(window.APP_BASE + '/api/countries', { credentials: 'include' })
+        .then(function(response) {
+            if (!response.ok) return [];
+            return response.json();
+        })
+        .then(function(data) {
+            var countries = data && data.countries ? data.countries : [];
+            select.innerHTML = '';
+            countries.forEach(function(c) {
+                var opt = document.createElement('option');
+                opt.value = c.name;
+                opt.textContent = c.name;
+                select.add(opt);
+            });
+            if (countries.length === 0) {
+                var opt = document.createElement('option');
+                opt.value = '';
+                opt.textContent = 'Нет стран (зарегистрируйте через админа)';
+                opt.disabled = true;
+                select.add(opt);
+            }
+        })
+        .catch(function(err) {
+            console.error('Ошибка загрузки стран для регистрации:', err);
+        });
+})();
+
 // CAPTCHA helpers
 window.CAPTCHA_CODES = window.CAPTCHA_CODES || {};
 function genCaptcha(type) {
