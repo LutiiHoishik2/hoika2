@@ -6,7 +6,8 @@ SQLite + aiosqlite database layer for country statistics.
 from __future__ import annotations
 
 import aiosqlite
-from typing import Any, Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Optional
 
 
 class CountryDB:
@@ -15,10 +16,11 @@ class CountryDB:
     def __init__(self, db_path: str):
         self.db_path = db_path
 
-    async def _connect(self) -> aiosqlite.Connection:
-        conn = await aiosqlite.connect(self.db_path)
-        await conn.execute("PRAGMA journal_mode=WAL")
-        return conn
+    @asynccontextmanager
+    async def _connect(self) -> AsyncIterator[aiosqlite.Connection]:
+        async with aiosqlite.connect(self.db_path) as conn:
+            await conn.execute("PRAGMA journal_mode=WAL")
+            yield conn
 
     async def init_db(self) -> None:
         """Create the countries table if it does not exist."""
