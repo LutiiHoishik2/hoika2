@@ -73,6 +73,8 @@ class CountryDB:
                     np_slots_used INTEGER DEFAULT 0,
                     res_slots_used INTEGER DEFAULT 0
                 );
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS factions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
@@ -83,6 +85,8 @@ class CountryDB:
                     description TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS pending_news (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     country_name TEXT,
@@ -93,6 +97,8 @@ class CountryDB:
                     created_at TEXT NOT NULL,
                     processed INTEGER DEFAULT 0
                 );
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS changes_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     country_name TEXT,
@@ -100,6 +106,8 @@ class CountryDB:
                     event_type TEXT,
                     created_at TEXT NOT NULL
                 );
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS country_cards (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     country_name TEXT NOT NULL UNIQUE,
