@@ -44,7 +44,7 @@ from .db import (
 )
 from api.db_countries import create_country
 from .news import process_pending_news
-from .userbot import userbot
+from .userbot import userbot, USERBOT_TOPICS
 
 router = Router(name="warlord_topics")
 
@@ -370,11 +370,11 @@ async def reimport_history_after_wipe() -> dict[str, int]:
     # Запускаем импорт через userbot (он уже фильтрует по WIPE_DATE)
     if userbot.client is None:
         log.warning("Userbot не настроен — не удалось переимпортировать историю")
-        return {"cleared_queue": cleared_queue, "cleared_pending": cleared_pending, "imported": 0}
+        return {"cleared_queue": cleared_queue, "cleared_pending": cleared_pending, "pending_after_import": 0}
 
     # Импортируем историю для каждой темы
     total_imported = 0
-    for topic_id, topic_name in userbot.USERBOT_TOPICS.items():
+    for topic_id, topic_name in USERBOT_TOPICS.items():
         if not topic_id:
             continue
         try:
