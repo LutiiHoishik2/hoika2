@@ -82,21 +82,29 @@ async def handle_news_topic(message: Message) -> None:
 # LLM: извлечение события из текста новости
 # ---------------------------------------------------------------------------
 
-NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP. Твоя задача — извлечь событие из текста новости.
+NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP. Извлеки событие из текста новости и верни JSON.
 
-Возможные типы событий:
-1. faction_recruit — набор в группировку. Пример: "Набор в ЧВК Вагнер: +10 бойцов". Поля: faction_name, count.
-2. country_event — событие страны (война, стихийное бедствие, праздник, реформа и т.п.). Поля: country_name, field_changes (объект с полями population, budget, army_infantry, stability, happiness, war_support), summary.
-3. other — не относится к игре.
+Типы событий:
+1. faction_recruit — набор людей в группировку/фракцию. Поля: faction_name, count.
+2. country_event — событие, меняющее показатели страны: война, мобилизация, налоги, строительство, бедствие, праздник, реформа. Поля: country_name, field_changes (объект с population, budget, army_infantry, stability, happiness, war_support), summary.
+3. other — не относится к игре (разговор, приветствие, оффтоп).
 
-Верни ТОЛЬКО валидный JSON без markdown-обёртки, без ```json, без текста до и после.
+Правила:
+- Если в тексте есть название страны и изменение цифр (население, бюджет, армия, стабильность и т.п.) — это country_event.
+- Если в тексте есть набор в группу/фракцию — faction_recruit.
+- Если не ясно — other.
+
+Верни ТОЛЬКО JSON без markdown, без ```json, без текста до и после.
 
 Примеры:
-Вход: "Набор в ЧВК X: +15 бойцов"
-Выход: {{"event_type":"faction_recruit","faction_name":"ЧВК X","count":15}}
+Вход: "Набор в ЧВК Вагнер: +10 бойцов"
+Выход: {{"event_type":"faction_recruit","faction_name":"ЧВК Вагнер","count":10}}
 
-Вход: "В России произошла стачка, población снизилась на 5000, стабильность -10"
-Выход: {{"event_type":"country_event","country_name":"Россия","field_changes":{{"population":-5000,"stability":-10}},"summary":"Стачка в России"}}
+Вход: "В России mobilizatsiya, армия +500, стабильность -5"
+Выход: {{"event_type":"country_event","country_name":"Россия","field_changes":{{"army_infantry":500,"stability":-5}},"summary":"Мобилизация в России"}}
+
+Вход: "В США налоги повышены, бюджет +10000"
+Выход: {{"event_type":"country_event","country_name":"США","field_changes":{{"budget":10000}},"summary":"Повышение налогов в США"}}
 
 Вход: "Привет всем, как дела?"
 Выход: {{"event_type":"other"}}
@@ -150,6 +158,82 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
     except Exception as e:
         log.exception("Ошибка извлечения события из новости: %s", e)
         return {"event_type": "other"}
+
+
+def extract_event_fallback(text: str, countries: list[dict] | None = None) -> dict[str, Any]:
+    """Fallback-извлечение события по ключевым словам, если LLM вернул 'other'.
+    Распознаёт набор в фракцию и события страны по простым паттернам."""
+    import re
+
+    text_lower = text.lower()
+
+    # --- faction_recruit: набор в группу ---
+    recruit_patterns = [
+        r"набор\s+в\s+([^\s:,;.!?]+)",
+        r"набираем\s+в\s+([^\s:,;.!?]+)",
+        r"приём\s+в\s+([^\s:,;.!?]+)",
+    ]
+    for pat in recruit_patterns:
+        m = re.search(pat, text_lower)
+        if m:
+            faction_name = m.group(1).strip().title()
+            # ищем число
+            num_m = re.search(r"(\d+)\s*бойц", text_lower) or re.search(r"(\d+)\s*человек", text_lower) or re.search(r"\+(\d+)", text_lower)
+            count = int(num_m.group(1)) if num_m else 1
+            return {"event_type": "faction_recruit", "faction_name": faction_name, "count": count}
+
+    # --- country_event: событие страны ---
+    # Ищем название страны в тексте
+    country_name = None
+    if countries:
+        for c in countries:
+            cn = safe_get(c, "name")
+            if cn and cn.lower() in text_lower:
+                country_name = cn
+                break
+
+    if country_name:
+        field_changes: dict[str, int] = {}
+
+        # 인구 / население
+        pop_m = re.search(r"населен(?:ия|и)\s*[+-]?=?\s*(\d+)", text_lower) or re.search(r"pop.*?([+-]\d+)", text_lower)
+        if pop_m:
+            field_changes["population"] = int(pop_m.group(1))
+
+        # бюджет
+        bud_m = re.search(r"бюджет.*?([+-]\d+)", text_lower)
+        if bud_m:
+            field_changes["budget"] = int(bud_m.group(1))
+
+        # армия / пехота
+        army_m = re.search(r"арми.*?([+-]\d+)", text_lower) or re.search(r"пехота.*?([+-]\d+)", text_lower)
+        if army_m:
+            field_changes["army_infantry"] = int(army_m.group(1))
+
+        # стабильность
+        stab_m = re.search(r"стабильност.*?([+-]\d+)", text_lower)
+        if stab_m:
+            field_changes["stability"] = int(stab_m.group(1))
+
+        # счастье
+        hap_m = re.search(r"счаст.*?([+-]\d+)", text_lower)
+        if hap_m:
+            field_changes["happiness"] = int(hap_m.group(1))
+
+        # поддержка войны
+        ws_m = re.search(r"поддержк.*?войн.*?([+-]\d+)", text_lower) or re.search(r"военн.*?поддержк.*?([+-]\d+)", text_lower)
+        if ws_m:
+            field_changes["war_support"] = int(ws_m.group(1))
+
+        if field_changes:
+            return {
+                "event_type": "country_event",
+                "country_name": country_name,
+                "field_changes": field_changes,
+                "summary": f"Событие в {country_name} (fallback)",
+            }
+
+    return {"event_type": "other"}
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +402,14 @@ async def process_pending_news(bot: Bot, batch_size: int = 10) -> tuple[int, int
         text = news["content"]
         try:
             event = await extract_event_from_news(text)
+            # Fallback: если LLM не распознал событие, пробуем ключевые слова
+            if event.get("event_type") == "other":
+                from .db import get_active_countries
+                countries = get_active_countries()
+                fallback_event = extract_event_fallback(text, countries)
+                if fallback_event.get("event_type") != "other":
+                    log.info("Fallback распознал событие: %s", fallback_event)
+                    event = fallback_event
             country_updated = await apply_extracted_event(event, bot)
             mark_news_processed(news_id)
             processed += 1

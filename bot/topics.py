@@ -164,6 +164,40 @@ async def check_application_with_ai(text: str) -> dict[str, Any]:
 # ОБРАБОТКА АНКЕТ
 # ---------------------------------------------------------------------------
 
+def check_application_fallback(text: str) -> dict[str, Any]:
+    """Fallback-проверка анкеты по ключевым словам, если LLM вернул 'неизвестно'."""
+    import re
+
+    text_lower = text.lower()
+
+    # Ключевые слова принятия
+    accepted_keywords = ["принят", "одобрен", "утвержден", "утверждён", "заявка одобрена", "заявка принята"]
+    # Ключевые слова отклонения
+    rejected_keywords = ["отклонен", "отклонён", "отказ", "не принят", "не одобрен", "заявка отклонена"]
+
+    is_accepted = any(k in text_lower for k in accepted_keywords)
+    is_rejected = any(k in text_lower for k in rejected_keywords)
+
+    if is_accepted and not is_rejected:
+        # Пытаемся извлечь название страны
+        country_match = re.search(r"страна\s+([^\s:,;.!?]+)", text_lower)
+        ruler_match = re.search(r"правитель\s*[:]\s*([^\s:,;.!?]+)", text_lower)
+        return {
+            "status": "принято",
+            "country_name": country_match.group(1).strip().title() if country_match else None,
+            "ruler": ruler_match.group(1).strip() if ruler_match else None,
+        }
+    if is_rejected and not is_accepted:
+        country_match = re.search(r"страна\s+([^\s:,;.!?]+)", text_lower)
+        return {
+            "status": "отклонено",
+            "country_name": country_match.group(1).strip().title() if country_match else None,
+            "ruler": None,
+        }
+
+    return {"status": "неизвестно", "country_name": None, "ruler": None}
+
+
 async def process_applications(bot: Bot) -> dict[str, int]:
     """Обрабатывает необработанные сообщения из темы анкет.
     ИИ определяет принято/отклонено. При принятии — создаёт страну в БД.
@@ -179,6 +213,15 @@ async def process_applications(bot: Bot) -> dict[str, int]:
             status = verdict.get("status", "неизвестно")
             country_name = verdict.get("country_name")
             ruler = verdict.get("ruler")
+
+            # Fallback: если LLM не определил статус, пробуем ключевые слова
+            if status == "неизвестно":
+                fallback = check_application_fallback(text)
+                if fallback.get("status") != "неизвестно":
+                    log.info("Fallback распознал анкету: %s", fallback)
+                    status = fallback["status"]
+                    country_name = fallback.get("country_name")
+                    ruler = fallback.get("ruler")
 
             if status == "принято" and country_name:
                 # Проверяем, не существует ли уже такая страна
@@ -370,7 +413,7 @@ async def reimport_history_after_wipe() -> dict[str, int]:
     # Запускаем импорт через userbot (он уже фильтрует по WIPE_DATE)
     if userbot.client is None:
         log.warning("Userbot не настроен — не удалось переимпортировать историю")
-        return {"cleared_queue": cleared_queue, "cleared_pending": cleared_pending, "pending_after_import": 0}
+        return {"cleared_queue": cleared_queue, "cleared_pending": cleared_pending, "imported": 0}
 
     # Импортируем историю для каждой темы
     total_imported = 0
