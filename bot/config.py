@@ -24,6 +24,16 @@ WARLORD_WAR_BOT_TOKEN: str = os.getenv("WARLORD_WAR_BOT_TOKEN", "")
 WARLORD_ADMIN_PASSWORD: str = os.getenv("WARLORD_ADMIN_PASSWORD", "larpim333666999")
 
 # =====================================================================
+# USERBOT (Telethon) — чтение истории тем
+# =====================================================================
+# Поддерживаются оба формата имён переменных: TG_API_ID / API_ID
+_TG_API_ID = os.getenv("TG_API_ID", "") or os.getenv("API_ID", "")
+TG_API_ID: int = int(_TG_API_ID or "0")
+_TG_API_HASH = os.getenv("TG_API_HASH", "") or os.getenv("API_HASH", "")
+TG_API_HASH: str = _TG_API_HASH or ""
+SESSION_NAME: str = os.getenv("SESSION_NAME", "warlord_userbot")
+
+# =====================================================================
 # БАЗА ДАННЫХ
 # =====================================================================
 DATABASE_PATH: str = str(DATA_DIR / "warlord.sqlite3")
@@ -40,7 +50,8 @@ TOPIC_NEWS_COUNTRIES: int = TARGET_TOPIC_ID                                    #
 # Дополнительные темы той же супергруппы
 TOPIC_CARDS_COUNTRIES = int(os.getenv("TOPIC_CARDS_COUNTRIES", "126109") or "0")   # карточки стран
 TOPIC_CARDS_FACTIONS = int(os.getenv("TOPIC_CARDS_FACTIONS", "172865") or "0")     # карточки группировок
-TOPIC_APPLICATIONS = int(os.getenv("TOPIC_APPLICATIONS", "65885") or "0")          # анкеты
+ANKETA_TOPIC_ID = int(os.getenv("ANKETA_TOPIC_ID", "65885") or "0")                # анкеты
+TOPIC_APPLICATIONS = int(os.getenv("TOPIC_APPLICATIONS", "65885") or "0")          # анкеты (алиас)
 TOPIC_WARS = int(os.getenv("TOPIC_WARS", "83064") or "0")                          # войны стран
 
 # =====================================================================

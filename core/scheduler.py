@@ -10,6 +10,8 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
+from aiogram.enums import ParseMode
+
 from core.db_manager import CountryDB
 from core.economy import apply_economy_tick, apply_bankruptcy
 from core.population import apply_population_tick, calculate_capacity
@@ -17,6 +19,12 @@ from core.military import apply_stability_change
 
 from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID, TARGET_CHAT_ID, TARGET_TOPIC_ID
 from bot.news import process_pending_news
+from bot.db import get_card_message, save_card_message
+from bot.cards import build_country_card
+
+KEY_CARD_FIELDS = (
+    "population", "budget", "army_infantry", "stability", "happiness", "war_support",
+)
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +105,38 @@ class Scheduler:
             # Сохраняем в БД
             await self.db.save_country(cid, data)
             updated += 1
+
+            # Обновляем карточку страны в теме, если изменились ключевые поля
+            country_changed = any(
+                data.get(f) != row.get(f) for f in KEY_CARD_FIELDS
+            )
+            if country_changed and TARGET_CHAT_ID and TARGET_TOPIC_ID and self.bot:
+                try:
+                    card = get_card_message(name)
+                    card_text = build_country_card(data)
+                    if card:
+                        await self.bot.edit_message_text(
+                            chat_id=TARGET_CHAT_ID,
+                            message_id=card["message_id"],
+                            text=card_text,
+                            parse_mode=ParseMode,
+                            message_thread_id=TARGET_TOPIC_ID,
+                        )
+                    else:
+                        msg = await self.bot.send_message(
+                            TARGET_CHAT_ID,
+                            card_text,
+                            parse_mode=ParseMode,
+                            message_thread_id=TARGET_TOPIC_ID,
+                        )
+                        save_card_message(
+                            country_name=name,
+                            message_id=msg.message_id,
+                            chat_id=TARGET_CHAT_ID,
+                            thread_id=TARGET_TOPIC_ID,
+                        )
+                except Exception as e:  # noqa: BLE001
+                    log.exception("Не удалось обновить карточку страны %s: %s", name, e)
 
             # Предупреждение о стагнации населения
             cap = calculate_capacity(capital=1)

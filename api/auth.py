@@ -396,6 +396,16 @@ def approve_registration(request_id: int, admin_id: int, country_name: str = Non
         # Используем страну из заявки, если админ не выбрал другую
         final_country = country_name or req["country_name"]
 
+        # Проверяем, что страна существует
+        country_row = conn.execute(
+            "SELECT id, name, owner_telegram_id FROM countries WHERE name = ?",
+            (final_country,)
+        ).fetchone()
+        if not country_row:
+            raise ValueError(f"Страна '{final_country}' не найдена в базе стран")
+        if country_row["owner_telegram_id"] is not None:
+            raise ValueError(f"Страна '{final_country}' уже принадлежит другому игроку")
+
         # Привязываем страну к пользователю
         cur.execute(
             "UPDATE users SET is_confirmed = 1, country_name = ? WHERE telegram_id = ?",

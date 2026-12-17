@@ -117,6 +117,18 @@ class CountryDB:
                     updated_at TEXT NOT NULL
                 );
             """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS topic_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    topic_id INTEGER NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    content TEXT NOT NULL,
+                    sender_id INTEGER,
+                    created_at TEXT NOT NULL,
+                    processed INTEGER DEFAULT 0,
+                    UNIQUE(topic_id, message_id)
+                );
+            """)
             await conn.commit()
 
     async def get_country(self, country_id: int) -> Optional[dict[str, Any]]:

@@ -26,6 +26,7 @@ from bot.handlers_edit import router as edit_router
 from bot.handlers_anreg import router as anreg_router
 from bot.news import router as news_router
 from bot.topics import router as topics_router
+from bot.userbot import userbot
 
 logging.basicConfig(
     level=logging.INFO,
@@ -103,6 +104,12 @@ class WarlordBot:
 
 async def main() -> None:
     bot = WarlordBot()
+
+    # Запускаем userbot в фоне для чтения истории тем (Вариант А)
+    if userbot.client is not None:
+        asyncio.create_task(userbot.start())
+        log.info("Userbot запущен в фоне для чтения истории тем")
+
     try:
         await bot.start()
         await bot.run()
@@ -113,6 +120,8 @@ async def main() -> None:
         sys.exit(1)
     finally:
         await bot.shutdown()
+        if userbot.client is not None:
+            await userbot.stop()
 
 
 if __name__ == "__main__":

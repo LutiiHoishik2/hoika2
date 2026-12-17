@@ -17,7 +17,7 @@ from aiogram.types import (
 )
 from aiogram.enums import ParseMode
 
-from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY
+from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY, log
 from .db import get_active_countries, get_country_by_id, safe_get
 from .assistant import router as assistant_router
 from .topics import process_all_topics, router as topics_router
