@@ -39,9 +39,12 @@ from .db import (
     mark_topic_message_processed,
     save_change_log,
     get_country_by_name,
+    clear_topic_queue,
+    clear_pending_news,
 )
 from api.db_countries import create_country
 from .news import process_pending_news
+from .userbot import userbot
 
 router = Router(name="warlord_topics")
 
@@ -99,13 +102,13 @@ APPLICATION_CHECK_PROMPT = """Ты — модератор заявок на ре
 
 Примеры:
 Вход: "Заявка на регистрацию страны Россия принята. Правитель: Путин."
-Выход: {"status":"принято","country_name":"Россия","ruler":"Путин"}
+Выход: {{"status":"принято","country_name":"Россия","ruler":"Путин"}}
 
 Вход: "Заявка Германии отклонена, недостаточно данных."
-Выход: {"status":"отклонено","country_name":"Германия","ruler":null}
+Выход: {{"status":"отклонено","country_name":"Германия","ruler":null}}
 
 Вход: "Привет, хотим зарегистрировать Францию"
-Выход: {"status":"неизвестно","country_name":null,"ruler":null}
+Выход: {{"status":"неизвестно","country_name":null,"ruler":null}}
 
 Текст заявки: {text}
 
@@ -347,6 +350,46 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
         "processed_messages": total_processed,
         "updated_countries": total_updated,
         "applications": app_stats,
+    }
+
+
+async def reimport_history_after_wipe() -> dict[str, int]:
+    """Очищает topic_queue и pending_news, затем переимпортирует историю тем
+    только с даты вайпа (WIPE_DATE). Возвращает статистику импорта."""
+    from .db import count_topic_queue, count_pending_news
+
+    # Очищаем старые записи (до вайпа)
+    cleared_queue = clear_topic_queue()
+    cleared_pending = clear_pending_news()
+    log.info(
+        "Переимпорт после вайпа: очищено topic_queue=%s, pending_news=%s",
+        cleared_queue,
+        cleared_pending,
+    )
+
+    # Запускаем импорт через userbot (он уже фильтрует по WIPE_DATE)
+    if userbot.client is None:
+        log.warning("Userbot не настроен — не удалось переимпортировать историю")
+        return {"cleared_queue": cleared_queue, "cleared_pending": cleared_pending, "imported": 0}
+
+    # Импортируем историю для каждой темы
+    total_imported = 0
+    for topic_id, topic_name in userbot.USERBOT_TOPICS.items():
+        if not topic_id:
+            continue
+        try:
+            await userbot._import_topic_history(topic_id, topic_name)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Ошибка переимпорта темы %s: %s", topic_name, e)
+
+    # Считаем, сколько всего в pending_news после импорта
+    pending_count = count_pending_news()
+    log.info("Переимпорт после вайпа завершён: pending_news=%s", pending_count)
+
+    return {
+        "cleared_queue": cleared_queue,
+        "cleared_pending": cleared_pending,
+        "pending_after_import": pending_count,
     }
 
 

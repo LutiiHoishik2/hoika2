@@ -17,10 +17,10 @@ from aiogram.types import (
 )
 from aiogram.enums import ParseMode
 
-from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY, log
+from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY, log, WIPE_DATE
 from .db import get_active_countries, get_country_by_id, safe_get
 from .assistant import router as assistant_router
-from .topics import process_all_topics, router as topics_router
+from .topics import process_all_topics, reimport_history_after_wipe, router as topics_router
 from api.auth import get_registration_requests, approve_registration, reject_request
 
 router = Router(name="warlord_start")
@@ -122,6 +122,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
         [InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
         [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests")],
         [InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
+        [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
@@ -187,6 +188,32 @@ async def admin_process_topics(cb: CallbackQuery) -> None:
             await cb.message.answer(text, parse_mode=ParseMode.HTML)
     except Exception as e:  # noqa: BLE001
         log.exception("Ошибка обработки тем через кнопку: %s", e)
+        await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
+
+
+@router.callback_query(F.data == "admin:reimport_history")
+async def admin_reimport_history(cb: CallbackQuery) -> None:
+    """Кнопка админ-панели: переимпорт истории с даты вайпа (15 декабря)."""
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.")
+        return
+    await cb.answer("Переимпортирую историю с даты вайпа...")
+    try:
+        result = await reimport_history_after_wipe()
+        text = (
+            "<b>✅ Переимпорт истории завершён</b>\n\n"
+            f"<b>Очищено topic_queue:</b> {result['cleared_queue']}\n"
+            f"<b>Очищено pending_news:</b> {result['cleared_pending']}\n"
+            f"<b>В pending_news после импорта:</b> {result['pending_after_import']}\n\n"
+            f"<i>Дата вайпа: {WIPE_DATE}</i>\n"
+            "Сообщения до этой даты не импортируются."
+        )
+        try:
+            await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
+        except Exception:
+            await cb.message.answer(text, parse_mode=ParseMode.HTML)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка переимпорта истории: %s", e)
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 

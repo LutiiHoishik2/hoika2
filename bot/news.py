@@ -93,13 +93,13 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 
 Примеры:
 Вход: "Набор в ЧВК X: +15 бойцов"
-Выход: {"event_type":"faction_recruit","faction_name":"ЧВК X","count":15}
+Выход: {{"event_type":"faction_recruit","faction_name":"ЧВК X","count":15}}
 
 Вход: "В России произошла стачка, población снизилась на 5000, стабильность -10"
-Выход: {"event_type":"country_event","country_name":"Россия","field_changes":{"population":-5000,"stability":-10},"summary":"Стачка в России"}
+Выход: {{"event_type":"country_event","country_name":"Россия","field_changes":{{"population":-5000,"stability":-10}},"summary":"Стачка в России"}}
 
 Вход: "Привет всем, как дела?"
-Выход: {"event_type":"other"}
+Выход: {{"event_type":"other"}}
 
 Текст новости: {text}
 

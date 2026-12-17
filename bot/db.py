@@ -406,3 +406,45 @@ def mark_topic_message_processed(queue_id: int) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def clear_topic_queue() -> int:
+    """Очистить всю очередь topic_queue. Вернуть число удалённых записей."""
+    conn = _connect()
+    try:
+        cur = conn.execute("DELETE FROM topic_queue")
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
+def clear_pending_news() -> int:
+    """Очистить всю таблицу pending_news. Вернуть число удалённых записей."""
+    conn = _connect()
+    try:
+        cur = conn.execute("DELETE FROM pending_news")
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
+def count_topic_queue() -> int:
+    """Вернуть число записей в topic_queue."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT COUNT(*) FROM topic_queue")
+        return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
+def count_pending_news() -> int:
+    """Вернуть число записей в pending_news."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT COUNT(*) FROM pending_news")
+        return cur.fetchone()[0]
+    finally:
+        conn.close()
