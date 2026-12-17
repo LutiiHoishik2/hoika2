@@ -156,16 +156,19 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
 # Применение события (Python, жёсткие формулы — без галлюцинаций ИИ)
 # ---------------------------------------------------------------------------
 
-async def apply_extracted_event(event: dict[str, Any], bot: Bot) -> None:
-    """Применяет извлечённое событие: обновляет БД, пишет changes_log, обновляет карточку."""
+async def apply_extracted_event(event: dict[str, Any], bot: Bot) -> bool:
+    """Применяет извлечённое событие: обновляет БД, пишет changes_log, обновляет карточку.
+    Возвращает True, если страна была реально обновлена."""
     event_type = event.get("event_type")
 
     if event_type == "faction_recruit":
         await _apply_faction_recruit(event)
+        return False
     elif event_type == "country_event":
-        await _apply_country_event(event, bot)
+        return await _apply_country_event(event, bot)
     else:
         log.info("Событие пропущено (type=%s): %s", event_type, event)
+        return False
 
 
 async def _apply_faction_recruit(event: dict[str, Any]) -> None:
@@ -201,19 +204,20 @@ async def _apply_faction_recruit(event: dict[str, Any]) -> None:
         conn.close()
 
 
-async def _apply_country_event(event: dict[str, Any], bot: Bot) -> None:
-    """Применяет изменения к полям страны и обновляет её карточку."""
+async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
+    """Применяет изменения к полям страны и обновляет её карточку.
+    Возвращает True, если страна была реально обновлена."""
     country_name = event.get("country_name")
     field_changes = event.get("field_changes", {}) or {}
     summary = event.get("summary", "")
 
     if not country_name:
-        return
+        return False
 
     country = get_country_by_name(country_name)
     if not country:
         log.warning("Страна '%s' не найдена для события", country_name)
-        return
+        return False
 
     cid = country["id"]
     changes_parts: list[str] = []
@@ -241,19 +245,19 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> None:
         if ok:
             changes_parts.append(f"{field}: {cur} → {new_val}")
 
-    # Лог изменений
-    if changes_parts:
-        content = f"{summary}\n" + "; ".join(changes_parts) if summary else "; ".join(changes_parts)
-        save_change_log(country_name=country_name, content=content, event_type="country_event")
-    else:
-        # Нет реальных изменений — не перерисовываем карточку (не спамим)
+    # Нет реальных изменений — не перерисовываем карточку (не спамим)
+    if not changes_parts:
         log.info("Страна %s: изменений нет, карточку не перерисовываем", country_name)
-        return
+        return False
+
+    # Лог изменений
+    content = f"{summary}\n" + "; ".join(changes_parts) if summary else "; ".join(changes_parts)
+    save_change_log(country_name=country_name, content=content, event_type="country_event")
 
     # Обновляем карточку в теме (редактируем существующее сообщение, иначе шлём новое)
     updated_country = get_country_by_id(cid)
     if not updated_country or not TARGET_CHAT_ID or not TARGET_TOPIC_ID:
-        return
+        return True
 
     card_text = build_country_card(updated_country)
     card = get_card_message(country_name)
@@ -293,30 +297,36 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> None:
     except Exception as e:
         log.exception("Не удалось обновить карточку страны %s: %s", country_name, e)
 
+    return True
+
 
 # ---------------------------------------------------------------------------
 # Пакетная обработка pending_news (вызывается из планировщика)
 # ---------------------------------------------------------------------------
 
-async def process_pending_news(bot: Bot, batch_size: int = 10) -> int:
-    """Обрабатывает до batch_size необработанных новостей. Вернуть число обработанных."""
+async def process_pending_news(bot: Bot, batch_size: int = 10) -> tuple[int, int]:
+    """Обрабатывает до batch_size необработанных новостей.
+    Возвращает (число обработанных, число стран для которых обновлены карточки)."""
     news_list = get_pending_news(limit=batch_size)
     if not news_list:
-        return 0
+        return 0, 0
 
     processed = 0
+    updated_countries = 0
     for news in news_list:
         news_id = news["id"]
         text = news["content"]
         try:
             event = await extract_event_from_news(text)
-            await apply_extracted_event(event, bot)
+            country_updated = await apply_extracted_event(event, bot)
             mark_news_processed(news_id)
             processed += 1
+            if country_updated:
+                updated_countries += 1
         except Exception as e:
             log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
             # Помечаем как обработанную, чтобы не зацикливаться
             mark_news_processed(news_id)
 
-    log.info("Обработано новостей: %d", processed)
-    return processed
+    log.info("Обработано новостей: %d, обновлено стран: %d", processed, updated_countries)
+    return processed, updated_countries

@@ -63,9 +63,9 @@ class Scheduler:
         # 1. Обрабатываем pending_news пачками по 10, чтобы не перегружать LLM
         if TARGET_CHAT_ID and TARGET_TOPIC_ID and self.bot:
             try:
-                processed = await process_pending_news(self.bot, batch_size=10)
+                processed, updated = await process_pending_news(self.bot, batch_size=10)
                 if processed:
-                    log.info("Новостей обработано в этом цикле: %d", processed)
+                    log.info("Новостей обработано в этом цикле: %d, обновлено стран: %d", processed, updated)
             except Exception as e:  # noqa: BLE001
                 log.exception("Ошибка обработки новостей: %s", e)
 

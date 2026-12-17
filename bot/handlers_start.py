@@ -121,7 +121,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
         [InlineKeyboardButton(text="🔄 Сменить статус", callback_data="admin:status")],
         [InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
         [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests")],
-        [InlineKeyboardButton(text="🔄 Обработать темы (анкеты + новости)", callback_data="admin:process_topics")],
+        [InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
@@ -161,25 +161,25 @@ async def admin_process(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "admin:process_topics")
 async def admin_process_topics(cb: CallbackQuery) -> None:
-    """Кнопка админ-панели: ручная обработка тем (анкеты + новости)."""
+    """Кнопка админ-панели: ручная обработка всех тем сейчас."""
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.")
         return
-    await cb.answer("Запускаю обработку тем...")
+    await cb.answer("Запускаю обработку всех тем...")
     bot = cb.message.bot
     try:
         result = await process_all_topics(bot)
 
         app = result["applications"]
         text = (
-            "<b>✅ Обработка тем завершена</b>\n\n"
+            "<b>✅ Обработка всех тем завершена</b>\n\n"
+            f"<b>Обработано сообщений:</b> {result['processed_messages']}\n"
+            f"<b>Обновлено стран:</b> {result['updated_countries']}\n\n"
             "<b>Анкеты:</b>\n"
             f"• Принято: {app['принято']}\n"
             f"• Отклонено: {app['отклонено']}\n"
             f"• Неизвестно: {app['неизвестно']}\n"
-            f"• Ошибок: {app['ошибок']}\n\n"
-            f"<b>Новостей из очереди:</b> {result['news_from_queue']}\n"
-            f"<b>Из pending_news:</b> {result['pending_news_processed']}"
+            f"• Ошибок: {app['ошибок']}"
         )
         try:
             await cb.message.edit_text(text, parse_mode=ParseMode.HTML)

@@ -265,23 +265,88 @@ async def process_news_from_queue(bot: Bot) -> int:
 # ОБЩАЯ ОБРАБОТКА ВСЕХ ТЕМ (вызывается админ-командой)
 # ---------------------------------------------------------------------------
 
+NEWS_TOPICS = {
+    TOPIC_NEWS_COUNTRIES,
+    TOPIC_CARDS_COUNTRIES,
+    TOPIC_CARDS_FACTIONS,
+    TOPIC_WARS,
+}
+
+
 async def process_all_topics(bot: Bot) -> dict[str, Any]:
     """Запускает обработку всех тем: анкеты + новости (карточки стран).
-    Возвращает сводную статистику."""
-    app_stats = await process_applications(bot)
-    news_count = await process_news_from_queue(bot)
+    Собирает сообщения из topic_queue по всем настроенным темам,
+    обрабатывает батчами по 10-15 через LLM, применяет события к БД.
+    Возвращает сводную статистику: processed_messages, updated_countries,
+    applications_stats."""
+    from .db import (
+        get_unprocessed_by_topic,
+        save_pending_news,
+        mark_topic_message_processed,
+        get_active_countries,
+        safe_get,
+    )
 
-    # Также прогоняем общую очередь pending_news (если там есть накопленное)
-    try:
-        pending_processed = await process_pending_news(bot, batch_size=20)
-    except Exception as e:  # noqa: BLE001
-        log.exception("Ошибка process_pending_news: %s", e)
-        pending_processed = 0
+    total_processed = 0
+    total_updated = 0
+    app_stats = {"принято": 0, "отклонено": 0, "неизвестно": 0, "ошибок": 0}
+
+    # 1. Обрабатываем анкеты (тема анкет) — ИИ проверяет принято/отклонено
+    if TOPIC_APPLICATIONS:
+        app_stats = await process_applications(bot)
+        total_processed += sum(app_stats.values())
+
+    # 2. Собираем все необработанные сообщения из новостных тем в pending_news
+    for topic_id in NEWS_TOPICS:
+        if not topic_id:
+            continue
+        items = get_unprocessed_by_topic(topic_id, limit=200)
+        for item in items:
+            qid = item["id"]
+            text = item["content"]
+            try:
+                # Определяем страну по названию в тексте
+                countries = get_active_countries()
+                country_name = None
+                for c in countries:
+                    cn = safe_get(c, "name")
+                    if cn and cn in text:
+                        country_name = cn
+                        break
+
+                save_pending_news(
+                    country_name=country_name,
+                    content=text,
+                    message_id=item["message_id"],
+                    chat_id=item.get("chat_id") or TARGET_CHAT_ID,
+                    thread_id=item.get("thread_id") or topic_id,
+                )
+                mark_topic_message_processed(qid)
+                total_processed += 1
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ошибка переноса новости из очереди id=%s: %s", qid, e)
+                mark_topic_message_processed(qid)
+
+    # 3. Обрабатываем pending_news батчами по 15 через LLM
+    batch_size = 15
+    while True:
+        try:
+            processed, updated = await process_pending_news(bot, batch_size=batch_size)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Ошибка батчевой обработки pending_news: %s", e)
+            break
+        if processed == 0:
+            break
+        total_processed += processed
+        total_updated += updated
+        # Если пришло меньше batch_size — остатков больше нет
+        if processed < batch_size:
+            break
 
     return {
+        "processed_messages": total_processed,
+        "updated_countries": total_updated,
         "applications": app_stats,
-        "news_from_queue": news_count,
-        "pending_news_processed": pending_processed,
     }
 
 
@@ -308,16 +373,16 @@ async def cmd_process_topics(message: Message, bot: Bot) -> None:
 
         app = result["applications"]
         lines = [
-            "<b>✅ Обработка тем завершена</b>",
+            "<b>✅ Обработка всех тем завершена</b>",
+            "",
+            f"<b>Обработано сообщений:</b> {result['processed_messages']}",
+            f"<b>Обновлено стран:</b> {result['updated_countries']}",
             "",
             "<b>Анкеты:</b>",
             f"• Принято: {app['принято']}",
             f"• Отклонено: {app['отклонено']}",
             f"• Неизвестно: {app['неизвестно']}",
             f"• Ошибок: {app['ошибок']}",
-            "",
-            f"<b>Новостей из очереди:</b> {result['news_from_queue']}",
-            f"<b>Из pending_news:</b> {result['pending_news_processed']}",
         ]
 
         await status_msg.edit_text(
