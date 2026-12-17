@@ -29,10 +29,19 @@ WARLORD_ADMIN_PASSWORD: str = os.getenv("WARLORD_ADMIN_PASSWORD", "larpim3336669
 DATABASE_PATH: str = str(DATA_DIR / "warlord.sqlite3")
 
 # =====================================================================
-# ТЕЛЕГРАМ КАНАЛ
+# ТЕЛЕГРАМ КАНАЛ / ТЕМЫ СУПЕРГРУППЫ
 # =====================================================================
-TARGET_CHAT_ID: int = int(os.getenv("TARGET_CHAT_ID", "0") or "0")
-TARGET_TOPIC_ID: int = int(os.getenv("TARGET_TOPIC_ID", "0") or "0")
+# Ссылки: https://t.me/c/2446986804/{topic_id}
+# Реальный chat_id для супергруппы: -1002446986804
+TARGET_CHAT_ID: int = int(os.getenv("TARGET_CHAT_ID", "-1002446986804") or "0")
+TARGET_TOPIC_ID: int = int(os.getenv("TARGET_TOPIC_ID", "65881") or "0")      # новости стран
+TOPIC_NEWS_COUNTRIES: int = TARGET_TOPIC_ID                                    # то же самое, алиас для ясности
+
+# Дополнительные темы той же супергруппы
+TOPIC_CARDS_COUNTRIES = int(os.getenv("TOPIC_CARDS_COUNTRIES", "126109") or "0")   # карточки стран
+TOPIC_CARDS_FACTIONS = int(os.getenv("TOPIC_CARDS_FACTIONS", "172865") or "0")     # карточки группировок
+TOPIC_APPLICATIONS = int(os.getenv("TOPIC_APPLICATIONS", "65885") or "0")          # анкеты
+TOPIC_WARS = int(os.getenv("TOPIC_WARS", "83064") or "0")                          # войны стран
 
 # =====================================================================
 # АИ (DeepSeek)

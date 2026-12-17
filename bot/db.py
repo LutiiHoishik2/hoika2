@@ -90,6 +90,17 @@ def init_db() -> None:
             thread_id INTEGER NOT NULL,
             updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS topic_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            topic_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            sender_id INTEGER,
+            created_at TEXT NOT NULL,
+            processed INTEGER DEFAULT 0,
+            UNIQUE(topic_id, message_id)
+        );
         """)
         conn.commit()
     finally:
@@ -327,6 +338,70 @@ def save_card_message(
                 updated_at = excluded.updated_at
             """,
             (country_name, message_id, chat_id, thread_id, _now_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# =====================================================================
+# Очередь сообщений из тем супергруппы (ручная обработка админом)
+# =====================================================================
+
+def save_topic_message(
+    topic_id: int,
+    message_id: int,
+    content: str,
+    sender_id: int | None = None,
+) -> int:
+    """Сохранить сообщение из темы в очередь на обработку. Вернуть ID записи."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO topic_queue
+               (topic_id, message_id, content, sender_id, created_at, processed)
+               VALUES (?, ?, ?, ?, ?, 0)""",
+            (topic_id, message_id, content, sender_id, _now_iso()),
+        )
+        conn.commit()
+        return cur.lastrowid or 0
+    finally:
+        conn.close()
+
+
+def get_unprocessed_topic_messages(limit: int = 50) -> list[dict]:
+    """Получить необработанные сообщения из очереди тем."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM topic_queue WHERE processed = 0 ORDER BY id ASC LIMIT ?",
+            (limit,),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_unprocessed_by_topic(topic_id: int, limit: int = 50) -> list[dict]:
+    """Получить необработанные сообщения конкретной темы."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM topic_queue WHERE topic_id = ? AND processed = 0 ORDER BY id ASC LIMIT ?",
+            (topic_id, limit),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def mark_topic_message_processed(queue_id: int) -> None:
+    """Пометить сообщение из очереди как обработанное."""
+    conn = _connect()
+    try:
+        conn.execute(
+            "UPDATE topic_queue SET processed = 1 WHERE id = ?",
+            (queue_id,),
         )
         conn.commit()
     finally:

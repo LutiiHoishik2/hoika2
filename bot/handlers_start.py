@@ -20,6 +20,7 @@ from aiogram.enums import ParseMode
 from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY
 from .db import get_active_countries, get_country_by_id, safe_get
 from .assistant import router as assistant_router
+from .topics import process_all_topics, router as topics_router
 from api.auth import get_registration_requests, approve_registration, reject_request
 
 router = Router(name="warlord_start")
@@ -120,6 +121,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
         [InlineKeyboardButton(text="🔄 Сменить статус", callback_data="admin:status")],
         [InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
         [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests")],
+        [InlineKeyboardButton(text="🔄 Обработать темы (анкеты + новости)", callback_data="admin:process_topics")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
@@ -146,7 +148,7 @@ async def admin_close(cb: CallbackQuery) -> None:
 @router.callback_query(F.data == "admin:process")
 async def admin_process(cb: CallbackQuery) -> None:
     if cb.from_user.id != ADMIN_ID:
-        await cb.answer("❌ Только для админа.")
+        await cb.answer("❌ Только для админа.") 
         return
     await cb.answer("Запускаю цикл обновления...")
     sched = getattr(cb.message.bot, "_scheduler", None)
@@ -155,6 +157,37 @@ async def admin_process(cb: CallbackQuery) -> None:
         await cb.message.answer("✅ Цикл обновления завершён.")
     else:
         await cb.message.answer("⚠️ Планировщик не инициализирован.")
+
+
+@router.callback_query(F.data == "admin:process_topics")
+async def admin_process_topics(cb: CallbackQuery) -> None:
+    """Кнопка админ-панели: ручная обработка тем (анкеты + новости)."""
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.")
+        return
+    await cb.answer("Запускаю обработку тем...")
+    bot = cb.message.bot
+    try:
+        result = await process_all_topics(bot)
+
+        app = result["applications"]
+        text = (
+            "<b>✅ Обработка тем завершена</b>\n\n"
+            "<b>Анкеты:</b>\n"
+            f"• Принято: {app['принято']}\n"
+            f"• Отклонено: {app['отклонено']}\n"
+            f"• Неизвестно: {app['неизвестно']}\n"
+            f"• Ошибок: {app['ошибок']}\n\n"
+            f"<b>Новостей из очереди:</b> {result['news_from_queue']}\n"
+            f"<b>Из pending_news:</b> {result['pending_news_processed']}"
+        )
+        try:
+            await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
+        except Exception:
+            await cb.message.answer(text, parse_mode=ParseMode.HTML)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка обработки тем через кнопку: %s", e)
+        await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 
 @router.callback_query(F.data == "admin:tokens")
