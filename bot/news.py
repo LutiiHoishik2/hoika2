@@ -38,8 +38,10 @@ from .db import (
     get_card_message,
     save_card_message,
     safe_get,
+    _now_iso,
 )
 from .cards import build_country_card
+from core.military import apply_stability_change
 
 router = Router(name="warlord_news")
 
@@ -256,13 +258,13 @@ async def apply_extracted_event(event: dict[str, Any], bot: Bot) -> bool:
 
 
 async def _apply_faction_recruit(event: dict[str, Any]) -> None:
-    """Увеличивает strength фракции на count. Формула жёсткая: strength += count."""
+    """Увеличивает strength фракции на count. Создаёт фракцию если её нет."""
     faction_name = event.get("faction_name")
     count = event.get("count", 0)
     if not faction_name or not count:
         return
 
-    from .db import _connect
+    from .db import _connect, save_change_log
     import sqlite3
     conn = _connect()
     try:
@@ -270,8 +272,17 @@ async def _apply_faction_recruit(event: dict[str, Any]) -> None:
             "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
         ).fetchone()
         if not row:
-            log.warning("Фракция '%s' не найдена для набора", faction_name)
-            return
+            # Создаём фракцию со стартовыми значениями
+            conn.execute(
+                """INSERT INTO factions (name, strength, budget, status, description, created_at)
+                   VALUES (?, 0, 0, 'active', ?, ?)""",
+                (faction_name, f"Фракция '{faction_name}'", _now_iso()),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
+            ).fetchone()
+            log.info("Фракция '%s' создана (strength=0)", faction_name)
         new_strength = int(row["strength"] or 0) + int(count)
         conn.execute(
             "UPDATE factions SET strength = ? WHERE id = ?",
@@ -280,10 +291,10 @@ async def _apply_faction_recruit(event: dict[str, Any]) -> None:
         conn.commit()
         save_change_log(
             country_name=None,
-            content=f"Набор в '{faction_name}': +{count} бойцов (strength {row['strength']} → {new_strength})",
+            content=f"Набор в '{faction_name}': +{count} бойцов (strength 0 → {new_strength})",
             event_type="faction_recruit",
         )
-        log.info("Фракция %s: strength %s → %s", faction_name, row["strength"], new_strength)
+        log.info("Фракция %s: strength → %s", faction_name, new_strength)
     finally:
         conn.close()
 
@@ -306,8 +317,10 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
     cid = country["id"]
     changes_parts: list[str] = []
 
+    stability_delta = field_changes.pop("stability", None)
+
     for field, delta in field_changes.items():
-        allowed = {"population", "budget", "army_infantry", "stability", "happiness", "war_support"}
+        allowed = {"population", "budget", "army_infantry", "happiness", "war_support"}
         if field not in allowed:
             continue
         cur = safe_get(country, field, 0)
@@ -316,7 +329,7 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
         except (ValueError, TypeError):
             continue
         # Жёсткие границы
-        if field in ("stability", "happiness", "war_support"):
+        if field in ("happiness", "war_support"):
             new_val = max(0, min(100, new_val))
         elif field == "population":
             new_val = max(0, new_val)
@@ -328,6 +341,27 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
         ok, msg = update_country_field_by_id(cid, field, str(new_val), admin_id=None)
         if ok:
             changes_parts.append(f"{field}: {cur} → {new_val}")
+
+    # Стабильность применяется по формуле (бунты при <25, штраф фабрик при 25-49)
+    if stability_delta is not None:
+        cur_stab = safe_get(country, "stability", 70)
+        try:
+            new_stab = int(cur_stab) + int(stability_delta)
+        except (ValueError, TypeError):
+            new_stab = cur_stab
+        # Применяем через формулу apply_stability_change
+        data_for_stab = {"stability": cur_stab, "soldiers": safe_get(country, "soldiers", 0)}
+        data_for_stab = apply_stability_change(data_for_stab, delta_st=int(stability_delta))
+        new_stab = data_for_stab["stability"]
+        stability_changed = new_stab != cur_stab
+        if stability_changed:
+            ok, msg = update_country_field_by_id(cid, "stability", str(new_stab), admin_id=None)
+            if ok:
+                changes_parts.append(f"stability: {cur_stab} → {new_stab}")
+                if data_for_stab.get("stability_penalty_active"):
+                    changes_parts.append("штраф стабильности: доходы фабрик /2")
+                if data_for_stab.get("stability", 100) < 25:
+                    changes_parts.append("бунт: солдаты -20%")
 
     # Нет реальных изменений — не перерисовываем карточку (не спамим)
     if not changes_parts:

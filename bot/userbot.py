@@ -14,14 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Optional
 
 try:
     from telethon import TelegramClient, events
     from telethon.errors import SessionPasswordNeededError
-    from telethon.sessions import StringSession
     _TELETHON_AVAILABLE = True
 except ImportError:  # telethon не установлен — userbot недоступен
     _TELETHON_AVAILABLE = False
@@ -73,11 +71,6 @@ class WarLordUserbot:
             )
             return
 
-        # Строка сессии (TG_SESSION_STRING) имеет приоритет над файлом сессии:
-        # в контейнере нет интерактивного ввода, поэтому логин по телефону невозможен.
-        session_string = os.getenv("TG_SESSION_STRING", "").strip()
-        if session_string:
-            session = StringSession(session_string)
         self.client = TelegramClient(session, int(api_id), api_hash)
 
     async def start(self) -> None:
@@ -86,16 +79,7 @@ class WarLordUserbot:
             logger.info("Userbot не настроен (клиент None) — пропускаем запуск")
             return
 
-        # connect() вместо start(): start() просит телефон через input() и падает с EOFError
-        await self.client.connect()
-        if not await self.client.is_user_authorized():
-            logger.error(
-                "Userbot не авторизован: задайте TG_SESSION_STRING (StringSession) "
-                "или положите файл сессии %s.session в том. Userbot не запущен.",
-                SESSION_NAME,
-            )
-            await self.client.disconnect()
-            return
+        await self.client.start()
         logger.info("Userbot запущен")
 
         # Читаем историю всех настроенных тем

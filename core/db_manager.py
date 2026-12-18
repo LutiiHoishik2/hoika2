@@ -71,7 +71,9 @@ class CountryDB:
                     afk_income_daily INTEGER DEFAULT 0,
                     build_slots_used INTEGER DEFAULT 0,
                     np_slots_used INTEGER DEFAULT 0,
-                    res_slots_used INTEGER DEFAULT 0
+                    res_slots_used INTEGER DEFAULT 0,
+                    army_accumulator REAL DEFAULT 0,
+                    mob_accumulator REAL DEFAULT 0
                 );
             """)
             await conn.execute("""
@@ -131,6 +133,18 @@ class CountryDB:
             """)
             await conn.commit()
 
+        # Миграция: добавить army_accumulator и mob_accumulator если нет (для существующих БД)
+        try:
+            await conn.execute("ALTER TABLE countries ADD COLUMN army_accumulator REAL DEFAULT 0")
+            await conn.commit()
+        except Exception:
+            pass  # Колонка уже существует
+        try:
+            await conn.execute("ALTER TABLE countries ADD COLUMN mob_accumulator REAL DEFAULT 0")
+            await conn.commit()
+        except Exception:
+            pass
+
     async def get_country(self, country_id: int) -> Optional[dict[str, Any]]:
         async with self._connect() as conn:
             async with conn.execute(
@@ -161,6 +175,7 @@ class CountryDB:
                     negative_budget_days = ?,
                     afk_budget_start = ?, afk_income_daily = ?,
                     build_slots_used = ?, np_slots_used = ?, res_slots_used = ?,
+                    army_accumulator = ?, mob_accumulator = ?,
                     status = ?
                 WHERE id = ?
                 """,
@@ -193,6 +208,8 @@ class CountryDB:
                     data.get("build_slots_used", 0),
                     data.get("np_slots_used", 0),
                     data.get("res_slots_used", 0),
+                    data.get("army_accumulator", 0.0),
+                    data.get("mob_accumulator", 0.0),
                     data.get("status", "active"),
                     country_id,
                 ),

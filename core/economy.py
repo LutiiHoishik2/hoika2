@@ -149,6 +149,9 @@ def apply_economy_tick(
         data.get("num_factories", 0),
         bonus,
     )
+    # Штраф стабильности 25-49: доходы от фабрик пополам
+    if data.get("stability_penalty_active"):
+        factory_income = math.floor(factory_income * 0.5)
     port_income = calculate_port_income(
         data.get("num_ports", 0),
         bonus,

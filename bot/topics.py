@@ -42,7 +42,6 @@ from .db import (
     clear_topic_queue,
     clear_pending_news,
 )
-from api.db_countries import create_country
 from .news import process_pending_news
 from .userbot import userbot, USERBOT_TOPICS
 
@@ -198,11 +197,231 @@ def check_application_fallback(text: str) -> dict[str, Any]:
     return {"status": "неизвестно", "country_name": None, "ruler": None}
 
 
+def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
+    """Парсит текст анкеты и создаёт/обновляет страну в countries.
+    Извлекает: название, правителя, солдат, население, бюджет, стабильность, цвет, флаг.
+    Возвращает dict с результатом: {ok, country_name, action, message}."""
+    import re
+
+    from .db import _connect, get_country_by_name, save_change_log
+
+    text_lower = text.lower()
+
+    # --- Извлекаем название страны ---
+    country_name = None
+    patterns_name = [
+        r"страна\s*[:=]\s*([^\n,;.!?]+)",
+        r"страна\s+([^\n,;.!?]+)",
+        r"название\s*[:=]\s*([^\n,;.!?]+)",
+        r"государство\s*[:=]\s*([^\n,;.!?]+)",
+    ]
+    for pat in patterns_name:
+        m = re.search(pat, text_lower)
+        if m:
+            country_name = m.group(1).strip().title()
+            break
+
+    # --- Извлекаем правителя ---
+    ruler = ""
+    m = re.search(r"правитель\s*[:=]\s*([^\n,;.!?]+)", text_lower)
+    if m:
+        ruler = m.group(1).strip()
+
+    # --- Извлекаем солдат / армию ---
+    soldiers = 50
+    m = re.search(r"солдат\s*[:=]\s*(\d+)", text_lower) or re.search(r"солдаты\s*[:=]\s*(\d+)", text_lower) or re.search(r"армия\s*[:=]\s*(\d+)", text_lower) or re.search(r"пехота\s*[:=]\s*(\d+)", text_lower)
+    if m:
+        soldiers = max(50, int(m.group(1)))
+
+    # --- Извлекаем население ---
+    population = 120
+    m = re.search(r"населен(?:ия|и)\s*[:=]\s*(\d+)", text_lower) or re.search(r"население\s*[:=]\s*(\d+)", text_lower) or re.search(r"граждан\s*[:=]\s*(\d+)", text_lower) or re.search(r"человек\s*[:=]\s*(\d+)", text_lower)
+    if m:
+        population = max(120, int(m.group(1)))
+
+    # --- Извлекаем бюджет ---
+    budget = 100000
+    m = re.search(r"бюджет\s*[:=]\s*(\d+)", text_lower) or re.search(r"казна\s*[:=]\s*(\d+)", text_lower)
+    if m:
+        budget = max(100000, int(m.group(1)))
+
+    # --- Извлекаем стабильность ---
+    stability = 70
+    m = re.search(r"стабильност\s*[:=]\s*(\d+)", text_lower)
+    if m:
+        stability = max(0, min(100, int(m.group(1))))
+
+    # --- Извлекаем цвет ---
+    color = ""
+    m = re.search(r"цвет\s*[:=]\s*([^\n,;.!?]+)", text_lower)
+    if m:
+        color = m.group(1).strip()
+
+    # --- Извлекаем флаг (file_id) ---
+    flag_file_id = ""
+    m = re.search(r"флаг\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флажок\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флаг\s+([A-Za-z0-9_\-]+)", text_lower)
+    if m:
+        flag_file_id = m.group(1).strip()
+
+    if not country_name:
+        return {"ok": False, "country_name": None, "action": "error", "message": "Не удалось извлечь название страны"}
+
+    conn = _connect()
+    try:
+        existing = get_country_by_name(country_name)
+
+        if existing:
+            # Обновляем поля
+            updates = []
+            if ruler:
+                conn.execute("UPDATE countries SET ruler = ? WHERE name = ?", (ruler, country_name))
+                updates.append("ruler")
+            if color:
+                conn.execute("UPDATE countries SET color = ? WHERE name = ?", (color, country_name))
+                updates.append("color")
+            if flag_file_id:
+                conn.execute("UPDATE countries SET flag_file_id = ? WHERE name = ?", (flag_file_id, country_name))
+                updates.append("flag_file_id")
+            # Числовые поля обновляем только если в анкете указаны явно
+            if re.search(r"солдат\s*[:=]\s*(\d+)|солдаты\s*[:=]\s*(\d+)|армия\s*[:=]\s*(\d+)|пехота\s*[:=]\s*(\d+)", text_lower):
+                conn.execute("UPDATE countries SET army_infantry = ? WHERE name = ?", (str(soldiers), country_name))
+                updates.append("army_infantry")
+            if re.search(r"населен(?:ия|и)\s*[:=]\s*(\d+)|население\s*[:=]\s*(\d+)|граждан\s*[:=]\s*(\d+)", text_lower):
+                conn.execute("UPDATE countries SET population = ? WHERE name = ?", (str(population), country_name))
+                updates.append("population")
+            if re.search(r"бюджет\s*[:=]\s*(\d+)|казна\s*[:=]\s*(\d+)", text_lower):
+                conn.execute("UPDATE countries SET budget = ? WHERE name = ?", (str(budget), country_name))
+                updates.append("budget")
+            if re.search(r"стабильност\s*[:=]\s*(\d+)", text_lower):
+                conn.execute("UPDATE countries SET stability = ? WHERE name = ?", (str(stability), country_name))
+                updates.append("stability")
+
+            conn.execute("UPDATE countries SET status = 'active' WHERE name = ?", (country_name,))
+            conn.commit()
+
+            return {
+                "ok": True,
+                "country_name": country_name,
+                "action": "updated",
+                "message": f"Страна обновлена: {', '.join(updates) if updates else 'без изменений'}",
+            }
+        else:
+            # Создаём новую страну со стартовыми значениями
+            conn.execute(
+                """INSERT INTO countries
+                   (name, status, ruler, color, flag_file_id, population, army_infantry, budget, stability)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, color, flag_file_id, population, soldiers, budget, stability),
+            )
+            conn.commit()
+
+            save_change_log(
+                country_name=country_name,
+                content=f"Страна создана из анкеты (userbot импорт). pop={population}, army={soldiers}, budget={budget}, stability={stability}",
+                event_type="country_created_from_application",
+            )
+            return {
+                "ok": True,
+                "country_name": country_name,
+                "action": "created",
+                "message": f"Страна '{country_name}' создана",
+            }
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка создания страны '%s': %s", country_name, e)
+        return {"ok": False, "country_name": country_name, "action": "error", "message": str(e)}
+    finally:
+        conn.close()
+
+
+def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
+    """Парсит текст анкеты группировки и создаёт запись в factions.
+    Извлекает: название, описание.
+    Возвращает dict с результатом: {ok, faction_name, action, message}."""
+    import re
+
+    text_lower = text.lower()
+
+    # --- Извлекаем название группировки ---
+    faction_name = None
+    patterns_name = [
+        r"фракция\s*[:=]\s*([^\n,;.!?]+)",
+        r"группировк(?:а|у|е)\s*[:=]\s*([^\n,;.!?]+)",
+        r"фракция\s+([^\n,;.!?]+)",
+        r"группировк(?:а|у|е)\s+([^\n,;.!?]+)",
+    ]
+    for pat in patterns_name:
+        m = re.search(pat, text_lower)
+        if m:
+            faction_name = m.group(1).strip().title()
+            break
+
+    if not faction_name:
+        return {"ok": False, "faction_name": None, "action": "error", "message": "Не удалось извлечь название группировки"}
+
+    # --- Извлекаем описание ---
+    description = ""
+    m = re.search(r"описание\s*[:=]\s*([^\n,;.!?]+)", text_lower)
+    if m:
+        description = m.group(1).strip()
+
+    from .db import _connect, save_change_log
+    conn = _connect()
+    try:
+        existing = conn.execute(
+            "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
+        ).fetchone()
+        now = None
+
+        if existing:
+            # Обновляем описание если указано
+            updates = []
+            if description:
+                conn.execute("UPDATE factions SET description = ? WHERE id = ?", (description, existing["id"]))
+                updates.append("description")
+            conn.commit()
+            return {
+                "ok": True,
+                "faction_name": faction_name,
+                "action": "updated",
+                "message": f"Группировка обновлена: {', '.join(updates) if updates else 'без изменений'}",
+            }
+        else:
+            # Создаём новую группировку
+            from datetime import timezone
+            from datetime import datetime
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            conn.execute(
+                """INSERT INTO factions (name, strength, budget, status, description, created_at)
+                   VALUES (?, 0, 0, 'active', ?, ?)""",
+                (faction_name, description or f"Группировка '{faction_name}'", now),
+            )
+            conn.commit()
+            save_change_log(
+                country_name=None,
+                content=f"Группировка создана из анкеты: '{faction_name}' (strength=0, budget=0)",
+                event_type="faction_created",
+            )
+            return {
+                "ok": True,
+                "faction_name": faction_name,
+                "action": "created",
+                "message": f"Группировка '{faction_name}' создана",
+            }
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка создания группировки '%s': %s", faction_name, e)
+        return {"ok": False, "faction_name": faction_name, "action": "error", "message": str(e)}
+    finally:
+        conn.close()
+
+
 async def process_applications(bot: Bot) -> dict[str, int]:
     """Обрабатывает необработанные сообщения из темы анкет.
     ИИ определяет принято/отклонено. При принятии — создаёт страну в БД.
+    Также читает pending_news от userbot (thread_id=ANKETA_TOPIC_ID) и парсит их.
     Возвращает статистику: {принято, отклонено, неизвестно, ошибок}."""
     stats = {"принято": 0, "отклонено": 0, "неизвестно": 0, "ошибок": 0}
+
+    # 1. Читаем из topic_queue (ручная обработка админом)
     items = get_unprocessed_by_topic(TOPIC_APPLICATIONS, limit=100)
 
     for item in items:
@@ -224,33 +443,38 @@ async def process_applications(bot: Bot) -> dict[str, int]:
                     ruler = fallback.get("ruler")
 
             if status == "принято" and country_name:
-                # Проверяем, не существует ли уже такая страна
-                existing = get_country_by_name(country_name)
-                if existing:
-                    log.warning("Страна '%s' уже существует в БД, пропускаем", country_name)
-                    mark_topic_message_processed(qid)
-                    stats["неизвестно"] += 1
-                    continue
+                # Определяем тип: страна или группировка
+                text_lower = text.lower()
+                is_faction = any(k in text_lower for k in ["фракция", "группировк"])
 
-                ok, msg = create_country(
-                    {
-                        "name": country_name,
-                        "status": "active",
-                        "ruler": ruler or "",
-                    },
-                    admin_id=ADMIN_ID,
-                )
-                if ok:
-                    save_change_log(
-                        country_name=country_name,
-                        content=f"Страна создана из анкеты (тема анкет). {msg}",
-                        event_type="country_created_from_application",
-                    )
-                    log.info("Анкета принята: страна '%s' создана (%s)", country_name, msg)
-                    stats["принято"] += 1
+                if is_faction:
+                    result = parse_anketa_and_create_faction(text)
+                    if result["ok"]:
+                        log.info(
+                            "Анкета принята: группировка '%s' %s (%s)",
+                            result["faction_name"], result["action"], result["message"],
+                        )
+                        stats["принято"] += 1
+                    else:
+                        log.error("Не удалось создать группировку '%s': %s", country_name, result["message"])
+                        stats["ошибок"] += 1
                 else:
-                    log.error("Не удалось создать страну '%s': %s", country_name, msg)
-                    stats["ошибок"] += 1
+                    # Проверяем, не существует ли уже такая страна
+                    existing = get_country_by_name(country_name)
+                    if existing:
+                        log.warning("Страна '%s' уже существует в БД, пропускаем", country_name)
+                        mark_topic_message_processed(qid)
+                        stats["неизвестно"] += 1
+                        continue
+
+                    # Создаём страну через прямой SQL (парсим все поля из текста)
+                    result = parse_anketa_and_create_country(text)
+                    if result["ok"]:
+                        log.info("Анкета принята: страна '%s' создана (%s)", country_name, result["message"])
+                        stats["принято"] += 1
+                    else:
+                        log.error("Не удалось создать страну '%s': %s", country_name, result["message"])
+                        stats["ошибок"] += 1
             elif status == "отклонено":
                 log.info("Анкета отклонена ИИ: %s", text[:100])
                 stats["отклонено"] += 1
@@ -262,6 +486,43 @@ async def process_applications(bot: Bot) -> dict[str, int]:
         except Exception as e:  # noqa: BLE001
             log.exception("Ошибка обработки анкеты id=%s: %s", qid, e)
             mark_topic_message_processed(qid)
+            stats["ошибок"] += 1
+
+    # 2. Читаем pending_news от userbot (thread_id=ANKETA_TOPIC_ID, country_name IS NULL)
+    from .db import get_pending_news_by_topic_null_country, mark_news_processed as mark_pending_processed
+
+    pending = get_pending_news_by_topic_null_country(ANKETA_TOPIC_ID, limit=100)
+    for news in pending:
+        news_id = news["id"]
+        text = news["content"]
+        try:
+            # Определяем тип анкеты: страна или группировка
+            text_lower = text.lower()
+            is_faction = any(k in text_lower for k in ["фракция", "группировк"])
+
+            if is_faction:
+                result = parse_anketa_and_create_faction(text)
+                if result["ok"]:
+                    log.info(
+                        "Userbot анкета: группировка '%s' %s (%s)",
+                        result["faction_name"], result["action"], result["message"],
+                    )
+                    stats["принято"] += 1
+                else:
+                    log.warning("Userbot анкета группировки: %s", result["message"])
+                    stats["ошибок"] += 1
+            else:
+                result = parse_anketa_and_create_country(text)
+                if result["ok"]:
+                    log.info("Userbot анкета: страна '%s' %s (%s)", result["country_name"], result["action"], result["message"])
+                    stats["принято"] += 1
+                else:
+                    log.warning("Userbot анкета: не удалось распарсить: %s", result["message"])
+                    stats["ошибок"] += 1
+            mark_pending_processed(news_id)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Ошибка обработки userbot анкеты id=%s: %s", news_id, e)
+            mark_pending_processed(news_id)
             stats["ошибок"] += 1
 
     return stats

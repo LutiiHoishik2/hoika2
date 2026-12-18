@@ -175,6 +175,8 @@ def init_db() -> None:
             "flag_file_id": "TEXT DEFAULT ''",
             "status": "TEXT DEFAULT 'active'",
             "ruler_user_id": "INTEGER",
+            "army_accumulator": "REAL DEFAULT 0",
+            "mob_accumulator": "REAL DEFAULT 0",
         }
         cols_set = {r[1] for r in cur.execute("PRAGMA table_info(countries)").fetchall()}
         for col, ddl in expected_country_cols.items():

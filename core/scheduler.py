@@ -13,8 +13,8 @@ from datetime import datetime, timezone
 from aiogram.enums import ParseMode
 
 from core.db_manager import CountryDB
-from core.economy import apply_economy_tick, apply_bankruptcy
-from core.population import apply_population_tick, calculate_capacity
+from core.economy import apply_economy_tick, apply_bankruptcy, calculate_factory_income
+from core.population import apply_population_tick, apply_mobilization, calculate_capacity
 from core.military import apply_stability_change
 
 from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID, TARGET_CHAT_ID, TARGET_TOPIC_ID
@@ -85,11 +85,14 @@ class Scheduler:
             cid = row["id"]
             name = row["name"] or "?"
 
-            # 1. Экономика (тиковый расчёт дохода/расхода, аккумуляторы)
+            # 1. Стабильность (проверка бунтов при <25, штраф фабрик при 25-49)
             data = dict(row)
+            data = apply_stability_change(data, delta_st=0)
+
+            # 2. Экономика (тиковый расчёт дохода/расхода, аккумуляторы; учитывает stability_penalty_active)
             data = apply_economy_tick(data)
 
-            # 2. Население (тиковый прирост, аккумулятор)
+            # 3. Население (тиковый прирост, аккумулятор)
             data = apply_population_tick(
                 data,
                 act=0,
@@ -99,7 +102,55 @@ class Scheduler:
                 cap_total=calculate_capacity(capital=1),
             )
 
-            # 3. Стабильность (если банкротство — применяем штрафы)
+            # 4. Добровольный рост армии: +5 солдат в день (аккумулятор, 12 тиков в сутках)
+            army_acc = data.get("army_accumulator", 0.0) + 5.0 / 12.0
+            army_growth = int(army_acc)
+            army_acc = army_acc - army_growth
+
+            # 5. Мобилизация (уровень зависит от поддержки войны и счастья)
+            ws = data.get("war_support", 50)
+            hp = data.get("happiness", 50)
+
+            if ws >= 80 and hp >= 80:
+                mob_percent = 0.05      # 全面 mobilization: 5% населения в сутки
+                stab_cost = -2
+            elif ws >= 60 and hp >= 60:
+                mob_percent = 0.03      # Общая мобилизация: 3% в сутки
+                stab_cost = -1
+            elif ws >= 40 and hp >= 40:
+                mob_percent = 0.015     # Частичная мобилизация: 1.5% в сутки
+                stab_cost = 0
+            elif ws >= 20 and hp >= 20:
+                mob_percent = 0.005     # Ограниченная мобилизация: 0.5% в сутки
+                stab_cost = 0
+            else:
+                mob_percent = 0.0
+                stab_cost = 0
+
+            mob_acc = data.get("mob_accumulator", 0.0)
+            if mob_percent > 0:
+                mob_acc += pop * mob_percent / 12.0
+            mob_soldiers = int(mob_acc)
+            mob_acc = mob_acc - mob_soldiers
+
+            pop = data.get("population", 0)
+            army = data.get("army_infantry", 0)
+            free_pop = pop - army  # civiles не в армии
+
+            # Добровольцы (из свободного населения)
+            voluntary = min(army_growth, free_pop)
+            # Мобилизованные (из свободного населения)
+            mobilized = min(mob_soldiers, max(0, free_pop - voluntary))
+
+            data["army_infantry"] = min(pop, army + voluntary + mobilized)
+            data["army_accumulator"] = army_acc
+            data["mob_accumulator"] = mob_acc
+
+            # Стабильность: цена мобилизации
+            if stab_cost != 0 and (voluntary + mobilized) > 0:
+                data["stability"] = max(0, min(100, data.get("stability", 70) + stab_cost))
+
+            # 6. Стабильность (если банкротство — применяем штрафы)
             data = apply_bankruptcy(data)
 
             # Сохраняем в БД

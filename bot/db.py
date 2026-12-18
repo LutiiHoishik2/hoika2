@@ -48,6 +48,9 @@ def init_db() -> None:
             ideology TEXT DEFAULT '',
             color TEXT DEFAULT '',
             owner_telegram_id INTEGER,
+            ruler_user_id INTEGER,
+            army_accumulator REAL DEFAULT 0,
+            mob_accumulator REAL DEFAULT 0,
             flag_file_id TEXT DEFAULT '',
             status TEXT DEFAULT 'active'
         );
@@ -103,6 +106,33 @@ def init_db() -> None:
         );
         """)
         conn.commit()
+    finally:
+        conn.close()
+
+    # Миграция: добавить ruler_user_id если колонки нет (для существующих БД)
+    try:
+        conn = _connect()
+        try:
+            conn.execute("ALTER TABLE countries ADD COLUMN ruler_user_id INTEGER")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # Колонка уже существует
+    finally:
+        conn.close()
+
+    # Миграция: добавить army_accumulator и mob_accumulator если нет
+    try:
+        conn = _connect()
+        try:
+            conn.execute("ALTER TABLE countries ADD COLUMN army_accumulator REAL DEFAULT 0")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+        try:
+            conn.execute("ALTER TABLE countries ADD COLUMN mob_accumulator REAL DEFAULT 0")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
     finally:
         conn.close()
 
@@ -278,6 +308,19 @@ def mark_news_processed(news_id: int) -> None:
             (news_id,),
         )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def get_pending_news_by_topic_null_country(topic_id: int, limit: int = 100) -> list[dict]:
+    """Получить необработанные новости из темы без страны (от userbot импорта)."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT * FROM pending_news WHERE processed = 0 AND thread_id = ? AND country_name IS NULL ORDER BY id ASC LIMIT ?",
+            (topic_id, limit),
+        )
+        return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
 
