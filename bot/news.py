@@ -46,6 +46,67 @@ from core.military import apply_stability_change
 router = Router(name="warlord_news")
 
 # ---------------------------------------------------------------------------
+# Сопоставление имён стран и алиасов
+# ---------------------------------------------------------------------------
+
+# Страны, о которых упоминается в новостях, но которых нет в БД — уведомляем админа один раз
+_warned_unknown_countries: set[str] = set()
+
+# Алиасы стран (сокращения → полное название)
+COUNTRY_ALIASES: dict[str, str] = {
+    "рк": "руска краина",
+    "руска": "руска краина",
+    "хиппи": "хиппиланд",
+    "хпл": "хиппиланд",
+}
+
+
+def _find_country_by_name_or_alias(name: str) -> str | None:
+    """Ищет страну по имени (регистронезависимо) или алиасу. Возвращает точное название из БД или None."""
+    from .db import get_country_by_name, get_active_countries
+
+    # 1. Точное совпадение
+    c = get_country_by_name(name)
+    if c:
+        return c["name"]
+
+    # 2. Регистронезависимое совпадение
+    name_lower = name.lower()
+    countries = get_active_countries()
+    for c in countries:
+        cn = safe_get(c, "name")
+        if cn and cn.lower() == name_lower:
+            return cn
+
+    # 3. По алиасу
+    alias_target = COUNTRY_ALIASES.get(name_lower)
+    if alias_lower:
+        for c in countries:
+            cn = safe_get(c, "name")
+            if cn and cn.lower() == alias_target:
+                return cn
+
+    return None
+
+
+async def _notify_admin_unknown_country(bot: Bot, country_name: str) -> None:
+    """Одноразовое уведомление админа о неизвестной стране (не спамить)."""
+    if country_name in _warned_unknown_countries:
+        return
+    _warned_unknown_countries.add(country_name)
+    if bot and ADMIN_ID:
+        try:
+            await bot.send_message(
+                ADMIN_ID,
+                f"⚠️ Страна '<b>{country_name}</b>' упомянута в новости, но не создана в БД.\n"
+                f"Создайте её через обработку анкет (кнопка '🔄 Обработать все темы сейчас').",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # ХЭНДЛЕР: ловим посты из темы новостей и кладем в pending_news
 # ---------------------------------------------------------------------------
 
@@ -436,7 +497,8 @@ async def process_pending_news(bot: Bot, batch_size: int = 10) -> tuple[int, int
         text = news["content"]
         try:
             event = await extract_event_from_news(text)
-            # Fallback: если LLM не распознал событие, пробуем ключевые слова
+
+            # Если LLM не распознал событие — пробуем ключевые слова
             if event.get("event_type") == "other":
                 from .db import get_active_countries
                 countries = get_active_countries()
@@ -444,6 +506,27 @@ async def process_pending_news(bot: Bot, batch_size: int = 10) -> tuple[int, int
                 if fallback_event.get("event_type") != "other":
                     log.info("Fallback распознал событие: %s", fallback_event)
                     event = fallback_event
+                else:
+                    # Событие не распознано ни LLM, ни fallback — логируем и пропускаем
+                    log.info("Событие не распознано (type=other): %s", text[:100])
+                    mark_news_processed(news_id)
+                    processed += 1
+                    continue
+
+            # Если это событие страны — проверяем, есть ли страна в БД
+            if event.get("event_type") == "country_event":
+                cname = event.get("country_name")
+                if cname:
+                    found = _find_country_by_name_or_alias(cname)
+                    if found:
+                        event["country_name"] = found
+                    else:
+                        # Страна не найдена — уведомляем админа (один раз) и пропускаем
+                        await _notify_admin_unknown_country(bot, cname)
+                        mark_news_processed(news_id)
+                        processed += 1
+                        continue
+
             country_updated = await apply_extracted_event(event, bot)
             mark_news_processed(news_id)
             processed += 1

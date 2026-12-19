@@ -199,6 +199,91 @@ def check_application_fallback(text: str) -> dict[str, Any]:
     return {"status": "неизвестно", "country_name": None, "ruler": None}
 
 
+def _clean_value(value: str) -> str:
+    """Очистить значение от markdown-символов и эмодзи в начале."""
+    import re
+    value = re.sub(r'[*_`]', '', value)
+    value = re.sub(r'^[\U0001F600-\U0001F64F\U0001F300-\U0001F5FF\U0001F680-\U0001F6FF\U0001F1E0-\U0001F1FF\u2600-\u27BF\uFE0F\s]+', '', value)
+    return value.strip()
+
+
+def _extract_after_label(text: str, label: str) -> str | None:
+    """Извлечь значение после метки label. Если пусто после двоеточия — взять следующую непустую строку."""
+    import re
+
+    text_lower = text.lower()
+    label_lower = label.lower()
+
+    # Ищем метку с возможной нумерацией "1." или "1)" перед ней
+    pattern = rf'(?:\d+[\.\)]\s*)?{re.escape(label_lower)}\s*:?\s*'
+    m = re.search(pattern, text_lower)
+    if not m:
+        return None
+
+    # Проверяем остаток той же строки после метки
+    start = m.end()
+    line_rest = text[start:]
+    line_end = line_rest.find('\n')
+    if line_end == -1:
+        line_end = len(line_rest)
+    after_label = line_rest[:line_end].strip()
+
+    if after_label:
+        return _clean_value(after_label)
+
+    # Если после метки пусто — берем следующую непустую строку
+    lines = text.split('\n')
+    for i, line in enumerate(lines):
+        if label_lower in line.lower():
+            for j in range(i + 1, min(i + 5, len(lines))):
+                next_line = lines[j].strip()
+                if next_line:
+                    # Пропускаем строки, которые выглядят как новые метки (содержат ":")
+                    if ':' not in next_line and len(next_line) < 100:
+                        return _clean_value(next_line)
+            break
+
+    return None
+
+
+def _detect_anketa_type(text: str) -> str:
+    """Определить тип анкеты: 'country', 'faction' или 'unknown'."""
+    text_lower = text.lower()
+
+    # Признаки группировки
+    faction_markers = ["префикс группировки", "название группировки"]
+    if any(m in text_lower for m in faction_markers):
+        return "faction"
+
+    # Признаки страны
+    country_markers = ["название вашей страны", "название страны"]
+    if any(m in text_lower for m in country_markers):
+        return "country"
+
+    return "unknown"
+
+
+def cleanup_wrong_factions() -> int:
+    """Удалить из factions записи, которые на самом деле страны (существуют в countries)."""
+    from .db import _connect, get_active_countries
+
+    countries = get_active_countries()
+    country_names = {c["name"].lower() for c in countries if c.get("name")}
+
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT id, name FROM factions").fetchall()
+        removed = 0
+        for row in rows:
+            if row["name"].lower() in country_names:
+                conn.execute("DELETE FROM factions WHERE id = ?", (row["id"],))
+                removed += 1
+        conn.commit()
+        return removed
+    finally:
+        conn.close()
+
+
 def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     """Парсит текст анкеты и создаёт/обновляет страну в countries.
     Извлекает: название, правителя, солдат, население, бюджет, стабильность, цвет, флаг.
@@ -209,43 +294,44 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
 
     text_lower = text.lower()
 
+    # --- Определяем тип анкеты ---
+    atype = _detect_anketa_type(text)
+    if atype != "country":
+        return {"ok": False, "country_name": None, "action": "error", "message": "Не является анкетой страны"}
+
     # --- Извлекаем название страны ---
     country_name = None
-    patterns_name = [
-        r"страна\s*[:=]\s*([^\n,;.!?]+)",
-        r"страна\s+([^\n,;.!?]+)",
-        r"название\s*[:=]\s*([^\n,;.!?]+)",
-        r"государство\s*[:=]\s*([^\n,;.!?]+)",
-    ]
-    for pat in patterns_name:
-        m = re.search(pat, text_lower)
-        if m:
-            country_name = m.group(1).strip().title()
+    for label in ["название вашей страны", "название страны"]:
+        country_name = _extract_after_label(text, label)
+        if country_name:
             break
+
+    if not country_name:
+        return {"ok": False, "country_name": None, "action": "error", "message": "Не удалось извлечь название страны"}
 
     # --- Извлекаем правителя ---
     ruler = ""
     m = re.search(r"правитель\s*[:=]\s*([^\n,;.!?]+)", text_lower)
     if m:
-        ruler = m.group(1).strip()
+        ruler = _clean_value(m.group(1).strip())
 
-    # --- Извлекаем солдат / армию ---
-    soldiers = 50
+    # --- Извлекаем солдат / армию (минимум 25) ---
+    soldiers = 25
     m = re.search(r"солдат\s*[:=]\s*(\d+)", text_lower) or re.search(r"солдаты\s*[:=]\s*(\d+)", text_lower) or re.search(r"армия\s*[:=]\s*(\d+)", text_lower) or re.search(r"пехота\s*[:=]\s*(\d+)", text_lower)
     if m:
-        soldiers = max(50, int(m.group(1)))
+        soldiers = max(25, int(m.group(1)))
 
-    # --- Извлекаем население ---
-    population = 120
+    # --- Извлекаем население (минимум 60) ---
+    population = 60
     m = re.search(r"населен(?:ия|и)\s*[:=]\s*(\d+)", text_lower) or re.search(r"население\s*[:=]\s*(\d+)", text_lower) or re.search(r"граждан\s*[:=]\s*(\d+)", text_lower) or re.search(r"человек\s*[:=]\s*(\d+)", text_lower)
     if m:
-        population = max(120, int(m.group(1)))
+        population = max(60, int(m.group(1)))
 
-    # --- Извлекаем бюджет ---
-    budget = 100000
+    # --- Извлекаем бюджет (минимум 50000) ---
+    budget = 50000
     m = re.search(r"бюджет\s*[:=]\s*(\d+)", text_lower) or re.search(r"казна\s*[:=]\s*(\d+)", text_lower)
     if m:
-        budget = max(100000, int(m.group(1)))
+        budget = max(50000, int(m.group(1)))
 
     # --- Извлекаем стабильность ---
     stability = 70
@@ -257,16 +343,13 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     color = ""
     m = re.search(r"цвет\s*[:=]\s*([^\n,;.!?]+)", text_lower)
     if m:
-        color = m.group(1).strip()
+        color = _clean_value(m.group(1).strip())
 
     # --- Извлекаем флаг (file_id) ---
     flag_file_id = ""
     m = re.search(r"флаг\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флажок\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флаг\s+([A-Za-z0-9_\-]+)", text_lower)
     if m:
-        flag_file_id = m.group(1).strip()
-
-    if not country_name:
-        return {"ok": False, "country_name": None, "action": "error", "message": "Не удалось извлечь название страны"}
+        flag_file_id = _clean_value(m.group(1).strip())
 
     conn = _connect()
     try:
@@ -343,18 +426,16 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
 
     text_lower = text.lower()
 
+    # --- Определяем тип анкеты ---
+    atype = _detect_anketa_type(text)
+    if atype != "faction":
+        return {"ok": False, "faction_name": None, "action": "error", "message": "Не является анкетой группировки"}
+
     # --- Извлекаем название группировки ---
     faction_name = None
-    patterns_name = [
-        r"фракция\s*[:=]\s*([^\n,;.!?]+)",
-        r"группировк(?:а|у|е)\s*[:=]\s*([^\n,;.!?]+)",
-        r"фракция\s+([^\n,;.!?]+)",
-        r"группировк(?:а|у|е)\s+([^\n,;.!?]+)",
-    ]
-    for pat in patterns_name:
-        m = re.search(pat, text_lower)
-        if m:
-            faction_name = m.group(1).strip().title()
+    for label in ["префикс группировки", "название группировки"]:
+        faction_name = _extract_after_label(text, label)
+        if faction_name:
             break
 
     if not faction_name:
@@ -364,7 +445,7 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
     description = ""
     m = re.search(r"описание\s*[:=]\s*([^\n,;.!?]+)", text_lower)
     if m:
-        description = m.group(1).strip()
+        description = _clean_value(m.group(1).strip())
 
     from .db import _connect, save_change_log
     conn = _connect()
@@ -372,7 +453,6 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
         existing = conn.execute(
             "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
         ).fetchone()
-        now = None
 
         if existing:
             # Обновляем описание если указано
@@ -423,6 +503,11 @@ async def process_applications(bot: Bot) -> dict[str, int]:
     Возвращает статистику: {принято, отклонено, неизвестно, ошибок}."""
     stats = {"принято": 0, "отклонено": 0, "неизвестно": 0, "ошибок": 0}
 
+    # Удаляем ошибочные записи из factions, которые на самом деле страны
+    removed = cleanup_wrong_factions()
+    if removed:
+        log.info("Очищено ошибочных записей factions (на самом деле страны): %d", removed)
+
     # 1. Читаем из topic_queue (ручная обработка админом)
     items = get_unprocessed_by_topic(TOPIC_APPLICATIONS, limit=100)
 
@@ -446,10 +531,9 @@ async def process_applications(bot: Bot) -> dict[str, int]:
 
             if status == "принято" and country_name:
                 # Определяем тип: страна или группировка
-                text_lower = text.lower()
-                is_faction = any(k in text_lower for k in ["фракция", "группировк"])
+                atype = _detect_anketa_type(text)
 
-                if is_faction:
+                if atype == "faction":
                     result = parse_anketa_and_create_faction(text)
                     if result["ok"]:
                         log.info(
@@ -499,10 +583,9 @@ async def process_applications(bot: Bot) -> dict[str, int]:
         text = news["content"]
         try:
             # Определяем тип анкеты: страна или группировка
-            text_lower = text.lower()
-            is_faction = any(k in text_lower for k in ["фракция", "группировк"])
+            atype = _detect_anketa_type(text)
 
-            if is_faction:
+            if atype == "faction":
                 result = parse_anketa_and_create_faction(text)
                 if result["ok"]:
                     log.info(
@@ -526,6 +609,11 @@ async def process_applications(bot: Bot) -> dict[str, int]:
             log.exception("Ошибка обработки userbot анкеты id=%s: %s", news_id, e)
             mark_pending_processed(news_id)
             stats["ошибок"] += 1
+
+    # Удаляем ошибочные faction-записи, которые turned out to be countries
+    removed = cleanup_wrong_factions()
+    if removed:
+        log.info("Очищено ошибочных записей factions (на самом деле страны): %d", removed)
 
     return stats
 
