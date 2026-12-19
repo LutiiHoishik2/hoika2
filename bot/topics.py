@@ -268,7 +268,7 @@ def cleanup_wrong_factions() -> int:
     from .db import _connect, get_active_countries
 
     countries = get_active_countries()
-    country_names = {c["name"].lower() for c in countries if c.get("name")}
+    country_names = {c["name"].lower() for c in countries if c["name"]}
 
     conn = _connect()
     try:

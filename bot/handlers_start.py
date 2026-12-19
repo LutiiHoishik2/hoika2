@@ -17,8 +17,9 @@ from aiogram.types import (
 )
 from aiogram.enums import ParseMode
 
-from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY, log, WIPE_DATE
-from .db import get_active_countries, get_country_by_id, safe_get
+from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY, log, WIPE_DATE, TARGET_CHAT_ID, TARGET_TOPIC_ID
+from .db import get_active_countries, get_country_by_id, get_card_message, save_card_message, safe_get
+from .cards import build_country_card
 from .assistant import router as assistant_router
 from .topics import process_all_topics, reimport_history_after_wipe, router as topics_router
 from api.auth import get_registration_requests, approve_registration, reject_request
@@ -112,17 +113,18 @@ async def web_site_button(message: Message) -> None:
 
 ADMIN_KEYBOARD = InlineKeyboardMarkup(
     inline_keyboard=[
-        [InlineKeyboardButton(text="✏️ Изменить поле", callback_data="admin:edit_stat")],
-        [InlineKeyboardButton(text="➕ Добавить объект", callback_data="admin:add_entity")],
-        [InlineKeyboardButton(text="➖ Удалить объект", callback_data="admin:remove_entity")],
-        [InlineKeyboardButton(text="🗑 Анрег страны", callback_data="admin:anreg")],
-        [InlineKeyboardButton(text="🔀 Объединить страны", callback_data="admin:merge")],
-        [InlineKeyboardButton(text="📝 Переименовать страну", callback_data="admin:rename")],
-        [InlineKeyboardButton(text="🔄 Сменить статус", callback_data="admin:status")],
-        [InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
-        [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests")],
-        [InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
-        [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history")],
+        [InlineKeyboardButton(text="✏️ Изменить поле", callback_data="admin:edit_stat"),
+         InlineKeyboardButton(text="➕ Добавить объект", callback_data="admin:add_entity")],
+        [InlineKeyboardButton(text="➖ Удалить объект", callback_data="admin:remove_entity"),
+         InlineKeyboardButton(text="🗑 Анрег страны", callback_data="admin:anreg")],
+        [InlineKeyboardButton(text="🔀 Объединить страны", callback_data="admin:merge"),
+         InlineKeyboardButton(text="📝 Переименовать страну", callback_data="admin:rename")],
+        [InlineKeyboardButton(text="🔄 Сменить статус", callback_data="admin:status"),
+         InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
+        [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests"),
+         InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
+        [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history"),
+         InlineKeyboardButton(text="🃏 Выложить все карточки", callback_data="admin:publish_cards")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
@@ -188,6 +190,72 @@ async def admin_process_topics(cb: CallbackQuery) -> None:
             await cb.message.answer(text, parse_mode=ParseMode.HTML)
     except Exception as e:  # noqa: BLE001
         log.exception("Ошибка обработки тем через кнопку: %s", e)
+        await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
+
+
+@router.callback_query(F.data == "admin:publish_cards")
+async def admin_publish_cards(cb: CallbackQuery) -> None:
+    """Кнопка админ-панели: выложить все карточки стран в тему."""
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.")
+        return
+    await cb.answer("Выкладываю карточки стран...")
+    bot = cb.message.bot
+    try:
+        countries = get_active_countries()
+        if not countries:
+            await cb.message.edit_text(
+                "❌ Активных стран не найдено.", parse_mode=ParseMode.HTML
+            )
+            return
+
+        published = 0
+        errors = 0
+        for c in countries:
+            name = safe_get(c, "name")
+            cid = c["id"]
+            if not name:
+                continue
+            try:
+                card_text = build_country_card(c)
+                card = get_card_message(name)
+                if card:
+                    await bot.edit_message_text(
+                        chat_id=TARGET_CHAT_ID,
+                        message_id=card["message_id"],
+                        text=card_text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=TARGET_TOPIC_ID,
+                    )
+                else:
+                    msg = await bot.send_message(
+                        TARGET_CHAT_ID,
+                        card_text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=TARGET_TOPIC_ID,
+                    )
+                    save_card_message(
+                        country_name=name,
+                        message_id=msg.message_id,
+                        chat_id=TARGET_CHAT_ID,
+                        thread_id=TARGET_TOPIC_ID,
+                    )
+                published += 1
+            except Exception as e:  # noqa: BLE001
+                log.exception("Не удалось опубликовать карточку страны %s: %s", name, e)
+                errors += 1
+
+        text = (
+            "<b>✅ Карточки стран опубликованы</b>\n\n"
+            f"<b>Опубликовано:</b> {published}\n"
+            f"<b>Ошибок:</b> {errors}"
+        )
+        try:
+            await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
+        except Exception:
+            await cb.message.answer(text, parse_mode=ParseMode.HTML)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка публикации карточек: %s", e)
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 

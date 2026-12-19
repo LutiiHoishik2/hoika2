@@ -135,6 +135,16 @@ def api_register(body: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
 
+    return {
+        "ok": True,
+        "user_id": result.get("user_id"),
+        "telegram_id": result.get("telegram_id"),
+        "telegram_username": result.get("telegram_username"),
+        "country_name": result.get("country_name"),
+        "status": result.get("status"),
+        "message": result.get("message", "Заявка отправлена. Ожидайте подтверждения админа."),
+    }
+
     # Уведомляем админа о новой заявке через военного бота
     if war_bot_instance:
         import asyncio
