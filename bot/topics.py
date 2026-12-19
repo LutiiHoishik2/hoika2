@@ -41,6 +41,7 @@ from .db import (
     mark_topic_message_processed,
     save_change_log,
     get_country_by_name,
+    get_active_countries,
     clear_topic_queue,
     clear_pending_news,
 )
@@ -292,10 +293,6 @@ def _is_template_garbage(name: str) -> bool:
 
     name_lower = name.lower()
 
-    # Слишком длинное (>60 символов) — это не название
-    if len(name) > 60:
-        return True
-
     # Слишком короткое (<2 символов)
     if len(name) < 2:
         return True
@@ -546,7 +543,7 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
             norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', faction_name.lower())
             all_factions = conn.execute("SELECT id, strength FROM factions").fetchall()
             for f in all_factions:
-                fn = f["name"] if f["name"] else ""
+                fn = (f["full_name"] if "full_name" in f.keys() else f["name"]) if f else ""
                 fn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', fn.lower())
                 if fn_norm == norm_name:
                     existing = f
