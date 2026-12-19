@@ -80,7 +80,7 @@ def _find_country_by_name_or_alias(name: str) -> str | None:
 
     # 3. По алиасу
     alias_target = COUNTRY_ALIASES.get(name_lower)
-    if alias_lower:
+    if alias_target:
         for c in countries:
             cn = safe_get(c, "name")
             if cn and cn.lower() == alias_target:

@@ -263,6 +263,66 @@ def _detect_anketa_type(text: str) -> str:
     return "unknown"
 
 
+def _clean_name(name: str) -> str:
+    """Очистить название страны/группировки от мусора по краям."""
+    import re
+
+    if not name:
+        return ""
+
+    name = name.strip()
+
+    # Убрать ведущую нумерацию "1." / "1)" / "2." и т.п.
+    name = re.sub(r'^\d+[\.\)]\s*', '', name)
+
+    # Убрать мусор по краям: точки, запятые, точки с запятой, двоеточия, кавычки, эмодзи
+    name = re.sub(r'^[\.,;:!\?\s"\'»«]+', '', name)
+    name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', name)
+
+    # Схлопнуть двойные пробелы
+    name = re.sub(r'\s+', ' ', name)
+
+    return name.strip()
+
+
+def _is_template_garbage(name: str) -> bool:
+    """Вернуть True, если name — мусор из шаблона анкеты, а не реальное название."""
+    if not name:
+        return True
+
+    name_lower = name.lower()
+
+    # Слишком длинное (>60 символов) — это не название
+    if len(name) > 60:
+        return True
+
+    # Слишком короткое (<2 символов)
+    if len(name) < 2:
+        return True
+
+    # Содержит вопросительный знак — не название
+    if "?" in name:
+        return True
+
+    # Ключевые слова шаблонов
+    garbage_markers = [
+        "примеры",
+        "форма правления",
+        "не выдуманная",
+        "название вашей",
+        "количество солдат",
+        "количество граждан",
+        "территория",
+        "префикс группировки",
+        "позывной командира",
+        "пример",
+    ]
+    if any(m in name_lower for m in garbage_markers):
+        return True
+
+    return False
+
+
 def cleanup_wrong_factions() -> int:
     """Удалить из factions записи, которые на самом деле страны (существуют в countries)."""
     from .db import _connect, get_active_countries
@@ -309,6 +369,14 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     if not country_name:
         return {"ok": False, "country_name": None, "action": "error", "message": "Не удалось извлечь название страны"}
 
+    # Очищаем название от мусора
+    country_name = _clean_name(country_name)
+
+    # Фильтруем шаблонный мусор
+    if _is_template_garbage(country_name):
+        log.warning("Пропущен шаблонный мусор вместо страны: '%s'", country_name)
+        return {"ok": False, "country_name": None, "action": "skipped", "message": "Шаблонный мусор, пропущен"}
+
     # --- Извлекаем правителя ---
     ruler = ""
     m = re.search(r"правитель\s*[:=]\s*([^\n,;.!?]+)", text_lower)
@@ -354,6 +422,17 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     conn = _connect()
     try:
         existing = get_country_by_name(country_name)
+        if not existing:
+            # Регистронезависимый поиск без завершающей пунктуации
+            norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', country_name.lower())
+            all_countries = get_active_countries()
+            for c in all_countries:
+                cn = c["name"] if c["name"] else ""
+                cn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', cn.lower())
+                if cn_norm == norm_name:
+                    existing = c
+                    country_name = cn  # Используем точное название из БД
+                    break
 
         if existing:
             # Обновляем поля
@@ -441,6 +520,14 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
     if not faction_name:
         return {"ok": False, "faction_name": None, "action": "error", "message": "Не удалось извлечь название группировки"}
 
+    # Очищаем название от мусора
+    faction_name = _clean_name(faction_name)
+
+    # Фильтруем шаблонный мусор
+    if _is_template_garbage(faction_name):
+        log.warning("Пропущен шаблонный мусор вместо группировки: '%s'", faction_name)
+        return {"ok": False, "faction_name": None, "action": "skipped", "message": "Шаблонный мусор, пропущен"}
+
     # --- Извлекаем описание ---
     description = ""
     m = re.search(r"описание\s*[:=]\s*([^\n,;.!?]+)", text_lower)
@@ -453,6 +540,18 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
         existing = conn.execute(
             "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
         ).fetchone()
+
+        if not existing:
+            # Регистронезависимый поиск без завершающей пунктуации
+            norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', faction_name.lower())
+            all_factions = conn.execute("SELECT id, strength FROM factions").fetchall()
+            for f in all_factions:
+                fn = f["name"] if f["name"] else ""
+                fn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', fn.lower())
+                if fn_norm == norm_name:
+                    existing = f
+                    faction_name = fn  # Используем точное название из БД
+                    break
 
         if existing:
             # Обновляем описание если указано

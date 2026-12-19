@@ -6,6 +6,17 @@ from __future__ import annotations
 from typing import Any
 
 
+def safe_get(obj: Any, key: str, default: Any = None) -> Any:
+    """Безопасное получение значения из объекта с поддержкой dict-like и attribute доступа."""
+    try:
+        return obj[key]
+    except (KeyError, IndexError, TypeError):
+        try:
+            return getattr(obj, key, default)
+        except (AttributeError, TypeError):
+            return default
+
+
 def _esc(value: Any) -> str:
     if value is None:
         return ""
