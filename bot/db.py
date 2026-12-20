@@ -298,14 +298,21 @@ def save_pending_news(
         conn.close()
 
 
-def get_pending_news(limit: int = 10) -> list[dict]:
-    """Получить необработанные новости (по limit штук)."""
+def get_pending_news(limit: int = 10, thread_id: int | None = None) -> list[dict]:
+    """Получить необработанные новости (по limit штук).
+    Если передан thread_id — только из указанной темы."""
     conn = _connect()
     try:
-        cur = conn.execute(
-            "SELECT * FROM pending_news WHERE processed = 0 ORDER BY id ASC LIMIT ?",
-            (limit,),
-        )
+        if thread_id is not None:
+            cur = conn.execute(
+                "SELECT * FROM pending_news WHERE processed = 0 AND thread_id = ? ORDER BY id ASC LIMIT ?",
+                (thread_id, limit),
+            )
+        else:
+            cur = conn.execute(
+                "SELECT * FROM pending_news WHERE processed = 0 ORDER BY id ASC LIMIT ?",
+                (limit,),
+            )
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()

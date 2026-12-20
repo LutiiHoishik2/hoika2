@@ -380,20 +380,20 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     if m:
         ruler = _clean_value(m.group(1).strip())
 
-    # --- Извлекаем солдат / армию (минимум 25) ---
-    soldiers = 25
+    # --- Извлекаем Soldaten / армию (стартовое 50) ---
+    soldiers = 50
     m = re.search(r"солдат\s*[:=]\s*(\d+)", text_lower) or re.search(r"солдаты\s*[:=]\s*(\d+)", text_lower) or re.search(r"армия\s*[:=]\s*(\d+)", text_lower) or re.search(r"пехота\s*[:=]\s*(\d+)", text_lower)
     if m:
-        soldiers = max(25, int(m.group(1)))
+        soldiers = max(50, int(m.group(1)))
 
-    # --- Извлекаем население (минимум 60) ---
-    population = 60
+    # --- Извлекаем население (стартовое 120) ---
+    population = 120
     m = re.search(r"населен(?:ия|и)\s*[:=]\s*(\d+)", text_lower) or re.search(r"население\s*[:=]\s*(\d+)", text_lower) or re.search(r"граждан\s*[:=]\s*(\d+)", text_lower) or re.search(r"человек\s*[:=]\s*(\d+)", text_lower)
     if m:
-        population = max(60, int(m.group(1)))
+        population = max(120, int(m.group(1)))
 
-    # --- Извлекаем бюджет (минимум 50000) ---
-    budget = 50000
+    # --- Извлекаем бюджет (стартовое 100000) ---
+    budget = 100000
     m = re.search(r"бюджет\s*[:=]\s*(\d+)", text_lower) or re.search(r"казна\s*[:=]\s*(\d+)", text_lower)
     if m:
         budget = max(50000, int(m.group(1)))
@@ -824,7 +824,7 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
     batch_size = 15
     while True:
         try:
-            processed, updated = await process_pending_news(bot, batch_size=batch_size)
+            processed, updated = await process_pending_news(bot, batch_size=batch_size, thread_id=TARGET_TOPIC_ID)
         except Exception as e:  # noqa: BLE001
             log.exception("Ошибка батчевой обработки pending_news: %s", e)
             break

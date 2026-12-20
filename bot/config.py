@@ -45,6 +45,7 @@ DATABASE_PATH: str = str(DATA_DIR / "warlord.sqlite3")
 # Реальный chat_id для супергруппы: -1002446986804
 TARGET_CHAT_ID: int = int(os.getenv("TARGET_CHAT_ID", "-1002446986804") or "0")
 TARGET_TOPIC_ID: int = int(os.getenv("TARGET_TOPIC_ID", "65881") or "0")      # новости стран
+NEWS_TOPIC_ID: int = int(os.getenv("NEWS_TOPIC_ID", "65881") or "0")           # новости стран (явный алиас)
 TOPIC_NEWS_COUNTRIES: int = TARGET_TOPIC_ID                                    # то же самое, алиас для ясности
 
 # Дополнительные темы той же супергруппы

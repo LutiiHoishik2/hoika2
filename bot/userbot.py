@@ -18,10 +18,8 @@ from bot.config import (
     TG_API_ID,
     TG_API_HASH,
     TARGET_CHAT_ID,
-    TARGET_TOPIC_ID,
+    NEWS_TOPIC_ID,
     ANKETA_TOPIC_ID,
-    TOPIC_CARDS_COUNTRIES,
-    TOPIC_CARDS_FACTIONS,
     TOPIC_WARS,
     log,
 )
@@ -33,13 +31,12 @@ _TG_SESSION = os.getenv("TG_SESSION", "")
 
 logger = logging.getLogger("warlord_userbot")
 
-# Темы, из которых userbot читает историю
+# Темы, из которых userbot читает историю в pending_news
+# Только новости, анкеты и войны — карточки стран/группировок не импортируются
 USERBOT_TOPICS = {
-    TARGET_TOPIC_ID: "новости стран",      # 65881 - новости стран
-    ANKETA_TOPIC_ID: "анкеты",              # 65885 - анкеты
-    TOPIC_CARDS_COUNTRIES: "карточки стран", # 126109 - карточки стран
-    TOPIC_CARDS_FACTIONS: "карточки группировок", # 172865 - карточки группировок
-    TOPIC_WARS: "войны стран",              # 83064 - войны стран
+    NEWS_TOPIC_ID: "новости стран",     # 65881 - новости стран
+    ANKETA_TOPIC_ID: "анкеты",           # 65885 - анкеты
+    TOPIC_WARS: "войны стран",           # 83064 - войны стран
 }
 
 

@@ -486,7 +486,7 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
 async def process_pending_news(bot: Bot, batch_size: int = 10) -> tuple[int, int]:
     """Обрабатывает до batch_size необработанных новостей.
     Возвращает (число обработанных, число стран для которых обновлены карточки)."""
-    news_list = get_pending_news(limit=batch_size)
+    news_list = get_pending_news(limit=batch_size, thread_id=TARGET_TOPIC_ID)
     if not news_list:
         return 0, 0
 

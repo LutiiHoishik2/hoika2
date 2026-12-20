@@ -82,8 +82,6 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
     prev — предыдущие значения для расчёта динамики (из prev_* колонок).
     """
     name = _esc(safe_get(country, "name") or "?")
-    flag = safe_get(country, "flag_file_id")
-    flag_line = f"🏁 {_esc(flag)}" if flag else "🏳️ Плашка «отсутствует»"
 
     ruler = _esc(safe_get(country, "ruler") or "—")
     party = _esc(safe_get(country, "party") or "—")
@@ -131,8 +129,7 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
         summary_block = f"\n📝 Итоги за 2 часа:\n• {summary}"
 
     lines = [
-        flag_line,
-        f"🏴 ГОСУДАРСТВО: {name}",
+        f"<b>🏴 {name}</b>",
         f"👑 Правитель: {ruler}",
         f"🏛 Партия: {party} | 👁 Идеология: {ideology}",
         f"🎨 Цвет: {color} | 🏛 Налоги: {tax_level}",
@@ -179,7 +176,7 @@ def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | Non
     budget_dyn = _delta_label(float(safe_get(prev, "budget") or 0) if prev else None, budget)
 
     lines = [
-        f"{flag_line} <b>ГОСУДАРСТВО: {name}</b>",
+        f"<b>🏴 {name}</b>",
         f"<i>Статус:</i> {status} | <i>Налоги:</i> {tax_level or 'Средний'}",
         f"{banner}" if banner else "",
         "",
