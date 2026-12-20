@@ -17,8 +17,25 @@ from aiogram.types import (
 )
 from aiogram.enums import ParseMode
 
-from .config import ADMIN_ID, WEBAPP_URL, DEEPSEEK_API_KEY, log, WIPE_DATE, TARGET_CHAT_ID, TARGET_TOPIC_ID
-from .db import get_active_countries, get_country_by_id, get_card_message, save_card_message, safe_get
+from .config import (
+    ADMIN_ID,
+    WEBAPP_URL,
+    DEEPSEEK_API_KEY,
+    log,
+    WIPE_DATE,
+    TARGET_CHAT_ID,
+    TARGET_TOPIC_ID,
+    TOPIC_CARDS_COUNTRIES,
+    TOPIC_CARDS_FACTIONS,
+)
+from .db import (
+    get_active_countries,
+    get_country_by_id,
+    get_card_message,
+    save_card_message,
+    safe_get,
+    _connect,
+)
 from .cards import build_country_card
 from .assistant import router as assistant_router
 from .topics import process_all_topics, reimport_history_after_wipe, router as topics_router
@@ -125,7 +142,8 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
          InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
         [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history"),
          InlineKeyboardButton(text="🃏 Выложить все карточки", callback_data="admin:publish_cards")],
-        [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
+        [InlineKeyboardButton(text="🃏 Выложить карточки группировок", callback_data="admin:publish_faction_cards"),
+         InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
 
@@ -225,20 +243,20 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
                         message_id=card["message_id"],
                         text=card_text,
                         parse_mode=ParseMode.HTML,
-                        message_thread_id=TARGET_TOPIC_ID,
+                        message_thread_id=TOPIC_CARDS_COUNTRIES,
                     )
                 else:
                     msg = await bot.send_message(
                         TARGET_CHAT_ID,
                         card_text,
                         parse_mode=ParseMode.HTML,
-                        message_thread_id=TARGET_TOPIC_ID,
+                        message_thread_id=TOPIC_CARDS_COUNTRIES,
                     )
                     save_card_message(
                         country_name=name,
                         message_id=msg.message_id,
                         chat_id=TARGET_CHAT_ID,
-                        thread_id=TARGET_TOPIC_ID,
+                        thread_id=TOPIC_CARDS_COUNTRIES,
                     )
                 published += 1
             except Exception as e:  # noqa: BLE001
@@ -256,6 +274,105 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
             await cb.message.answer(text, parse_mode=ParseMode.HTML)
     except Exception as e:  # noqa: BLE001
         log.exception("Ошибка публикации карточек: %s", e)
+        await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
+
+
+@router.callback_query(F.data == "admin:publish_faction_cards")
+async def admin_publish_faction_cards(cb: CallbackQuery) -> None:
+    """Кнопка админ-панели: выложить все карточки группировок в тему."""
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.")
+        return
+    await cb.answer("Выкладываю карточки группировок...")
+    bot = cb.message.bot
+    try:
+        conn = _connect()
+        try:
+            factions = conn.execute("SELECT * FROM factions WHERE status = 'active' ORDER BY name").fetchall()
+        finally:
+            conn.close()
+
+        if not factions:
+            await cb.message.edit_text(
+                "❌ Активных группировок не найдено.", parse_mode=ParseMode.HTML
+            )
+            return
+
+        published = 0
+        errors = 0
+        for f in factions:
+            name = f["name"] if f["name"] else ""
+            fid = f["id"]
+            if not name:
+                continue
+            try:
+                # Формируем текст карточки группировки
+                card_text = (
+                    f"<b>🏛 ГРУППИРОВКА: {name}</b>\n"
+                    f"Сила: {f['strength'] if f['strength'] else 0}\n"
+                    f"Бюджет: {f['budget'] if f['budget'] else 0}\n"
+                    f"Статус: {f['status'] if f['status'] else 'active'}\n"
+                    f"Описание: {f['description'] if f['description'] else '—'}"
+                )
+                card_message_id = f["card_message_id"] if f["card_message_id"] else None
+                if card_message_id:
+                    try:
+                        await bot.edit_message_text(
+                            chat_id=TARGET_CHAT_ID,
+                            message_id=card_message_id,
+                            text=card_text,
+                            parse_mode=ParseMode.HTML,
+                            message_thread_id=TOPIC_CARDS_FACTIONS,
+                        )
+                    except Exception:
+                        # Если не удалось отредактировать (старше 48ч), отправляем новое
+                        msg = await bot.send_message(
+                            TARGET_CHAT_ID,
+                            card_text,
+                            parse_mode=ParseMode.HTML,
+                            message_thread_id=TOPIC_CARDS_FACTIONS,
+                        )
+                        conn2 = _connect()
+                        try:
+                            conn2.execute(
+                                "UPDATE factions SET card_message_id = ? WHERE id = ?",
+                                (msg.message_id, fid),
+                            )
+                            conn2.commit()
+                        finally:
+                            conn2.close()
+                else:
+                    msg = await bot.send_message(
+                        TARGET_CHAT_ID,
+                        card_text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=TOPIC_CARDS_FACTIONS,
+                    )
+                    conn2 = _connect()
+                    try:
+                        conn2.execute(
+                            "UPDATE factions SET card_message_id = ? WHERE id = ?",
+                            (msg.message_id, fid),
+                        )
+                        conn2.commit()
+                    finally:
+                        conn2.close()
+                published += 1
+            except Exception as e:  # noqa: BLE001
+                log.exception("Не удалось опубликовать карточку группировки %s: %s", name, e)
+                errors += 1
+
+        text = (
+            "<b>✅ Карточки группировок опубликованы</b>\n\n"
+            f"<b>Опубликовано:</b> {published}\n"
+            f"<b>Ошибок:</b> {errors}"
+        )
+        try:
+            await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
+        except Exception:
+            await cb.message.answer(text, parse_mode=ParseMode.HTML)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка публикации карточек группировок: %s", e)
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 

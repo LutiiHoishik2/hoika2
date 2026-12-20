@@ -63,7 +63,8 @@ def init_db() -> None:
             status TEXT DEFAULT 'active',
             owner_telegram_id INTEGER,
             description TEXT DEFAULT '',
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            card_message_id INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS pending_news (
@@ -130,6 +131,17 @@ def init_db() -> None:
             pass
         try:
             conn.execute("ALTER TABLE countries ADD COLUMN mob_accumulator REAL DEFAULT 0")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+    finally:
+        conn.close()
+
+    # Миграция: добавить card_message_id в factions если нет
+    try:
+        conn = _connect()
+        try:
+            conn.execute("ALTER TABLE factions ADD COLUMN card_message_id INTEGER")
             conn.commit()
         except sqlite3.OperationalError:
             pass

@@ -1,31 +1,16 @@
 """
-bot/userbot.py
-Userbot на Telethon для чтения истории тем супергруппы (Вариант А из ТЗ).
-
-Проблема: Bot API не позволяет читать старые сообщения — бот видит только новые.
-Решение: отдельный пользовательский аккаунт Telegram (userbot) читает историю тем
-и сохраняет сообщения в таблицу pending_news, откуда основной бот их обрабатывает.
-
-Требует: отдельный аккаунт Telegram, API_ID и API_HASH (my.telegram.org).
-Переменные окружения: TG_API_ID, TG_API_HASH, SESSION_NAME, TARGET_CHAT_ID,
-TARGET_TOPIC_ID, ANKETA_TOPIC_ID, TOPIC_CARDS_COUNTRIES, TOPIC_CARDS_FACTIONS, TOPIC_WARS.
+Userbot на Telethon для чтения истории тем супергруппы.
+Импортирует историю сообщений из настроенных тем в pending_news.
 """
+
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
-from datetime import datetime, timezone
 from typing import Optional
 
-try:
-    from telethon import TelegramClient, events
-    from telethon.errors import SessionPasswordNeededError
-    from telethon.sessions import StringSession
-    _TELETHON_AVAILABLE = True
-except ImportError:  # telethon не установлен — userbot недоступен
-    _TELETHON_AVAILABLE = False
-    TelegramClient = None  # type: ignore
+from telethon import TelegramClient, events
+from telethon.errors import SessionPasswordNeededError
 
 from bot.config import (
     TG_API_ID,
@@ -37,20 +22,18 @@ from bot.config import (
     TOPIC_CARDS_COUNTRIES,
     TOPIC_CARDS_FACTIONS,
     TOPIC_WARS,
-    WIPE_DATE,
     log,
 )
-from bot.db import save_pending_news
 
 logger = logging.getLogger("warlord_userbot")
 
 # Темы, из которых userbot читает историю
 USERBOT_TOPICS = {
-    TARGET_TOPIC_ID: "новости стран",
-    ANKETA_TOPIC_ID: "анкеты",
-    TOPIC_CARDS_COUNTRIES: "карточки стран",
-    TOPIC_CARDS_FACTIONS: "карточки группировок",
-    TOPIC_WARS: "войны стран",
+    TARGET_TOPIC_ID: "новости стран",      # 65881 - новости стран
+    ANKETA_TOPIC_ID: "анкеты",              # 65885 - анкеты
+    TOPIC_CARDS_COUNTRIES: "карточки стран", # 126109 - карточки стран
+    TOPIC_CARDS_FACTIONS: "карточки группировок", # 172865 - карточки группировок
+    TOPIC_WARS: "войны стран",              # 83064 - войны стран
 }
 
 
@@ -58,27 +41,14 @@ class WarLordUserbot:
     def __init__(self) -> None:
         self.client: Optional[TelegramClient] = None
 
-        if not _TELETHON_AVAILABLE:
-            logger.warning("Telethon не установлен — userbot недоступен. Установите: pip install telethon")
-            return
-
-        api_id = TG_API_ID
-        api_hash = TG_API_HASH
-        session = SESSION_NAME or "warlord_userbot"
-
-        if not api_id or not api_hash:
+        if not TG_API_ID or not TG_API_HASH:
             logger.warning(
                 "TG_API_ID / TG_API_HASH не заданы — userbot не запустится. "
                 "Получите их на https://my.telegram.org"
             )
             return
 
-        # Строка сессии (TG_SESSION_STRING) имеет приоритет над файлом сессии:
-        # в контейнере нет интерактивного ввода, поэтому логин по телефону невозможен.
-        session_string = os.getenv("TG_SESSION_STRING", "").strip()
-        if session_string:
-            session = StringSession(session_string)
-        self.client = TelegramClient(session, int(api_id), api_hash)
+        self.client = TelegramClient(SESSION_NAME, int(TG_API_ID), TG_API_HASH)
 
     async def start(self) -> None:
         """Запускает userbot и читает историю настроенных тем."""
@@ -86,16 +56,7 @@ class WarLordUserbot:
             logger.info("Userbot не настроен (клиент None) — пропускаем запуск")
             return
 
-        # connect() вместо start(): start() просит телефон через input() и падает с EOFError
-        await self.client.connect()
-        if not await self.client.is_user_authorized():
-            logger.error(
-                "Userbot не авторизован: задайте TG_SESSION_STRING (StringSession) "
-                "или положите файл сессии %s.session в том. Userbot не запущен.",
-                SESSION_NAME,
-            )
-            await self.client.disconnect()
-            return
+        await self.client.start()
         logger.info("Userbot запущен")
 
         # Читаем историю всех настроенных тем
@@ -107,23 +68,21 @@ class WarLordUserbot:
         # Подписываемся на новые сообщения в этих темах
         @self.client.on(events.NewMessage(chats=TARGET_CHAT_ID))
         async def handler(event):
-            thread_id = getattr(event.message, "reply_to_msg_id", None)
-            # Для супергрупп с темами thread_id хранится в message.reply_to_msg_id
-            # или в message.message_thread_id (зависит от версии Telethon)
-            msg_thread_id = getattr(event.message, "message_thread_id", None)
-            if msg_thread_id and msg_thread_id in USERBOT_TOPICS:
-                text = event.message.message or event.message.message or ""
+            thread_id = getattr(event.message, "message_thread_id", None)
+            if thread_id and thread_id in USERBOT_TOPICS:
+                text = event.message.message or ""
                 if text.strip():
+                    from bot.db import save_pending_news
                     save_pending_news(
                         country_name=None,
                         content=text,
                         message_id=event.message.id,
                         chat_id=TARGET_CHAT_ID,
-                        thread_id=msg_thread_id,
+                        thread_id=thread_id,
                     )
                     logger.info(
-                        "Userbot: сохранено новое сообщение из темы %s (msg %s)",
-                        USERBOT_TOPICS[msg_thread_id],
+                        "Userbot: сохранено новое сообщение из темы '%s' (msg %s)",
+                        USERBOT_TOPICS[thread_id],
                         event.message.id,
                     )
 
@@ -139,10 +98,15 @@ class WarLordUserbot:
         skipped = 0
 
         # Дата вайпа — сообщения старше неё не импортируются
-        wiper_date = datetime.fromisoformat(WIPE_DATE).replace(tzinfo=timezone.utc)
+        wiper_date = None
+        try:
+            from bot.config import WIPE_DATE
+            from datetime import datetime, timezone
+            wiper_date = datetime.fromisoformat(WIPE_DATE).replace(tzinfo=timezone.utc)
+        except Exception:
+            pass
 
         try:
-            # Получаем супергруппу по chat_id
             entity = await self.client.get_entity(TARGET_CHAT_ID)
 
             async for message in self.client.iter_messages(
@@ -154,10 +118,11 @@ class WarLordUserbot:
                     continue
 
                 # Пропускаем сообщения до даты вайпа
-                if message.date < wiper_date:
+                if wiper_date and message.date < wiper_date:
                     skipped += 1
                     continue
 
+                from bot.db import save_pending_news
                 save_pending_news(
                     country_name=None,
                     content=text,
@@ -167,7 +132,6 @@ class WarLordUserbot:
                 )
                 imported += 1
 
-                # Лог каждые 50 сообщений
                 if imported % 50 == 0:
                     logger.info("Userbot: импортировано %s сообщений из темы '%s'...", imported, topic_name)
 
