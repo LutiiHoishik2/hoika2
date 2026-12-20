@@ -387,12 +387,14 @@ async def admin_reimport_history(cb: CallbackQuery) -> None:
         result = await reimport_history_after_wipe()
         text = (
             "<b>✅ Переимпорт истории завершён</b>\n\n"
-            f"<b>Очищено topic_queue:</b> {result['cleared_queue']}\n"
-            f"<b>Очищено pending_news:</b> {result['cleared_pending']}\n"
-            f"<b>В pending_news после импорта:</b> {result['pending_after_import']}\n\n"
+            f"<b>Очищено topic_queue:</b> {result.get('cleared_queue', 0)}\n"
+            f"<b>Очищено pending_news:</b> {result.get('cleared_pending', 0)}\n"
+            f"<b>В pending_news после импорта:</b> {result.get('pending_after_import', result.get('pending_news', 'н/д'))}\n\n"
             f"<i>Дата вайпа: {WIPE_DATE}</i>\n"
             "Сообщения до этой даты не импортируются."
         )
+        if not result.get("success", True):
+            text += f"\n\n⚠️ Причина: {result.get('reason', 'неизвестно')}"
         try:
             await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
         except Exception:

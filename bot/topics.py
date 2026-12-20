@@ -843,7 +843,7 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
     }
 
 
-async def reimport_history_after_wipe() -> dict[str, int]:
+async def reimport_history_after_wipe() -> dict[str, int | str]:
     """Очищает topic_queue и pending_news, затем переимпортирует историю тем
     только с даты вайпа (WIPE_DATE). Возвращает статистику импорта."""
     from .db import count_topic_queue, count_pending_news
@@ -860,10 +860,18 @@ async def reimport_history_after_wipe() -> dict[str, int]:
     # Запускаем импорт через userbot (он уже фильтрует по WIPE_DATE)
     if userbot.client is None:
         log.warning("Userbot не настроен — не удалось переимпортировать историю")
-        return {"cleared_queue": cleared_queue, "cleared_pending": cleared_pending, "imported": 0}
+        pending_count = count_pending_news()
+        return {
+            "success": False,
+            "pending_after_import": pending_count,
+            "imported": 0,
+            "skipped": 0,
+            "reason": "userbot not configured",
+        }
 
     # Импортируем историю для каждой темы
     total_imported = 0
+    total_skipped = 0
     for topic_id, topic_name in USERBOT_TOPICS.items():
         if not topic_id:
             continue
@@ -877,9 +885,11 @@ async def reimport_history_after_wipe() -> dict[str, int]:
     log.info("Переимпорт после вайпа завершён: pending_news=%s", pending_count)
 
     return {
-        "cleared_queue": cleared_queue,
-        "cleared_pending": cleared_pending,
+        "success": True,
         "pending_after_import": pending_count,
+        "imported": total_imported,
+        "skipped": total_skipped,
+        "reason": None,
     }
 
 
