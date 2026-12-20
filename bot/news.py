@@ -62,20 +62,22 @@ COUNTRY_ALIASES: dict[str, str] = {
 
 
 def _find_country_by_name_or_alias(name: str) -> str | None:
-    """Ищет страну по имени (регистронезависимо) или алиасу. Возвращает точное название из БД или None."""
+    """Ищет страну по имени (регистронезависимо, частичное совпадение) или алиасу.
+    Возвращает точное название из БД или None."""
     from .db import get_country_by_name, get_active_countries
+
+    name_lower = name.lower().strip()
 
     # 1. Точное совпадение
     c = get_country_by_name(name)
     if c:
         return c["name"]
 
-    # 2. Регистронезависимое совпадение
-    name_lower = name.lower()
+    # 2. Частичное совпадение (одно имя входит в другое)
     countries = get_active_countries()
     for c in countries:
         cn = safe_get(c, "name")
-        if cn and cn.lower() == name_lower:
+        if cn and (cn.lower() in name_lower or name_lower in cn.lower()):
             return cn
 
     # 3. По алиасу
@@ -217,10 +219,44 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
                 if raw.endswith("```"):
                     raw = raw[:-3]
                 raw = raw.strip()
-                return json.loads(raw)
+                # Безопасный парсинг JSON: извлекаем первый валидный объект
+                return _parse_json_safe(raw)
     except Exception as e:
         log.exception("Ошибка извлечения события из новости: %s", e)
         return {"event_type": "other"}
+
+
+def _parse_json_safe(raw: str) -> dict[str, Any]:
+    """Безопасный парсинг JSON: извлекает первый валидный JSON-объект из строки.
+    Если не удаётся — возвращает {'event_type': 'other'}."""
+    import json
+
+    # Попытка 1: обычный парсинг
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+
+    # Попытка 2: найти первый '{' и последнюю '}'
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidate = raw[start : end + 1]
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            pass
+
+    # Попытка 3: raw_decode от первого '{'
+    decoder = json.JSONDecoder()
+    try:
+        obj, _ = decoder.raw_decode(raw, start)
+        return obj
+    except json.JSONDecodeError:
+        pass
+
+    log.warning("Не удалось распарсить JSON: %s", raw[:200])
+    return {"event_type": "other"}
 
 
 def extract_event_fallback(text: str, countries: list[dict] | None = None) -> dict[str, Any]:
@@ -246,12 +282,15 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
             return {"event_type": "faction_recruit", "faction_name": faction_name, "count": count}
 
     # --- country_event: событие страны ---
-    # Ищем название страны в тексте
+    # Ищем название страны в тексте (частичное совпадение в обе стороны)
     country_name = None
     if countries:
         for c in countries:
             cn = safe_get(c, "name")
-            if cn and cn.lower() in text_lower:
+            if not cn:
+                continue
+            cn_lower = cn.lower()
+            if cn_lower in text_lower or text_lower in cn_lower:
                 country_name = cn
                 break
 
