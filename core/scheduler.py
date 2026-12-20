@@ -17,7 +17,7 @@ from core.economy import apply_economy_tick, apply_bankruptcy, calculate_factory
 from core.population import apply_population_tick, apply_mobilization, calculate_capacity
 from core.military import apply_stability_change
 
-from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID, TARGET_CHAT_ID, TARGET_TOPIC_ID
+from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID, TARGET_CHAT_ID, TARGET_TOPIC_ID, NEWS_TOPIC_ID
 from bot.news import process_pending_news
 from bot.db import get_card_message, save_card_message
 from bot.cards import build_country_card
@@ -69,9 +69,9 @@ class Scheduler:
         log.info("Цикл обновления начат: %s", datetime.now(timezone.utc).isoformat())
 
         # 1. Обрабатываем pending_news пачками по 10, чтобы не перегружать LLM
-        if TARGET_CHAT_ID and TARGET_TOPIC_ID and self.bot:
+        if TARGET_CHAT_ID and NEWS_TOPIC_ID and self.bot:
             try:
-                processed, updated = await process_pending_news(self.bot, batch_size=10)
+                processed, updated = await process_pending_news(self.bot, batch_size=10, thread_id=NEWS_TOPIC_ID)
                 if processed:
                     log.info("Новостей обработано в этом цикле: %d, обновлено стран: %d", processed, updated)
             except Exception as e:  # noqa: BLE001
@@ -128,12 +128,12 @@ class Scheduler:
                 stab_cost = 0
 
             mob_acc = data.get("mob_accumulator", 0.0)
+            pop = data.get("population", 0)
             if mob_percent > 0:
                 mob_acc += pop * mob_percent / 12.0
             mob_soldiers = int(mob_acc)
             mob_acc = mob_acc - mob_soldiers
 
-            pop = data.get("population", 0)
             army = data.get("army_infantry", 0)
             free_pop = pop - army  # civiles не в армии
 

@@ -23,6 +23,7 @@ import aiohttp
 from .config import (
     TARGET_CHAT_ID,
     TARGET_TOPIC_ID,
+    NEWS_TOPIC_ID,
     TOPIC_APPLICATIONS,
     TOPIC_NEWS_COUNTRIES,
     TOPIC_CARDS_COUNTRIES,
@@ -541,9 +542,9 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
         if not existing:
             # Регистронезависимый поиск без завершающей пунктуации
             norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', faction_name.lower())
-            all_factions = conn.execute("SELECT id, strength FROM factions").fetchall()
+            all_factions = conn.execute("SELECT id, name, COALESCE(full_name, name) as faction_name FROM factions").fetchall()
             for f in all_factions:
-                fn = (f["full_name"] if "full_name" in f.keys() else f["name"]) if f else ""
+                fn = f["faction_name"] if f["faction_name"] else ""
                 fn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', fn.lower())
                 if fn_norm == norm_name:
                     existing = f
@@ -824,7 +825,7 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
     batch_size = 15
     while True:
         try:
-            processed, updated = await process_pending_news(bot, batch_size=batch_size, thread_id=TARGET_TOPIC_ID)
+            processed, updated = await process_pending_news(bot, batch_size=batch_size, thread_id=NEWS_TOPIC_ID)
         except Exception as e:  # noqa: BLE001
             log.exception("Ошибка батчевой обработки pending_news: %s", e)
             break

@@ -314,7 +314,7 @@ async def admin_publish_faction_cards(cb: CallbackQuery) -> None:
                     f"Статус: {f['status'] if f['status'] else 'active'}\n"
                     f"Описание: {f['description'] if f['description'] else '—'}"
                 )
-                card_message_id = f["card_message_id"] if f["card_message_id"] else None
+                card_message_id = f["card_message_id"] if "card_message_id" in f.keys() and f["card_message_id"] else None
                 if card_message_id:
                     try:
                         await bot.edit_message_text(
