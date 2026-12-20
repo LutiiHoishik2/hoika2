@@ -542,7 +542,7 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
         if not existing:
             # Регистронезависимый поиск без завершающей пунктуации
             norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', faction_name.lower())
-            all_factions = conn.execute("SELECT id, name, COALESCE(full_name, name) as faction_name FROM factions").fetchall()
+            all_factions = conn.execute("SELECT id, name AS faction_name FROM factions").fetchall()
             for f in all_factions:
                 fn = f["faction_name"] if f["faction_name"] else ""
                 fn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', fn.lower())
