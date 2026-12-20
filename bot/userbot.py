@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Optional
 
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
+from telethon.sessions import StringSession
 
 from bot.config import (
     TG_API_ID,
     TG_API_HASH,
-    SESSION_NAME,
     TARGET_CHAT_ID,
     TARGET_TOPIC_ID,
     ANKETA_TOPIC_ID,
@@ -24,6 +25,11 @@ from bot.config import (
     TOPIC_WARS,
     log,
 )
+
+# Поддержка обоих форматов имён переменных: TG_API_ID / TELEGRAM_API_ID
+_API_ID = int(os.getenv("TELEGRAM_API_ID", "") or os.getenv("TG_API_ID", "") or "0")
+_API_HASH = os.getenv("TELEGRAM_API_HASH", "") or os.getenv("TG_API_HASH", "")
+_TG_SESSION = os.getenv("TG_SESSION", "")
 
 logger = logging.getLogger("warlord_userbot")
 
@@ -41,14 +47,21 @@ class WarLordUserbot:
     def __init__(self) -> None:
         self.client: Optional[TelegramClient] = None
 
-        if not TG_API_ID or not TG_API_HASH:
+        if not _API_ID or not _API_HASH:
             logger.warning(
                 "TG_API_ID / TG_API_HASH не заданы — userbot не запустится. "
                 "Получите их на https://my.telegram.org"
             )
             return
 
-        self.client = TelegramClient(SESSION_NAME, int(TG_API_ID), TG_API_HASH)
+        if not _TG_SESSION:
+            logger.warning(
+                "TG_SESSION не задан — userbot не запустится. "
+                "Создайте строку сессии через Telethon StringSession и положите в переменную TG_SESSION."
+            )
+            return
+
+        self.client = TelegramClient(StringSession(_TG_SESSION), _API_ID, _API_HASH)
 
     async def start(self) -> None:
         """Запускает userbot и читает историю настроенных тем."""
@@ -56,7 +69,11 @@ class WarLordUserbot:
             logger.info("Userbot не настроен (клиент None) — пропускаем запуск")
             return
 
-        await self.client.start()
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            logger.error("Userbot сессия не авторизована. Проверьте TG_SESSION.")
+            return
+
         logger.info("Userbot запущен")
 
         # Читаем историю всех настроенных тем
