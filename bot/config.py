@@ -36,8 +36,19 @@ SESSION_NAME: str = os.getenv("SESSION_NAME", "warlord_userbot")
 # =====================================================================
 # БАЗА ДАННЫХ
 # =====================================================================
+_VOLUME_DATA_DIR = Path("/app/warlord_data")
+_VOLUME_DB = str(_VOLUME_DATA_DIR / "warlord.sqlite3")
+_LEGACY_DB = str((DATA_DIR / "warlord.sqlite3").resolve())
 _DB_ENV = os.getenv("DATABASE_PATH", "").strip()
-DATABASE_PATH: str = _DB_ENV or str(DATA_DIR / "warlord.sqlite3")
+_DB_ENV_IS_LEGACY = bool(_DB_ENV) and str(Path(_DB_ENV).resolve()) == _LEGACY_DB
+if _VOLUME_DATA_DIR.is_dir() and (not _DB_ENV or _DB_ENV_IS_LEGACY):
+    # На Railway volume смонтирован в /app/warlord_data (см. railway.toml/DEPLOY.md).
+    # Путь bot/data/... из .env.example внутри контейнера ведёт в перезаписываемый слой.
+    DATABASE_PATH: str = _VOLUME_DB
+elif _DB_ENV:
+    DATABASE_PATH = _DB_ENV
+else:
+    DATABASE_PATH = str(DATA_DIR / "warlord.sqlite3")
 
 # =====================================================================
 # ТЕЛЕГРАМ КАНАЛ / ТЕМЫ СУПЕРГРУППЫ
@@ -163,3 +174,9 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 log = logging.getLogger("warlord")
+if _VOLUME_DATA_DIR.is_dir() and not DATABASE_PATH.startswith(str(_VOLUME_DATA_DIR)):
+    log.warning(
+        "DATABASE_PATH=%s вне Railway volume %s — данные могут теряться при рестарте",
+        DATABASE_PATH,
+        _VOLUME_DATA_DIR,
+    )

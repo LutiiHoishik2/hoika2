@@ -653,14 +653,24 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
             "summary": stripped[:300],
         }
     faction_marker = re.search(
-        r"(?<![а-яё])(?:мво|чвк|дшрг|легион[а-яё]*|группировк[а-яё]*|фракци[а-яё]*)(?![а-яё])",
+        r"(?<![а-яё])(?:мво|чвк|дшрг|легион[а-яё]*|группировк[а-яё]*|фракци[а-яё]*|отряд[а-яё]*)(?![а-яё])",
         text_lower,
     )
-    faction_action = _has_any(("патрул", "операци", "рейд", "штурм", "наемник", "наёмник"))
-    if faction_marker or faction_action:
+    faction_action = bool(re.search(
+        r"(?<![а-яё])(?:патрул[а-яё]*|операци[а-яё]*|рейд[а-яё]*|штурм[а-яё]*|на[её]мник[а-яё]*)(?![а-яё])",
+        text_lower,
+    ))
+    faction_name = _extract_faction_name(text)
+    legal_marker = bool(re.search(
+        r"(?<![а-яё])(?:законопроект[а-яё]*|закон[а-яё]*|конституц[а-яё]*|комисси[а-яё]*|"
+        r"парламент[а-яё]*|дум[а-яё]*|указ[а-яё]*|постановлен[а-яё]*|реформ[а-яё]*|"
+        r"министерств[а-яё]*|правительств[а-яё]*|собрани[а-яё]*)(?![а-яё])",
+        text_lower,
+    ))
+    if faction_marker or faction_name or (faction_action and not legal_marker):
         return {
             "event_type": "faction_action",
-            "faction_name": _extract_faction_name(text),
+            "faction_name": faction_name,
             "country_name": c1,
             "summary": stripped[:300],
         }
@@ -1010,6 +1020,17 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
     Возвращает (число обработанных, число стран для которых обновлены карточки)."""
     news_list = get_pending_news(limit=batch_size, thread_id=thread_id)
     if not news_list:
+        return 0, 0
+
+    # Без активных стран невозможно определить страну события — не помечаем новости
+    # обработанными, чтобы не потерять их после импорта анкет/исправления DATABASE_PATH.
+    from .db import get_active_countries
+
+    if not get_active_countries():
+        log.warning(
+            "В БД нет активных стран — обработка новостей отложена "
+            "(pending_news не помечены; проверьте DATABASE_PATH и обработку анкет)"
+        )
         return 0, 0
 
     processed = 0

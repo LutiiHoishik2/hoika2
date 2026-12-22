@@ -47,6 +47,7 @@ class WarlordBot:
             raise RuntimeError("BOT_TOKEN не задан в окружении")
         if not ADMIN_ID:
             raise RuntimeError("ADMIN_ID не задан в окружении")
+        log.info("База данных: %s", DATABASE_PATH)
 
         self.bot = Bot(token=BOT_TOKEN)
         self.dp = Dispatcher()
