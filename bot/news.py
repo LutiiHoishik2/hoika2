@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 import aiohttp
 from typing import Any
 
@@ -54,45 +55,214 @@ router = Router(name="warlord_news")
 # Страны, о которых упоминается в новостях, но которых нет в БД — уведомляем админа один раз
 _warned_unknown_countries: set[str] = set()
 
-# Алиасы стран (сокращения → полное название)
-COUNTRY_ALIASES: dict[str, str] = {
-    "рк": "руска краина",
-    "руска": "руска краина",
-    "хиппи": "хиппиланд",
-    "хпл": "хиппиланд",
+# Алиасы стран (сокращения → варианты полного названия в БД)
+COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
+    "пао": ("паониция",),
+    "pao": ("паониция",),
+    "рк": ("руска краина",),
+    "руска": ("руска краина",),
+    "рейх": ("великий рейх",),
+    "сф": ("силезия", "силезская федерация"),
+    "силезия": ("силезия", "силезская федерация"),
+    "шуань": ("шуаньская республика",),
+    "hippiland": ("хиппиланд",),
+    "хиппи": ("хиппиланд",),
+    "хпл": ("хиппиланд",),
+    "хиппиланд": ("хиппиланд",),
 }
 
 
+def _normalize_country_name(value: str) -> str:
+    """Нижний регистр, без пунктуации (включая подчёркивания), без лишних пробелов."""
+    import re
+
+    text = str(value or "").lower().replace("ё", "е")
+    text = re.sub(r"[^\w\s]", "", text, flags=re.UNICODE).replace("_", " ")
+    return " ".join(text.split())
+
+
+def _name_stems_match(a: str, b: str) -> bool:
+    """Сравнить два слова с учётом падежных окончаний (первые 4 буквы)."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4:
+        return False
+    return a[:4] == b[:4]
+
+
+def _same_country_name(a: str, b: str) -> bool:
+    """Сравнивает нормализованные названия (включая падежи и варианты через запятую)."""
+    if not a or not b:
+        return False
+    if a == b or (min(len(a), len(b)) >= 3 and (a in b or b in a)):
+        return True
+    wa = [w for w in a.split() if w]
+    wb = [w for w in b.split() if w]
+    if not wa or not wb:
+        return False
+    return all(any(_name_stems_match(x, y) for y in wb) for x in wa) and all(
+        any(_name_stems_match(y, x) for x in wa) for y in wb
+    )
+
+
+def _country_name_variants(norm_name: str) -> list[list[str]]:
+    """Варианты названия страны из БД (через запятую/точку с запятой) + полное."""
+    import re
+
+    parts = [p.strip() for p in re.split(r"[,;/]+", norm_name) if p.strip()]
+    variants = [[w for w in p.split() if w] for p in parts if p.split()]
+    full = [w for w in norm_name.split() if w]
+    if full and full not in variants:
+        variants.append(full)
+    return variants
+
+
 def _find_country_by_name_or_alias(name: str) -> str | None:
-    """Ищет страну по имени (регистронезависимо, частичное совпадение) или алиасу.
+    """Ищет страну по имени (регистронезависимо, без пунктуации, с падежами) или алиасу.
     Возвращает точное название из БД или None."""
     from .db import get_country_by_name, get_active_countries
 
     if not isinstance(name, str) or not name.strip():
         return None
-    name_lower = name.strip().lower()
+    raw = name.strip()
+    norm = _normalize_country_name(raw)
+    if not norm:
+        return None
 
     # 1. Точное совпадение
-    c = get_country_by_name(name.strip())
+    c = get_country_by_name(raw)
     if c:
         return c["name"]
 
-    # 2. Частичное совпадение (одно имя входит в другое)
     countries = get_active_countries()
+    norm_countries: list[tuple[str, str]] = []
     for c in countries:
         cn = safe_get(c, "name")
-        if cn and (cn.lower() in name_lower or name_lower in cn.lower()):
+        if cn:
+            norm_countries.append((_normalize_country_name(cn), cn))
+
+    # 2. Нормализованное/нечёткое совпадение (падежи, пунктуация)
+    for cn_norm, cn in norm_countries:
+        if cn_norm == norm or _same_country_name(cn_norm, norm):
             return cn
 
-    # 3. По алиасу
-    alias_target = COUNTRY_ALIASES.get(name_lower)
-    if alias_target:
-        for c in countries:
-            cn = safe_get(c, "name")
-            if cn and cn.lower() == alias_target:
-                return cn
+    # 2b. Вхождение одного из вариантов названия (например, "силезия" в "силезия силезская федерация")
+    if len(norm) >= 3:
+        for cn_norm, cn in norm_countries:
+            for variant in _country_name_variants(cn_norm):
+                vtext = " ".join(variant)
+                if vtext and (vtext in norm or norm in vtext):
+                    return cn
+
+    # 3. По алиасу (ключ в любом регистре; для длинных алиасов допускаем падежное окончание)
+    for alias, targets in COUNTRY_ALIASES.items():
+        alias_norm = _normalize_country_name(alias)
+        if not alias_norm:
+            continue
+        alias_match = norm == alias_norm or _name_stems_match(norm, alias_norm)
+        if not alias_match and len(alias_norm) >= 4:
+            alias_match = norm.startswith(alias_norm) and 0 < len(norm) - len(alias_norm) <= 2
+        if not alias_match:
+            continue
+        for target in targets:
+            target_norm = _normalize_country_name(target)
+            for cn_norm, cn in norm_countries:
+                if _same_country_name(cn_norm, target_norm):
+                    return cn
 
     return None
+
+
+def _find_countries_in_text(text: str, countries: list[dict] | None = None) -> list[str]:
+    """Находит в тексте упоминания стран/алиасов (с учётом падежей и пунктуации);
+    возвращает названия из БД в порядке упоминания."""
+    import re
+
+    from .db import get_active_countries
+
+    text_norm = _normalize_country_name(text)
+    if not text_norm:
+        return []
+    if countries is None:
+        countries = get_active_countries()
+
+    tokens = [(m.group(0), m.start()) for m in re.finditer(r"\w+", text_norm, flags=re.UNICODE)]
+    if not tokens:
+        return []
+
+    found: list[tuple[int, str]] = []
+    seen: set[str] = set()
+
+    def add(pos: int, country_name: str | None) -> None:
+        if country_name and country_name not in seen:
+            seen.add(country_name)
+            found.append((pos, country_name))
+
+    def find_variant(variant: list[str]) -> int | None:
+        if not variant:
+            return None
+        size = len(variant)
+        for i in range(0, len(tokens) - size + 1):
+            ok = True
+            for j, vw in enumerate(variant):
+                tw = tokens[i + j][0]
+                if not (tw == vw or _name_stems_match(tw, vw)):
+                    ok = False
+                    break
+            if ok:
+                return tokens[i][1]
+        return None
+
+    # Страны из БД (варианты через запятую + полное название)
+    for c in countries:
+        cn = safe_get(c, "name")
+        if not cn:
+            continue
+        cn_norm = _normalize_country_name(cn)
+        if not cn_norm:
+            continue
+        for variant in _country_name_variants(cn_norm):
+            pos = find_variant(variant)
+            if pos is not None:
+                add(pos, cn)
+                break
+
+    # Алиасы (отдельные слова/токены)
+    for alias, targets in COUNTRY_ALIASES.items():
+        alias_norm = _normalize_country_name(alias)
+        alias_tokens = alias_norm.split()
+        if len(alias_tokens) != 1:
+            continue
+        aw = alias_tokens[0]
+        match_pos = None
+        for tw, pos in tokens:
+            if tw == aw or _name_stems_match(tw, aw):
+                match_pos = pos
+                break
+            if len(aw) >= 4 and tw.startswith(aw) and 0 < len(tw) - len(aw) <= 2:
+                match_pos = pos
+                break
+        if match_pos is None:
+            continue
+        resolved: str | None = None
+        for target in targets:
+            target_norm = _normalize_country_name(target)
+            for c in countries:
+                cn = safe_get(c, "name")
+                if cn and _same_country_name(_normalize_country_name(cn), target_norm):
+                    resolved = cn
+                    break
+            if resolved:
+                break
+        if not resolved:
+            resolved = _find_country_by_name_or_alias(alias)
+        if resolved:
+            add(match_pos, resolved)
+
+    found.sort(key=lambda item: item[0])
+    return [cn for _, cn in found]
 
 
 async def _notify_admin_unknown_country(bot: Bot, country_name: str) -> None:
@@ -127,15 +297,9 @@ async def handle_news_topic(message: Message) -> None:
     if not text.strip():
         return
 
-    # Пытаемся определить страну по названию в тексте (простой поиск)
-    country_name: str | None = None
-    from .db import get_active_countries
-    countries = get_active_countries()
-    for c in countries:
-        cn = safe_get(c, "name")
-        if cn and cn in text:
-            country_name = cn
-            break
+    # Пытаемся определить страну по названию/алиасу в тексте
+    found_countries = _find_countries_in_text(text)
+    country_name: str | None = found_countries[0] if found_countries else None
 
     news_id = save_pending_news(
         country_name=country_name,
@@ -154,14 +318,22 @@ async def handle_news_topic(message: Message) -> None:
 NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP. Извлеки событие из текста новости и верни JSON.
 
 Типы событий:
-1. faction_recruit — набор людей в группировку/фракцию. Поля: faction_name, count.
-2. country_event — событие, меняющее показатели страны: война, мобилизация, налоги, строительство, бедствие, праздник, реформа. Поля: country_name, field_changes (объект с population, budget, army_infantry, stability, happiness, war_support), summary.
-3. other — не относится к игре (разговор, приветствие, оффтоп).
+1. faction_recruit — набор людей в группировку/фракцию с числом. Поля: faction_name, count.
+2. country_event — событие, меняющее показатели страны (война, мобилизация, налоги, строительство, бедствие, праздник, реформа) с явными числами. Поля: country_name, field_changes (объект с population, budget, army_infantry, stability, happiness, war_support), summary.
+3. diplomacy — союз, договор, соглашение, предложение союза/договора, переговоры, согласие с договором. Поля: country_name (инициатор/основная страна), target_country (вторая сторона, если есть), summary.
+4. trade — валютный обмен, торговля, обмен, сделка, экспорт/импорт. Поля: country_name (если есть), target_country (если есть), summary.
+5. production — производство, вооружение, выпуск техники/оружия/автоматов, строительство. Поля: country_name (если есть), summary.
+6. faction_action — патруль, операция, рейд, набор или иное действие группировки/отряда/бойцов. Поля: faction_name (если есть), country_name (если есть), summary.
+7. note — осмысленное действие/событие без чисел, не подходящее под типы выше. Поля: country_name (если есть), summary.
+8. other — ТОЛЬКО пост без события: фото, картинка, форма/шаблон, анкета, приветствие, оффтоп, пустой пост.
 
 Правила:
+- НИКОГДА не используй other для новостей о дипломатии, союзах, договорах, торговле, валютном обмене, производстве/вооружении, патрулях/наборах/операциях группировок или иных осмысленных действиях — используй diplomacy/trade/production/faction_action/note.
 - Если в тексте есть название страны и изменение цифр (население, бюджет, армия, стабильность и т.п.) — это country_event.
-- Если в тексте есть набор в группу/фракцию — faction_recruit.
-- Если не ясно — other.
+- Если в тексте есть набор в группу/фракцию с числом — faction_recruit.
+- Названия стран могут быть сокращениями (ПАО, РК, Рейх, СФ, Шуань) — возвращай их как в тексте.
+- Если событие осмысленное, но чисел нет и тип не ясен — note, а не other.
+- other — только для постов без события (фото, форма, шаблон, приветствие, оффтоп).
 
 Верни ТОЛЬКО JSON без markdown, без ```json, без текста до и после.
 
@@ -172,10 +344,25 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 Вход: "В России mobilizatsiya, армия +500, стабильность -5"
 Выход: {{"event_type":"country_event","country_name":"Россия","field_changes":{{"army_infantry":500,"stability":-5}},"summary":"Мобилизация в России"}}
 
-Вход: "В США налоги повышены, бюджет +10000"
-Выход: {{"event_type":"country_event","country_name":"США","field_changes":{{"budget":10000}},"summary":"Повышение налогов в США"}}
+Вход: "Рейх предлагает ПАО союз"
+Выход: {{"event_type":"diplomacy","country_name":"Рейх","target_country":"ПАО","summary":"Рейх предлагает ПАО союз"}}
+
+Вход: "СФ запустила валютный обмен"
+Выход: {{"event_type":"trade","country_name":"СФ","summary":"Валютный обмен"}}
+
+Вход: "Первые два автомата СФ"
+Выход: {{"event_type":"production","country_name":"СФ","summary":"Производство автоматов"}}
+
+Вход: "Бойцы МВО на патрулировании"
+Выход: {{"event_type":"faction_action","faction_name":"МВО","summary":"Бойцы МВО на патрулировании"}}
+
+Вход: "Подписано соглашение о культурном обмене"
+Выход: {{"event_type":"note","summary":"Культурный обмен"}}
 
 Вход: "Привет всем, как дела?"
+Выход: {{"event_type":"other"}}
+
+Вход: "[фото]"
 Выход: {{"event_type":"other"}}
 
 Текст новости: {text}
@@ -274,10 +461,25 @@ def _parse_json_safe(raw: str) -> dict[str, Any]:
 
 def extract_event_fallback(text: str, countries: list[dict] | None = None) -> dict[str, Any]:
     """Fallback-извлечение события по ключевым словам, если LLM вернул 'other'.
-    Распознаёт набор в фракцию и события страны по простым паттернам."""
+    Распознаёт набор в фракцию, события страны по числам, дипломатию, торговлю,
+    производство, действия группировок и осмысленные заметки."""
     import re
 
     text_lower = text.lower()
+    stripped = text.strip()
+
+    # Посты без события: фото/картинки, форма/шаблоны/уставы, приветствия, оффтоп, мета-объявления
+    no_event_markers = (
+        "фото", "фотограф", "на фото", "картинк", "изображен", "мем",
+        "уставн", "форма одежды", "военная форма", "пример к ", "примеры:",
+        "шаблон", "анкета", "привет", "как дела", "добрый день", "добрый вечер",
+        "не выкладывать", "временно не", "починю", "техработ", "технические работы",
+        "обслуживан", "спам", "оффтоп",
+    )
+    if any(m in text_lower for m in no_event_markers):
+        return {"event_type": "other"}
+    if not re.sub(r"[@#]\w+|[^\w\s]", "", text_lower).strip():
+        return {"event_type": "other"}
 
     # --- faction_recruit: набор в группу ---
     recruit_patterns = [
@@ -294,59 +496,129 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
             count = int(num_m.group(1)) if num_m else 1
             return {"event_type": "faction_recruit", "faction_name": faction_name, "count": count}
 
-    # --- country_event: событие страны ---
-    # Ищем название страны в тексте (частичное совпадение в обе стороны)
-    country_name = None
-    if countries:
-        for c in countries:
-            cn = safe_get(c, "name")
-            if not cn:
-                continue
-            cn_lower = cn.lower()
-            if cn_lower in text_lower or text_lower in cn_lower:
-                country_name = cn
-                break
+    # --- Определяем упомянутые страны (алиасы, падежи, пунктуация) ---
+    found_countries = _find_countries_in_text(text, countries)
+    c1 = found_countries[0] if found_countries else None
+    c2 = found_countries[1] if len(found_countries) > 1 else None
 
-    if country_name:
+    # --- country_event: событие страны с явными числами ---
+    if c1:
         field_changes: dict[str, int] = {}
 
-        # 인구 / население
-        pop_m = re.search(r"населен(?:ия|и)\s*[+-]?=?\s*(\d+)", text_lower) or re.search(r"pop.*?([+-]\d+)", text_lower)
-        if pop_m:
-            field_changes["population"] = int(pop_m.group(1))
+        def _grab(patterns: list[str]) -> int | None:
+            for pat in patterns:
+                m = re.search(pat, text_lower)
+                if m:
+                    try:
+                        return int(m.group(1))
+                    except (TypeError, ValueError):
+                        continue
+            return None
 
-        # бюджет
-        bud_m = re.search(r"бюджет.*?([+-]\d+)", text_lower)
-        if bud_m:
-            field_changes["budget"] = int(bud_m.group(1))
-
-        # армия / пехота
-        army_m = re.search(r"арми.*?([+-]\d+)", text_lower) or re.search(r"пехота.*?([+-]\d+)", text_lower)
-        if army_m:
-            field_changes["army_infantry"] = int(army_m.group(1))
-
-        # стабильность
-        stab_m = re.search(r"стабильност.*?([+-]\d+)", text_lower)
-        if stab_m:
-            field_changes["stability"] = int(stab_m.group(1))
-
-        # счастье
-        hap_m = re.search(r"счаст.*?([+-]\d+)", text_lower)
-        if hap_m:
-            field_changes["happiness"] = int(hap_m.group(1))
-
-        # поддержка войны
-        ws_m = re.search(r"поддержк.*?войн.*?([+-]\d+)", text_lower) or re.search(r"военн.*?поддержк.*?([+-]\d+)", text_lower)
-        if ws_m:
-            field_changes["war_support"] = int(ws_m.group(1))
+        gap = r"[^0-9\n+\-]{0,25}([+-]?\d+)"
+        for field, patterns in (
+            ("population", [rf"населен\w*{gap}", rf"граждан\w*{gap}", rf"жител\w*{gap}"]),
+            ("budget", [rf"бюджет\w*{gap}", rf"казн\w*{gap}"]),
+            ("army_infantry", [rf"арми\w*{gap}", rf"солдат\w*{gap}", rf"пехот\w*{gap}"]),
+            ("stability", [rf"стабильност\w*{gap}"]),
+            ("happiness", [rf"счаст\w*{gap}"]),
+            (
+                "war_support",
+                [
+                    rf"поддержк\w*[^\n]{{0,20}}войн\w*{gap}",
+                    rf"военн\w*\s+поддержк\w*{gap}",
+                ],
+            ),
+        ):
+            value = _grab(patterns)
+            if value:
+                field_changes[field] = value
 
         if field_changes:
             return {
                 "event_type": "country_event",
-                "country_name": country_name,
+                "country_name": c1,
                 "field_changes": field_changes,
-                "summary": f"Событие в {country_name} (fallback)",
+                "summary": stripped[:300] or f"Событие в {c1} (fallback)",
             }
+
+    # --- Классификация без чисел: дипломатия/торговля/производство/действия группировок/заметка ---
+    def _has_any(words: tuple[str, ...]) -> bool:
+        return any(w in text_lower for w in words)
+
+    if _has_any((
+        "союз", "договор", "соглашен", "переговор", "альянс", "пакт", "дипломат",
+        "согласна с", "согласен", "согласны", "заключ",
+    )):
+        return {
+            "event_type": "diplomacy",
+            "country_name": c1,
+            "target_country": c2,
+            "summary": stripped[:300],
+        }
+    if _has_any((
+        "валютн", "валют", "обмен", "торгов", "сделк", "экспорт", "импорт",
+        "продаж", "закупк", "банк", "груз,", "груз ", "покупател", "продав", "передан",
+        "передал", "поставк", "товар",
+    )):
+        return {
+            "event_type": "trade",
+            "country_name": c1,
+            "target_country": c2,
+            "summary": stripped[:300],
+        }
+    if _has_any((
+        "производ", "вооружен", "произвед", "выпуск", "автомат", "выплав",
+        "изготов", "постро", "завод", "техник", "грузовик", "автомобил", "оружи",
+    )):
+        return {
+            "event_type": "production",
+            "country_name": c1,
+            "summary": stripped[:300],
+        }
+    if _has_any((
+        "патрул", "операци", "рейд", "бойц", "отряд", "наемник", "наёмник",
+        "группировк", "штурм", "караул",
+    )):
+        faction_name = None
+        fm = re.search(
+            r"(?:бойцы|отряд|группировка|наемники|наёмники)\s+([A-Za-zА-Яа-яЁё0-9_-]{2,})(?:\s*[«\"']([^«»\"']{2,})[»\"'])?",
+            text,
+        )
+        if fm:
+            faction_name = fm.group(1)
+            if fm.group(2):
+                faction_name = f"{faction_name} {fm.group(2).strip()}"
+        return {
+            "event_type": "faction_action",
+            "faction_name": faction_name,
+            "country_name": c1,
+            "summary": stripped[:300],
+        }
+
+    action_words = (
+        "объяв", "заключ", "подпис", "начал", "заверш", "отправ", "принял", "принят",
+        "одобр", "запрет", "разреш", "ввел", "ввёл", "встрет", "посет", "назнач",
+        "открыл", "закрыл", "провел", "провёл", "созда", "решил", "выражает",
+        "соболезн", "теракт", "траур", "помощь", "поставлен", "задержан", "арест",
+        "нападен", "атак", "стрельб", "погиб", "убит", "ранен", "усилен", "охрана",
+        "кампани", "реформ", "строит", "запуск", "сотруднич", "предложен",
+        "исследу", "начнем", "начнём",
+    )
+    if _has_any(action_words) and len(stripped) > 12:
+        return {
+            "event_type": "note",
+            "country_name": c1,
+            "summary": stripped[:300],
+        }
+
+    # Осмысленный длинный пост без ключевых слов — заметка, а не other
+    if len(stripped) >= 70 and len(stripped.split()) >= 6:
+        return {
+            "event_type": "note",
+            "country_name": c1,
+            "summary": stripped[:300],
+        }
 
     return {"event_type": "other"}
 
@@ -473,6 +745,125 @@ async def _apply_country_event_to_db(event: dict[str, Any]) -> bool:
     return True
 
 
+def _int_field(country: dict[str, Any], field: str, default: int) -> int:
+    value = safe_get(country, field, default)
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_pct(value: int) -> int:
+    return max(0, min(100, int(value)))
+
+
+def _has_recent_diplomacy(country_name: str, days: int = 7) -> bool:
+    """True, если по стране уже была дипломатия (союз/договор) за последние days дней."""
+    from .db import _connect
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM changes_log WHERE country_name = ? AND event_type = 'diplomacy' AND created_at >= ? LIMIT 1",
+            (country_name, cutoff),
+        ).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
+async def _apply_diplomacy_event(event: dict[str, Any]) -> bool:
+    """Дипломатия (союз/договор): stability +5 (не чаще раза в неделю),
+    war_support +2, support_gov +2 (хранится в happiness)."""
+    summary = str(event.get("summary") or "").strip() or "Дипломатическое событие"
+    names: list[str] = []
+    for key in ("country_name", "target_country", "country", "target"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            found = _find_country_by_name_or_alias(value)
+            if found and found not in names:
+                names.append(found)
+    for found in _find_countries_in_text(summary):
+        if found not in names:
+            names.append(found)
+
+    if not names:
+        save_change_log(country_name=None, content=f"Дипломатия (страна не указана): {summary}", event_type="diplomacy")
+        return False
+
+    updated_any = False
+    for name in names:
+        if _has_recent_diplomacy(name):
+            save_change_log(
+                country_name=name,
+                content=f"Дипломатия (повтор ранее чем через 7 дней, бонус не начислен): {summary}",
+                event_type="diplomacy_skipped",
+            )
+            continue
+        country = get_country_by_name(name)
+        if not country:
+            continue
+        cid = country["id"]
+        parts: list[str] = []
+
+        cur_stab = _int_field(country, "stability", 70)
+        new_stab = _clamp_pct(cur_stab + 5)
+        if new_stab != cur_stab:
+            ok, _ = update_country_field_by_id(cid, "stability", str(new_stab), admin_id=None)
+            if ok:
+                parts.append(f"stability: {cur_stab} → {new_stab}")
+
+        for field, label in (("war_support", "war_support"), ("happiness", "support_gov")):
+            cur = _int_field(country, field, 50)
+            new_val = _clamp_pct(cur + 2)
+            if new_val != cur:
+                ok, _ = update_country_field_by_id(cid, field, str(new_val), admin_id=None)
+                if ok:
+                    parts.append(f"{label}: {cur} → {new_val}")
+
+        save_change_log(
+            country_name=name,
+            content=f"{summary}\nДипломатия (союз/договор): "
+                    + ("; ".join(parts) if parts else "без числовых изменений"),
+            event_type="diplomacy",
+        )
+        if parts:
+            updated_any = True
+            log.info("Дипломатия %s: %s", name, "; ".join(parts))
+    return updated_any
+
+
+async def _apply_note_event(event: dict[str, Any]) -> None:
+    """trade/production/faction_action/note: пишет событие в changes_log как note, числа не меняет."""
+    event_type = str(event.get("event_type") or "note")
+    summary = str(event.get("summary") or event.get("description") or "").strip()
+    if not summary:
+        summary = f"Событие типа {event_type}"
+
+    country_name: str | None = None
+    for key in ("country_name", "target_country", "country", "target"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            country_name = _find_country_by_name_or_alias(value) or value.strip()
+            if country_name:
+                break
+    if not country_name:
+        found = _find_countries_in_text(summary)
+        if found:
+            country_name = found[0]
+
+    extra = ""
+    if event.get("faction_name"):
+        extra = f" (группировка: {event['faction_name']})"
+    save_change_log(
+        country_name=country_name,
+        content=f"[{event_type}]{extra} {summary}",
+        event_type="note",
+    )
+    log.info("Событие type=%s сохранено в changes_log (note): %s", event_type, summary[:100])
+
+
 async def apply_extracted_event(event: dict[str, Any], bot: Bot, publish_card: bool = False) -> bool:
     """Применяет извлечённое событие: обновляет БД, пишет changes_log, опционально обновляет карточку.
     Возвращает True, если страна была реально обновлена."""
@@ -524,8 +915,13 @@ async def apply_extracted_event(event: dict[str, Any], bot: Bot, publish_card: b
                 except Exception as e:
                     log.exception("Не удалось опубликовать карточку страны %s: %s", country_name, e)
         return country_updated
+    elif event_type == "diplomacy":
+        return await _apply_diplomacy_event(event)
+    elif event_type in ("trade", "production", "faction_action", "note"):
+        await _apply_note_event(event)
+        return False
     else:
-        log.info("Событие пропущено (type=%s): %s", event_type, event)
+        log.debug("Событие пропущено (type=%s): %s", event_type, event)
         return False
 
 
@@ -543,11 +939,27 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
 
     processed = 0
     updated_countries = 0
+    seen_message_keys: set[tuple] = set()
     for news in news_list:
         news_id = news["id"]
         text = news["content"]
+        msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
+        if news.get("message_id") is not None:
+            if msg_key in seen_message_keys:
+                mark_news_processed(news_id)
+                continue
+            seen_message_keys.add(msg_key)
         try:
             event = await extract_event_from_news(text)
+            if not isinstance(event, dict):
+                event = {"event_type": "other"}
+            event["event_type"] = str(event.get("event_type") or "").strip().lower()
+            known_types = {
+                "faction_recruit", "country_event", "diplomacy", "trade",
+                "production", "faction_action", "note", "other",
+            }
+            if event.get("event_type") not in known_types:
+                event["event_type"] = "other"
 
             # Если LLM не распознал событие — пробуем ключевые слова
             if event.get("event_type") == "other":
@@ -558,8 +970,8 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
                     log.info("Fallback распознал событие: %s", fallback_event)
                     event = fallback_event
                 else:
-                    # Событие не распознано ни LLM, ни fallback — логируем и пропускаем
-                    log.info("Событие не распознано (type=other): %s", text[:100])
+                    # Пост без события (фото/шаблон/приветствие) — тихо пропускаем
+                    log.debug("Пост без события (type=other): %s", text[:100])
                     mark_news_processed(news_id)
                     processed += 1
                     continue
@@ -577,6 +989,16 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
                         mark_news_processed(news_id)
                         processed += 1
                         continue
+            else:
+                # Для diplomacy/trade/production/faction_action/note подставляем страну из новости, если LLM её не указал
+                if event.get("event_type") in ("diplomacy", "trade", "production", "faction_action", "note") and not event.get("country_name"):
+                    news_country = safe_get(news, "country_name")
+                    if news_country:
+                        event["country_name"] = news_country
+                if event.get("country_name"):
+                    found = _find_country_by_name_or_alias(str(event.get("country_name")))
+                    if found:
+                        event["country_name"] = found
 
             country_updated = await apply_extracted_event(event, bot)
             mark_news_processed(news_id)

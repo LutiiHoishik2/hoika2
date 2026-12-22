@@ -46,7 +46,7 @@ from .db import (
     clear_topic_queue,
     clear_pending_news,
 )
-from .news import process_pending_news, _parse_json_safe
+from .news import process_pending_news, _parse_json_safe, _find_countries_in_text
 from .userbot import userbot, USERBOT_TOPICS
 
 router = Router(name="warlord_topics")
@@ -265,21 +265,110 @@ def _extract_int_by_patterns(text_lower: str, patterns: list[str]) -> int | None
     return None
 
 
+def _is_template_post(text: str) -> bool:
+    """True для шаблона/инструкции темы анкет, а не заполненной анкеты."""
+    import re
+
+    low = (text or "").lower()
+    if not low.strip():
+        return True
+    if "стать какой-то личностью" in low:
+        return True
+    if "шаблон анкеты" in low:
+        lines = [x.strip() for x in text.splitlines()]
+        for i, line in enumerate(lines):
+            if not line:
+                continue
+            if ":" in line:
+                after = line.split(":", 1)[1].strip()
+                line_low = line.lower()
+                if (
+                    after
+                    and "примеры" not in line_low
+                    and not after.lower().startswith("запрещены цвета")
+                    and not _is_template_garbage(after)
+                ):
+                    return False
+            if line.endswith(":"):
+                for nxt in lines[i + 1 : i + 4]:
+                    if not nxt:
+                        continue
+                    if re.match(r"^\d+\s*[\.\)]", nxt):
+                        break
+                    if not _is_template_garbage(nxt):
+                        return False
+                    break
+        return True
+    return False
+
+
 def _detect_anketa_type(text: str) -> str:
     """Определить тип анкеты: 'country', 'faction' или 'unknown'."""
+    import re
+
     text_lower = text.lower()
 
+    if _is_template_post(text):
+        return "unknown"
+
     # Признаки группировки
-    faction_markers = ["префикс группировки", "название группировки", "позывной командира", "страна базирования"]
+    faction_markers = [
+        "префикс группировки",
+        "название группировки",
+        "позывной командира",
+        "страна базирования",
+        "зависимая от какого либо государства",
+        "задачи и обязанности",
+    ]
     if any(m in text_lower for m in faction_markers):
         return "faction"
 
     # Признаки страны
-    country_markers = ["название страны", "форма правления", "территория", "руководитель", "столица", "цвет", "идеология"]
+    country_markers = [
+        "название вашей страны",
+        "название страны",
+        "форма правления",
+        "территория на которой",
+        "количество солдат в стране",
+        "количество граждан",
+        "флаг вашей страны",
+        "имя руководителя",
+        "руководитель страны",
+        "цвет который будет обозначать",
+        "идеология",
+        "обновленная анкета",
+        "обновлённая анкета",
+    ]
     if any(m in text_lower for m in country_markers):
         return "country"
 
+    # Старый формат: нумерованные пункты 1..6+ без подписей
+    numbers = {int(n) for n in re.findall(r"(?:^|\n)\s*(\d+)\s*[\.\)]", text)}
+    if len(numbers) >= 6 and not re.search(
+        r"(?:^|\n)\s*1\s*[\.\)]\s*[^\n]*(?:позывной|имя человека|фамилия)", text_lower
+    ):
+        if any(w in text_lower for w in ("республика", "монархия", "демократия", "диктатура", "правитель", "форма правления")):
+            return "country"
+
     return "unknown"
+
+
+def _extract_numbered_item(text: str, number: int) -> str | None:
+    """Извлечь значение нумерованного пункта (старый формат анкеты)."""
+    import re
+
+    m = re.search(rf"(?:^|\n)\s*{number}\s*[\.\)]\s*([^\n]+)", text)
+    if not m:
+        return None
+    value = _clean_value(m.group(1).strip())
+    return value or None
+
+
+def _norm_name_key(value: str) -> str:
+    """Ключ для регистронезависимого сравнения названий без пунктуации."""
+    import re
+
+    return " ".join(re.sub(r"[^\w\s]+", " ", str(value or "").lower().replace("ё", "е")).split())
 
 
 def _clean_name(name: str) -> str:
@@ -322,26 +411,33 @@ def _is_template_garbage(name: str) -> bool:
     # Ключевые слова шаблонов
     garbage_markers = [
         "примеры",
+        "пример",
         "форма правления",
         "не выдуманная",
         "название вашей",
         "количество солдат",
         "количество граждан",
+        "количество",
         "территория",
-        "префикс группировки",
+        "префикс",
         "позывной командира",
-        "пример",
-        "форма правления",
-        "территория",
+        "название группировки",
+        "полное звучание",
         "ссылка на канал",
+        "флаг",
+        "имя руководителя",
+        "местоположение",
+        "запрещены цвета",
+        "шаблон",
+        "как подавать",
         "руководитель",
         "столица",
         "цвет",
         "идеология",
         "зависимость",
+        "зависимая",
         "задачи",
         "страна базирования",
-        "пример",
     ]
     if any(m in name_lower for m in garbage_markers):
         return True
@@ -370,6 +466,45 @@ def cleanup_wrong_factions() -> int:
         conn.close()
 
 
+def _repair_faction_names() -> int:
+    """Исправить имена группировок, повреждённые старым парсером (перенос регистра/;)."""
+    from .db import _connect
+
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT id, name FROM factions").fetchall()
+        renamed = 0
+        for row in rows:
+            old = row["name"] or ""
+            new = old
+            if ";" in old:
+                parts = [p.strip() for p in old.split(";") if p.strip()]
+                if parts:
+                    new = " ".join(
+                        (p[:1].upper() + p[1:]) if p[:1].islower() else p for p in parts
+                    )
+            elif " " in old:
+                words = old.split()
+                if len(words) >= 2 and words[0].isupper() and any(w.islower() for w in words[1:]):
+                    fixed = []
+                    for w in words:
+                        if w.isupper() and len(w) <= 5:
+                            fixed.append(w)
+                        elif w.islower():
+                            fixed.append(w[:1].upper() + w[1:])
+                        else:
+                            fixed.append(w)
+                    new = " ".join(fixed)
+            if new and new != old:
+                conn.execute("UPDATE factions SET name = ? WHERE id = ?", (new, row["id"]))
+                renamed += 1
+        if renamed:
+            conn.commit()
+        return renamed
+    finally:
+        conn.close()
+
+
 def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     """Парсит текст анкеты и создаёт/обновляет страну в countries.
     Извлекает: название, правителя, солдат, население, бюджет, стабильность, цвет, флаг.
@@ -379,6 +514,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     from .db import _connect, get_country_by_name, save_change_log
 
     text_lower = text.lower()
+
+    if _is_template_post(text):
+        return {"ok": False, "country_name": None, "action": "skipped", "message": "Шаблон/инструкция, пропущены"}
 
     # --- Определяем тип анкеты ---
     atype = _detect_anketa_type(text)
@@ -391,6 +529,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
         country_name = _extract_after_label(text, label)
         if country_name:
             break
+    if not country_name:
+        # Старый формат без подписей: пункт 1
+        country_name = _extract_numbered_item(text, 1)
 
     if not country_name:
         return {"ok": False, "country_name": None, "action": "error", "message": "Не удалось извлечь название страны"}
@@ -405,9 +546,13 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
 
     # --- Извлекаем правителя ---
     ruler = ""
-    m = re.search(r"руководител\s*[:=]\s*([^\n,;.!?]+)", text_lower)
-    if m:
-        ruler = _clean_value(m.group(1).strip())
+    for label in ["имя руководителя страны", "имя руководителя", "руководитель страны", "руководитель"]:
+        ruler = _extract_after_label(text, label) or ""
+        if ruler:
+            break
+    if not ruler:
+        ruler = _extract_numbered_item(text, 6) or ""
+    ruler = _clean_value(ruler).strip()
 
     # --- Извлекаем цвет ---
     color = ""
@@ -428,17 +573,34 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
         flag_file_id = _clean_value(m.group(1).strip())
 
     # --- Числовые поля (None = в анкете не указано, брать дефолт/не трогать) ---
-    sep = r"[ \t]*(?:[:=]|[-–—])[ \t]*"
+    def _extract_with_unit(patterns: list[str]) -> int | None:
+        for pat in patterns:
+            m = re.search(pat + r"\s*(тыс\w*|млн\w*|миллион\w*|к\b)?", text_lower)
+            if not m:
+                continue
+            try:
+                value = int(m.group(1))
+            except (TypeError, ValueError):
+                continue
+            unit = (m.group(2) or "").lower()
+            if unit.startswith("тыс") or unit == "к":
+                value *= 1000
+            elif unit.startswith("млн") or unit.startswith("миллион"):
+                value *= 1_000_000
+            return value
+        return None
+
+    num_after = r"\w*[^\n:]*:\s*(\d+)"
     population = _extract_int_by_patterns(text_lower, [
-        rf"населен\w*{sep}(\d+)", rf"граждан\w*{sep}(\d+)", rf"жител\w*{sep}(\d+)",
+        rf"населен{num_after}", rf"граждан{num_after}", rf"жител{num_after}",
     ])
     soldiers = _extract_int_by_patterns(text_lower, [
-        rf"солдат\w*{sep}(\d+)", rf"арми\w*{sep}(\d+)", rf"пехот\w*{sep}(\d+)",
+        rf"солдат{num_after}", rf"арми{num_after}", rf"пехот{num_after}",
     ])
-    budget = _extract_int_by_patterns(text_lower, [
-        rf"бюджет\w*{sep}(\d+)", rf"казн\w*{sep}(\d+)",
+    budget = _extract_with_unit([
+        rf"бюджет{num_after}", rf"казн{num_after}",
     ])
-    stability = _extract_int_by_patterns(text_lower, [rf"стабильност\w*{sep}(\d+)"])
+    stability = _extract_int_by_patterns(text_lower, [rf"стабильност{num_after}"])
     if stability is not None:
         stability = min(100, stability)
 
@@ -446,13 +608,12 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     try:
         existing = get_country_by_name(country_name)
         if not existing:
-            # Регистронезависимый поиск без завершающей пунктуации
-            norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', country_name.lower())
+            # Регистронезависимый поиск без учёта пунктуации
+            norm_name = _norm_name_key(country_name)
             all_countries = get_active_countries()
             for c in all_countries:
                 cn = c["name"] if c["name"] else ""
-                cn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', cn.lower())
-                if cn_norm == norm_name:
+                if _norm_name_key(cn) == norm_name and norm_name:
                     existing = c
                     country_name = cn  # Используем точное название из БД
                     break
@@ -535,28 +696,26 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
 
     text_lower = text.lower()
 
+    if _is_template_post(text):
+        return {"ok": False, "faction_name": None, "action": "skipped", "message": "Шаблон/инструкция, пропущены"}
+
     # --- Определяем тип анкеты ---
     atype = _detect_anketa_type(text)
     if atype != "faction":
         return {"ok": False, "faction_name": None, "action": "error", "message": "Не является анкетой группировки"}
 
     # --- Извлекаем название группировки ---
-    faction_name = None
-    prefix = ""
-    for label in ["префикс группировки", "название группировки и полное звучание", "название группировки"]:
-        faction_name = _extract_after_label(text, label)
-        if faction_name:
-            if label == "префикс группировки":
-                prefix = faction_name
-            break
-
-    # Если нашли префикс и название — объединяем
-    if prefix:
-        m = re.search(r"название группировки и полное звучание\s*[:=]\s*([^\n,;.!?]+)", text_lower)
-        if m:
-            faction_name = f"{prefix} {m.group(1).strip()}"
+    prefix = _clean_name(_extract_after_label(text, "префикс группировки") or "")
+    title = _clean_name(_extract_after_label(text, "название группировки и полное звучание") or "")
+    if not title:
+        title = _clean_name(_extract_after_label(text, "название группировки") or "")
+    if prefix and title:
+        if prefix.lower() in title.lower():
+            faction_name = title
         else:
-            faction_name = prefix
+            faction_name = f"{prefix} {title}"
+    else:
+        faction_name = title or prefix
 
     if not faction_name:
         return {"ok": False, "faction_name": None, "action": "error", "message": "Не удалось извлечь название группировки"}
@@ -583,13 +742,12 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
         ).fetchone()
 
         if not existing:
-            # Регистронезависимый поиск без завершающей пунктуации
-            norm_name = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', faction_name.lower())
+            # Регистронезависимый поиск без учёта пунктуации
+            norm_name = _norm_name_key(faction_name)
             all_factions = conn.execute("SELECT id, name AS faction_name FROM factions").fetchall()
             for f in all_factions:
                 fn = f["faction_name"] if f["faction_name"] else ""
-                fn_norm = re.sub(r'[\.,;:!\?\s"\'»«]+$', '', fn.lower())
-                if fn_norm == norm_name:
+                if _norm_name_key(fn) == norm_name and norm_name:
                     existing = f
                     faction_name = fn  # Используем точное название из БД
                     break
@@ -647,6 +805,9 @@ async def process_applications(bot: Bot) -> dict[str, int]:
     removed = cleanup_wrong_factions()
     if removed:
         log.info("Очищено ошибочных записей factions (на самом деле страны): %d", removed)
+    repaired = _repair_faction_names()
+    if repaired:
+        log.info("Исправлены имена группировок после старого парсера: %d", repaired)
 
     # 1. Читаем из topic_queue (ручная обработка админом)
     items = get_unprocessed_by_topic(TOPIC_APPLICATIONS, limit=100)
@@ -655,6 +816,10 @@ async def process_applications(bot: Bot) -> dict[str, int]:
         qid = item["id"]
         text = item["content"]
         try:
+            if _is_template_post(text):
+                log.debug("Очередь анкет: шаблон/инструкция пропущены id=%s", qid)
+                mark_topic_message_processed(qid)
+                continue
             verdict = await check_application_with_ai(text)
             status = verdict.get("status", "неизвестно")
             country_name = verdict.get("country_name")
@@ -718,12 +883,28 @@ async def process_applications(bot: Bot) -> dict[str, int]:
     from .db import get_pending_news_by_topic_null_country, mark_news_processed as mark_pending_processed
 
     pending = get_pending_news_by_topic_null_country(ANKETA_TOPIC_ID, limit=100)
+    seen_anketa_keys: set[tuple] = set()
     for news in pending:
         news_id = news["id"]
-        text = news["content"]
+        text = news["content"] or ""
+        msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
+        if news.get("message_id") is not None:
+            if msg_key in seen_anketa_keys:
+                mark_pending_processed(news_id)
+                continue
+            seen_anketa_keys.add(msg_key)
         try:
+            if _is_template_post(text):
+                log.debug("Userbot анкета: шаблон/инструкция пропущены id=%s", news_id)
+                mark_pending_processed(news_id)
+                continue
             # Определяем тип анкеты: страна или группировка
             atype = _detect_anketa_type(text)
+            if atype == "unknown":
+                # Обычные сообщения/вердикты/оффтоп в теме анкет — не ошибка
+                log.debug("Userbot анкета: не анкета, пропущено id=%s", news_id)
+                mark_pending_processed(news_id)
+                continue
 
             if atype == "faction":
                 result = parse_anketa_and_create_faction(text)
@@ -733,14 +914,18 @@ async def process_applications(bot: Bot) -> dict[str, int]:
                         result["faction_name"], result["action"], result["message"],
                     )
                     stats["принято"] += 1
+                elif result.get("action") == "skipped":
+                    log.debug("Userbot анкета: пропущено (%s)", result["message"])
                 else:
-                    log.warning("Userbot анкета группировки: %s", result["message"])
+                    log.warning("Userbot анкета: не удалось распарсить группировку: %s", result["message"])
                     stats["ошибок"] += 1
             else:
                 result = parse_anketa_and_create_country(text)
                 if result["ok"]:
                     log.info("Userbot анкета: страна '%s' %s (%s)", result["country_name"], result["action"], result["message"])
                     stats["принято"] += 1
+                elif result.get("action") == "skipped":
+                    log.debug("Userbot анкета: пропущено (%s)", result["message"])
                 else:
                     log.warning("Userbot анкета: не удалось распарсить: %s", result["message"])
                     stats["ошибок"] += 1
@@ -821,7 +1006,6 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
         save_pending_news,
         mark_topic_message_processed,
         get_active_countries,
-        safe_get,
     )
 
     total_processed = 0
@@ -842,14 +1026,10 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
             qid = item["id"]
             text = item["content"]
             try:
-                # Определяем страну по названию в тексте
+                # Определяем страну по названию/алиасу в тексте
                 countries = get_active_countries()
-                country_name = None
-                for c in countries:
-                    cn = safe_get(c, "name")
-                    if cn and cn in text:
-                        country_name = cn
-                        break
+                found_countries = _find_countries_in_text(text, countries)
+                country_name = found_countries[0] if found_countries else None
 
                 save_pending_news(
                     country_name=country_name,

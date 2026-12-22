@@ -302,9 +302,20 @@ def save_pending_news(
     chat_id: int | None = None,
     thread_id: int | None = None,
 ) -> int:
-    """Сохранить необработанную новость в pending_news. Вернуть ID записи."""
+    """Сохранить необработанную новость в pending_news. Вернуть ID записи.
+    Дубликаты с тем же (chat_id, thread_id, message_id) не создаются."""
     conn = _connect()
     try:
+        if message_id is not None and thread_id is not None:
+            existing = conn.execute(
+                """SELECT id FROM pending_news
+                   WHERE message_id = ? AND thread_id = ?
+                     AND COALESCE(chat_id, 0) = COALESCE(?, 0)
+                   ORDER BY id DESC LIMIT 1""",
+                (message_id, thread_id, chat_id),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
         cur = conn.execute(
             """INSERT INTO pending_news
                (country_name, content, message_id, chat_id, thread_id, created_at, processed)
@@ -338,13 +349,25 @@ def get_pending_news(limit: int = 10, thread_id: int | None = None) -> list[dict
 
 
 def mark_news_processed(news_id: int) -> None:
-    """Пометить новость как обработанную."""
+    """Пометить новость (и её дубликаты по message_id+thread_id) как обработанную."""
     conn = _connect()
     try:
-        conn.execute(
-            "UPDATE pending_news SET processed = 1 WHERE id = ?",
+        row = conn.execute(
+            "SELECT message_id, thread_id, chat_id FROM pending_news WHERE id = ?",
             (news_id,),
-        )
+        ).fetchone()
+        if row and row["message_id"] is not None and row["thread_id"] is not None:
+            conn.execute(
+                """UPDATE pending_news SET processed = 1
+                   WHERE message_id = ? AND thread_id = ?
+                     AND COALESCE(chat_id, 0) = COALESCE(?, 0)""",
+                (row["message_id"], row["thread_id"], row["chat_id"]),
+            )
+        else:
+            conn.execute(
+                "UPDATE pending_news SET processed = 1 WHERE id = ?",
+                (news_id,),
+            )
         conn.commit()
     finally:
         conn.close()
