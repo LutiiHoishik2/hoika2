@@ -492,6 +492,32 @@ def _parse_json_safe(raw: str) -> dict[str, Any]:
     return {"event_type": "other"}
 
 
+def _extract_faction_name(text: str) -> str | None:
+    """Извлекает название группировки из маркеров вида МВО «Ратич» / Легион Фраусваффен.
+    Не принимает за название случайные слова после «бойцы»/«отряд»."""
+    import re
+
+    fm = re.search(
+        r"(?<![А-Яа-яЁё])(?P<prefix>МВО|ЧВК|ДШРГ|Легион[а-яё]*|легион[а-яё]*|"
+        r"группировк[а-яё]*|фракци[а-яё]*|отряд[а-яё]*)\s*[«\"']?"
+        r"(?P<name>[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]{2,}(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]+)?)",
+        text,
+    )
+    if fm:
+        prefix = fm.group("prefix")
+        name = fm.group("name").strip()
+        low = prefix.lower()
+        if low in ("мво", "чвк", "дшрг"):
+            return f"{prefix.upper()} {name}"
+        if low.startswith("легион"):
+            return f"Легион {name}"
+        return name
+    fm = re.search(r"(?:бойцы|отряд|группировка)\s+[«\"']([^«»\"']{2,40})[»\"']", text)
+    if fm:
+        return fm.group(1).strip()
+    return None
+
+
 def extract_event_fallback(text: str, countries: list[dict] | None = None) -> dict[str, Any]:
     """Fallback-извлечение события по ключевым словам, если LLM вернул 'other'.
     Распознаёт набор в фракцию, события страны по числам, дипломатию, торговлю,
@@ -508,6 +534,8 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
         "шаблон", "анкета", "привет", "как дела", "добрый день", "добрый вечер",
         "не выкладывать", "временно не", "починю", "техработ", "технические работы",
         "обслуживан", "спам", "оффтоп",
+        "название вашей страны", "количество солдат в стране", "количество граждан",
+        "ваша страна", "заполните",
     )
     if any(m in text_lower for m in no_event_markers):
         return {"event_type": "other"}
@@ -534,38 +562,47 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
     c1 = found_countries[0] if found_countries else None
     c2 = found_countries[1] if len(found_countries) > 1 else None
 
-    # --- country_event: событие страны с явными числами ---
+    # --- country_event: только явные изменения чисел (знак или «выросло/сократилось на N») ---
     if c1:
-        field_changes: dict[str, int] = {}
-
-        def _grab(patterns: list[str]) -> int | None:
-            for pat in patterns:
-                m = re.search(pat, text_lower)
-                if m:
-                    try:
-                        return int(m.group(1))
-                    except (TypeError, ValueError):
-                        continue
-            return None
-
-        gap = r"[^0-9\n+\-]{0,25}([+-]?\d+)"
-        for field, patterns in (
-            ("population", [rf"населен\w*{gap}", rf"граждан\w*{gap}", rf"жител\w*{gap}"]),
-            ("budget", [rf"бюджет\w*{gap}", rf"казн\w*{gap}"]),
-            ("army_infantry", [rf"арми\w*{gap}", rf"солдат\w*{gap}", rf"пехот\w*{gap}"]),
-            ("stability", [rf"стабильност\w*{gap}"]),
-            ("happiness", [rf"счаст\w*{gap}"]),
+        field_patterns: tuple[tuple[str, str], ...] = (
+            ("population", r"(?:населен[а-яё]*|жител[а-яё]*|граждан(?:е|ам|ами|ах)?)\b"),
+            ("budget", r"(?:бюджет[а-яё]*|казн[а-яё]*)\b"),
+            ("army_infantry", r"(?:арми(?:я|и|ю|ей|е)|солдат[а-яё]*|пехот[а-яё]*)\b"),
+            ("stability", r"стабильност[а-яё]*\b"),
+            ("happiness", r"счаст[а-яё]*\b"),
             (
                 "war_support",
-                [
-                    rf"поддержк\w*[^\n]{{0,20}}войн\w*{gap}",
-                    rf"военн\w*\s+поддержк\w*{gap}",
-                ],
+                r"(?:поддержк[а-яё]*\s+войн[а-яё]*|военн[а-яё]*\s+поддержк[а-яё]*)\b",
             ),
-        ):
-            value = _grab(patterns)
-            if value:
-                field_changes[field] = value
+        )
+        inc_verbs = (
+            r"(?:увелич[а-яё]*|вырос[а-яё]*|выраст[а-яё]*|подня[а-яё]*|повыс[а-яё]*|"
+            r"прибав[а-яё]*|прирост[а-яё]*|пополн[а-яё]*|нараст[а-яё]*)"
+        )
+        dec_verbs = (
+            r"(?:сократ[а-яё]*|сниз[а-яё]*|уменьш[а-яё]*|упал[а-яё]*|упаст[а-яё]*|"
+            r"пониз[а-яё]*|потеря[а-яё]*|лишил[а-яё]*|погибл[а-яё]*|дезертир[а-яё]*)"
+        )
+        percent_guard = r"(?!\s*(?:%|процент))"
+        field_changes: dict[str, int] = {}
+        for field, fpat in field_patterns:
+            sign_re = re.compile(
+                rf"(?<![а-яё])(?:{fpat})[^.!?\n]{{0,40}}?(?<!\d)([+-])\s*(?P<num>\d+)(?!\d){percent_guard}"
+            )
+            verb_re = re.compile(
+                rf"(?<![а-яё])(?:{fpat})[^.!?\n]{{0,50}}?"
+                rf"(?:(?P<inc>{inc_verbs})|(?P<dec>{dec_verbs}))[^.!?\n]{{0,18}}?"
+                rf"\bна\s+(?P<num>\d+)(?!\d){percent_guard}"
+            )
+            m = sign_re.search(text_lower)
+            if m:
+                value = int(m.group("num"))
+                field_changes[field] = value if m.group(1) == "+" else -value
+                continue
+            m = verb_re.search(text_lower)
+            if m:
+                value = int(m.group("num"))
+                field_changes[field] = value if m.group("inc") else -value
 
         if field_changes:
             return {
@@ -579,10 +616,16 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
     def _has_any(words: tuple[str, ...]) -> bool:
         return any(w in text_lower for w in words)
 
-    if _has_any((
-        "союз", "договор", "соглашен", "переговор", "альянс", "пакт", "дипломат",
-        "согласна с", "согласен", "согласны", "заключ",
-    )):
+    dip_word = r"(?:союз(?!ник)|альянс|пакт|договор(?!н)|соглашени|переговор)"
+    dip_action = (
+        r"(?:предлаг[а-яё]*|предлож[а-яё]*|заключ[а-яё]*|подпис[а-яё]*|"
+        r"соглас[а-яё]*|согласи[а-яё]*|одобр[а-яё]*|ратифиц[а-яё]*|"
+        r"вступ[а-яё]*|присоедин[а-яё]*|договорил[а-яё]*|вести\s+переговор)"
+    )
+    dip_re = re.compile(
+        rf"(?:{dip_action}[^.!?\n]{{0,60}}{dip_word})|(?:{dip_word}[^.!?\n]{{0,40}}{dip_action})"
+    )
+    if dip_re.search(text_lower):
         return {
             "event_type": "diplomacy",
             "country_name": c1,
@@ -609,22 +652,15 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
             "country_name": c1,
             "summary": stripped[:300],
         }
-    if _has_any((
-        "патрул", "операци", "рейд", "бойц", "отряд", "наемник", "наёмник",
-        "группировк", "штурм", "караул",
-    )):
-        faction_name = None
-        fm = re.search(
-            r"(?:бойцы|отряд|группировка|наемники|наёмники)\s+([A-Za-zА-Яа-яЁё0-9_-]{2,})(?:\s*[«\"']([^«»\"']{2,})[»\"'])?",
-            text,
-        )
-        if fm:
-            faction_name = fm.group(1)
-            if fm.group(2):
-                faction_name = f"{faction_name} {fm.group(2).strip()}"
+    faction_marker = re.search(
+        r"(?<![а-яё])(?:мво|чвк|дшрг|легион[а-яё]*|группировк[а-яё]*|фракци[а-яё]*)(?![а-яё])",
+        text_lower,
+    )
+    faction_action = _has_any(("патрул", "операци", "рейд", "штурм", "наемник", "наёмник"))
+    if faction_marker or faction_action:
         return {
             "event_type": "faction_action",
-            "faction_name": faction_name,
+            "faction_name": _extract_faction_name(text),
             "country_name": c1,
             "summary": stripped[:300],
         }
