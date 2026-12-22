@@ -14,9 +14,9 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 
 from core.db_manager import CountryDB
-from core.economy import apply_economy_tick, apply_bankruptcy, calculate_factory_income
-from core.population import apply_population_tick, apply_mobilization, calculate_capacity
+from core.economy import apply_economy_tick, apply_bankruptcy
 from core.military import apply_stability_change
+from bot.growth import calculate_growth, calculate_capacity as calculate_growth_capacity
 
 from bot.config import (
     DATABASE_PATH,
@@ -89,22 +89,36 @@ class Scheduler:
             cid = row["id"]
             name = row["name"] or "?"
 
-            # 1. Стабильность (проверка бунтов при <25, штраф фабрик при 25-49)
             data = dict(row)
+            # Алиасы полей, которые ожидают формулы ядра (soldiers/support_*)
+            data["soldiers"] = data.get("army_infantry", 0) or 0
+            data["support_war"] = data.get("war_support", 50)
+            data["support_gov"] = data.get("happiness", 50)
+
+            # 1. Стабильность (проверка бунтов при <25, штраф фабрик при 25-49)
             data = apply_stability_change(data, delta_st=0)
+            data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+            data["soldiers"] = data["army_infantry"]
 
             # 2. Экономика (тиковый расчёт дохода/расхода, аккумуляторы; учитывает stability_penalty_active)
             data = apply_economy_tick(data)
 
-            # 3. Население (тиковый прирост, аккумулятор)
-            data = apply_population_tick(
-                data,
-                act=0,
-                life_level_delta=0,
-                mood=0,
-                event_pop=0,
-                cap_total=calculate_capacity(capital=1),
-            )
+            # 3. Население: вместимость и рост (формула раздела 6, 12 тиков в сутки)
+            cap_total = calculate_growth_capacity(data)
+            data["population_capacity"] = cap_total
+            daily_growth = calculate_growth(data)
+            pop_acc = float(data.get("pop_accumulator") or 0.0)
+            if daily_growth > 0:
+                pop_acc += daily_growth / 12.0
+                whole = int(pop_acc)
+                if whole > 0:
+                    old_pop = int(data.get("population", 0) or 0)
+                    new_pop = old_pop + whole
+                    if cap_total > 0:
+                        new_pop = min(new_pop, cap_total)
+                    data["population"] = max(0, new_pop)
+                    pop_acc -= whole
+            data["pop_accumulator"] = pop_acc
 
             # 4. Добровольный рост армии: +5 солдат в день (аккумулятор, 12 тиков в сутках)
             army_acc = data.get("army_accumulator", 0.0) + 5.0 / 12.0
@@ -147,22 +161,31 @@ class Scheduler:
             mobilized = min(mob_soldiers, max(0, free_pop - voluntary))
 
             data["army_infantry"] = min(pop, army + voluntary + mobilized)
+            data["soldiers"] = data["army_infantry"]
             data["army_accumulator"] = army_acc
             data["mob_accumulator"] = mob_acc
 
-            # Стабильность: цена мобилизации
+            # Стабильность: цена мобилизации (через формулу)
             if stab_cost != 0 and (voluntary + mobilized) > 0:
-                data["stability"] = max(0, min(100, data.get("stability", 70) + stab_cost))
+                data = apply_stability_change(data, delta_st=stab_cost)
+                data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+                data["soldiers"] = data["army_infantry"]
 
             # 6. Стабильность (если банкротство — применяем штрафы)
+            if int(data.get("budget", 0) or 0) < 0:
+                data["negative_budget_days"] = int(data.get("negative_budget_days", 0) or 0) + 1
+            else:
+                data["negative_budget_days"] = 0
             data = apply_bankruptcy(data)
+            data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+            data["soldiers"] = data["army_infantry"]
 
             # Сохраняем в БД
             await self.db.save_country(cid, data)
             updated += 1
 
             # Предупреждение о стагнации населения
-            cap = calculate_capacity(capital=1)
+            cap = cap_total
             pop = data.get("population", 0)
             if cap <= pop:
                 warnings.append(name)

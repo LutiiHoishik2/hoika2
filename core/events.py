@@ -93,13 +93,19 @@ def apply_event(
 
     data["population"] = max(0, data.get("population", 0) + delta_pop)
     data["stability"] = min(100, max(0, data.get("stability", 70) + delta_st))
-    data["support_war"] = min(100, max(0, data.get("support_war", 50) + delta_pv))
-    data["support_gov"] = min(100, max(0, data.get("support_gov", 50) + delta_pp))
+    war_support = data.get("support_war", data.get("war_support", 50))
+    support_gov = data.get("support_gov", data.get("happiness", 50))
+    data["support_war"] = min(100, max(0, war_support + delta_pv))
+    data["war_support"] = data["support_war"]
+    data["support_gov"] = min(100, max(0, support_gov + delta_pp))
+    data["happiness"] = data["support_gov"]
 
     # Critical stability rebels
     if data["stability"] < 25:
-        rebels = math.floor(data.get("soldiers", 0) * 0.2)
-        data["soldiers"] = max(0, data.get("soldiers", 0) - rebels)
+        soldiers = data.get("soldiers", data.get("army_infantry", 0))
+        rebels = math.floor(soldiers * 0.2)
+        data["soldiers"] = max(0, soldiers - rebels)
+        data["army_infantry"] = data["soldiers"]
 
     return data
 

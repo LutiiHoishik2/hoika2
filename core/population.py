@@ -93,7 +93,7 @@ def apply_mobilization(
     n = max(n, 0)
 
     data["population"] = max(0, data.get("population", 0) - n)
-    data["soldiers"] = data.get("soldiers", 0) + n
+    data["soldiers"] = data.get("soldiers", data.get("army_infantry", 0)) + n
 
     # soldiers cannot exceed population
     if data["soldiers"] > data["population"]:
@@ -101,6 +101,7 @@ def apply_mobilization(
         data["soldiers"] -= overflow
         data["population"] += overflow
         n -= overflow
+    data["army_infantry"] = data["soldiers"]
 
     return data
 

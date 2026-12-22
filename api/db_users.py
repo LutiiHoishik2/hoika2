@@ -137,8 +137,8 @@ def approve_request(request_id: int, admin_id: int, country_name: str = None) ->
         # Обновляем владельца страны только если есть telegram_id
         if row["telegram_id"] is not None:
             conn.execute(
-                "UPDATE countries SET owner_telegram_id = ? WHERE name = ?",
-                (row["telegram_id"], final_country),
+                "UPDATE countries SET owner_telegram_id = ?, updated_at = ? WHERE name = ?",
+                (row["telegram_id"], _now_iso(), final_country),
             )
         conn.execute("UPDATE registration_requests SET status = 'approved' WHERE id = ?", (request_id,))
         conn.commit()
@@ -247,8 +247,8 @@ def update_country_field(country_name: str, field: str, value: str) -> tuple[boo
     conn = _connect()
     try:
         cur = conn.execute(
-            f"UPDATE countries SET {field} = ? WHERE name = ?",
-            (value, country_name)
+            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE name = ?",
+            (value, _now_iso(), country_name)
         )
         conn.commit()
         return cur.rowcount > 0, f"Поле {field} обновлено на {value}"

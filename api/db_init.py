@@ -82,7 +82,9 @@ _SQL = [
         color TEXT DEFAULT '',
         owner_telegram_id INTEGER,
         flag_file_id TEXT DEFAULT '',
-        status TEXT DEFAULT 'active'
+        status TEXT DEFAULT 'active',
+        created_at TEXT,
+        updated_at TEXT
     )
     """,
     # Фракции (группировки)
@@ -198,6 +200,8 @@ def init_db() -> None:
             "ruler_user_id": "INTEGER",
             "army_accumulator": "REAL DEFAULT 0",
             "mob_accumulator": "REAL DEFAULT 0",
+            "created_at": "TEXT",
+            "updated_at": "TEXT",
         }
         cols_set = {r[1] for r in cur.execute("PRAGMA table_info(countries)").fetchall()}
         for col, ddl in expected_country_cols.items():
@@ -206,6 +210,13 @@ def init_db() -> None:
                     cur.execute(f"ALTER TABLE countries ADD COLUMN {col} {ddl}")
                 except sqlite3.OperationalError:
                     pass
+
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        cur.execute(
+            "UPDATE countries SET created_at = COALESCE(created_at, ?), "
+            "updated_at = COALESCE(updated_at, ?)",
+            (now, now),
+        )
 
         # Миграция: делаем telegram_id nullable в users (для регистрации по @username без Telegram ID)
         cols_users = [r[1] for r in cur.execute("PRAGMA table_info(users)").fetchall()]

@@ -52,7 +52,9 @@ def init_db() -> None:
             army_accumulator REAL DEFAULT 0,
             mob_accumulator REAL DEFAULT 0,
             flag_file_id TEXT DEFAULT '',
-            status TEXT DEFAULT 'active'
+            status TEXT DEFAULT 'active',
+            created_at TEXT,
+            updated_at TEXT
         );
 
         CREATE TABLE IF NOT EXISTS factions (
@@ -167,6 +169,28 @@ def init_db() -> None:
     finally:
         conn.close()
 
+    # Миграция: даты создания/обновления страны
+    try:
+        conn = _connect()
+        now = _now_iso()
+        for ddl in (
+            "ALTER TABLE countries ADD COLUMN created_at TEXT",
+            "ALTER TABLE countries ADD COLUMN updated_at TEXT",
+        ):
+            try:
+                conn.execute(ddl)
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass
+        conn.execute(
+            "UPDATE countries SET created_at = COALESCE(created_at, ?), "
+            "updated_at = COALESCE(updated_at, ?)",
+            (now, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
 
 def get_active_countries() -> list[dict]:
     """Возвращает все активные страны."""
@@ -204,7 +228,10 @@ def update_country_field(country_name: str, field: str, value: str) -> tuple[boo
     """Обновить поле страны по имени."""
     conn = _connect()
     try:
-        cur = conn.execute(f"UPDATE countries SET {field} = ? WHERE name = ?", (value, country_name))
+        cur = conn.execute(
+            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE name = ?",
+            (value, _now_iso(), country_name),
+        )
         conn.commit()
         return cur.rowcount > 0, f"Поле {field} обновлено на {value}"
     except Exception as e:
@@ -217,7 +244,10 @@ def update_country_field_by_id(cid: int, field: str, value: str, admin_id: int |
     """Обновить поле страны по ID."""
     conn = _connect()
     try:
-        cur = conn.execute(f"UPDATE countries SET {field} = ? WHERE id = ?", (value, cid))
+        cur = conn.execute(
+            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE id = ?",
+            (value, _now_iso(), cid),
+        )
         conn.commit()
         return cur.rowcount > 0, f"Поле {field} обновлено на {value}"
     except Exception as e:
@@ -284,10 +314,13 @@ def log_error(context: str, message: str) -> None:
 
 
 def safe_get(row: sqlite3.Row | None, key: str, default: Any = None) -> Any:
-    """Безопасное получение значения из sqlite3.Row с поддержкой .get()-like семантики."""
+    """Безопасное получение значения из sqlite3.Row/dict с поддержкой .get()-like семантики."""
     if row is None:
         return default
-    val = row[key]
+    try:
+        val = row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
     return val if val is not None else default
 
 

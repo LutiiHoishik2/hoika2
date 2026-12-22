@@ -22,8 +22,9 @@ def apply_stability_change(
     data["stability"] = min(100, max(0, data.get("stability", 70) + delta_st))
 
     if data["stability"] < 25:
-        rebels = math.floor(data.get("soldiers", 0) * 0.2)
-        data["soldiers"] = max(0, data.get("soldiers", 0) - rebels)
+        soldiers = data.get("soldiers", data.get("army_infantry", 0))
+        rebels = math.floor(soldiers * 0.2)
+        data["soldiers"] = max(0, soldiers - rebels)
         data["stability_penalty_active"] = False  # critical stability handled via rebels
     elif 25 <= data["stability"] <= 49:
         data["stability_penalty_active"] = True  # caller halves factory income

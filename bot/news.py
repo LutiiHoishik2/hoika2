@@ -720,7 +720,8 @@ async def _apply_country_event_to_db(event: dict[str, Any]) -> bool:
         except (ValueError, TypeError):
             new_stab = cur_stab
         # Применяем через формулу apply_stability_change
-        data_for_stab = {"stability": cur_stab, "soldiers": safe_get(country, "army_infantry", 0)}
+        old_soldiers = _int_field(country, "army_infantry", 0)
+        data_for_stab = {"stability": cur_stab, "soldiers": old_soldiers}
         data_for_stab = apply_stability_change(data_for_stab, delta_st=int(stability_delta))
         new_stab = data_for_stab["stability"]
         stability_changed = new_stab != cur_stab
@@ -732,6 +733,11 @@ async def _apply_country_event_to_db(event: dict[str, Any]) -> bool:
                     changes_parts.append("штраф стабильности: доходы фабрик /2")
                 if data_for_stab.get("stability", 100) < 25:
                     changes_parts.append("бунт: солдаты -20%")
+        new_soldiers = int(data_for_stab.get("soldiers", old_soldiers) or 0)
+        if new_soldiers != old_soldiers:
+            ok, _ = update_country_field_by_id(cid, "army_infantry", str(new_soldiers), admin_id=None)
+            if ok:
+                changes_parts.append(f"army_infantry: {old_soldiers} → {new_soldiers}")
 
     # Нет реальных изменений — не перерисовываем карточку (не спамим)
     if not changes_parts:

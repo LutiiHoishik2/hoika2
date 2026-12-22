@@ -11,6 +11,7 @@ from .config import (
     POPULATION_GROWTH_RATE,
     POPULATION_GROWTH_MIN,
     POPULATION_GROWTH_MAX,
+    POPULATION_STAGNATION_DAYS,
     INFRA_CITY,
     INFRA_PGT,
     INFRA_SETTLEMENT,
@@ -19,6 +20,7 @@ from .config import (
     INFRA_SCHOOL,
     FROZEN_STATUSES,
 )
+from .db import safe_get
 
 
 def _json_list(value: Any) -> list:

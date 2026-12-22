@@ -14,6 +14,35 @@ FACTORY_INCOME_TABLE: list[int] = [500, 450, 400, 350, 300, 250, 200, 150, 100, 
 
 TICKS_PER_DAY = 12
 
+TAX_LEVEL_RATES: dict[str, float] = {
+    "низкий": 0.5, "низкая": 0.5, "low": 0.5,
+    "средний": 1.0, "средняя": 1.0, "medium": 1.0,
+    "высокий": 1.5, "высокая": 1.5, "high": 1.5,
+}
+
+
+def resolve_tax_rate(data: dict[str, Any]) -> float:
+    """Числовая налоговая ставка из tax_rate или текстового tax_level."""
+    raw_rate = data.get("tax_rate")
+    if raw_rate is not None:
+        try:
+            return float(raw_rate)
+        except (TypeError, ValueError):
+            pass
+    level = str(data.get("tax_level") or "").strip().lower()
+    if level in TAX_LEVEL_RATES:
+        return TAX_LEVEL_RATES[level]
+    if level.startswith("низ"):
+        return 0.5
+    if level.startswith("выс"):
+        return 1.5
+    if level.startswith("сред"):
+        return 1.0
+    try:
+        return float(level.replace(",", "."))
+    except (TypeError, ValueError):
+        return 1.0
+
 
 def calculate_income_bonus(
     num_schools: int,
@@ -159,14 +188,17 @@ def apply_economy_tick(
 
     daily_income = calculate_daily_income(
         data.get("population", 0),
-        data.get("tax_rate", 1.0),
+        resolve_tax_rate(data),
         factory_income,
         port_income,
         data.get("num_trade_deals", 0),
     )
 
+    soldiers = data.get("soldiers")
+    if soldiers is None:
+        soldiers = data.get("army_infantry", 0)
     daily_expense = calculate_daily_expense(
-        data.get("soldiers", 0),
+        soldiers,
         data.get("light_tech", 0),
         data.get("heavy_tech", 0),
         data.get("r_sm", 0),
@@ -187,6 +219,8 @@ def apply_economy_tick(
     )
 
     data["budget"] = budget
+    data["income_daily"] = daily_income
+    data["expenses_daily"] = daily_expense
     data["income_accumulator"] = income_acc
     data["expense_accumulator"] = expense_acc
     return data
@@ -201,7 +235,9 @@ def apply_bankruptcy(data: dict[str, Any]) -> dict[str, Any]:
     """
     if data.get("negative_budget_days", 0) >= 3:
         data["stability"] = min(data.get("stability", 70), 25)
-        data["soldiers"] = math.floor(data.get("soldiers", 0) * 0.5)
+        soldiers = data.get("soldiers", data.get("army_infantry", 0))
+        data["soldiers"] = math.floor(soldiers * 0.5)
+        data["army_infantry"] = data["soldiers"]
         data["population"] = math.floor(data.get("population", 0) * 0.9)
         data["negative_budget_days"] = 0
     return data

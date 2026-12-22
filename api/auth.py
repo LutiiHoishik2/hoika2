@@ -433,8 +433,8 @@ def approve_registration(request_id: int, admin_id: int, country_name: str = Non
         # Привязываем владельца к стране (если есть telegram_id)
         if req["telegram_id"] is not None:
             cur.execute(
-                "UPDATE countries SET owner_telegram_id = ? WHERE name = ?",
-                (req["telegram_id"], final_country)
+                "UPDATE countries SET owner_telegram_id = ?, updated_at = ? WHERE name = ?",
+                (req["telegram_id"], _now_iso(), final_country)
             )
         # Помечаем заявку как одобренную
         cur.execute(

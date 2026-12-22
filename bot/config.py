@@ -36,7 +36,8 @@ SESSION_NAME: str = os.getenv("SESSION_NAME", "warlord_userbot")
 # =====================================================================
 # БАЗА ДАННЫХ
 # =====================================================================
-DATABASE_PATH: str = str(DATA_DIR / "warlord.sqlite3")
+_DB_ENV = os.getenv("DATABASE_PATH", "").strip()
+DATABASE_PATH: str = _DB_ENV or str(DATA_DIR / "warlord.sqlite3")
 
 # =====================================================================
 # ТЕЛЕГРАМ КАНАЛ / ТЕМЫ СУПЕРГРУППЫ

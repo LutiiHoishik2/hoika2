@@ -97,8 +97,8 @@ def anreg_country(
             "income_daily = 0, expenses_daily = 0, army_infantry = 0, "
             "army_light_vehicles = 0, army_heavy_wheeled = 0, army_artillery = 0, "
             "army_drones = 0, army_navy = 0, stability = 0, happiness = 0, "
-            "war_support = 0 WHERE name = ?",
-            (country_name,),
+            "war_support = 0, updated_at = ? WHERE name = ?",
+            (_now_iso(), country_name),
         )
         conn.commit()
         return True, f"Страна '{country_name}' анрегнута"
@@ -114,14 +114,15 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         if cur.fetchone():
             return False, f"Страна '{data['name']}' уже существует"
 
+        now = _now_iso()
         conn.execute(
             """INSERT INTO countries (
                 name, status, population, population_capacity, budget,
                 income_daily, expenses_daily, army_infantry, army_light_vehicles,
                 army_heavy_wheeled, army_artillery, army_drones, army_navy,
                 stability, happiness, war_support, tax_level, ruler, party,
-                ideology, color, ruler_user_id, flag_file_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ideology, color, ruler_user_id, flag_file_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 data["name"],
                 data.get("status", "active"),
@@ -146,6 +147,8 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 data.get("color", ""),
                 data.get("ruler_user_id"),
                 data.get("flag_file_id", ""),
+                now,
+                now,
             ),
         )
         conn.commit()

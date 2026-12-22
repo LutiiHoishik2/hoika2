@@ -74,7 +74,9 @@ class CountryDB:
                     np_slots_used INTEGER DEFAULT 0,
                     res_slots_used INTEGER DEFAULT 0,
                     army_accumulator REAL DEFAULT 0,
-                    mob_accumulator REAL DEFAULT 0
+                    mob_accumulator REAL DEFAULT 0,
+                    created_at TEXT,
+                    updated_at TEXT
                 );
             """)
             await conn.execute("""
@@ -160,6 +162,14 @@ class CountryDB:
             for migration_sql in (
                 "ALTER TABLE countries ADD COLUMN army_accumulator REAL DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN mob_accumulator REAL DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN population_capacity INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN income_daily INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN expenses_daily INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN income_accumulator REAL DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN expense_accumulator REAL DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN pop_accumulator REAL DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN created_at TEXT",
+                "ALTER TABLE countries ADD COLUMN updated_at TEXT",
                 "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
             ):
                 try:
@@ -167,6 +177,14 @@ class CountryDB:
                     await conn.commit()
                 except Exception:
                     pass  # Колонка уже существует
+
+            now = self._now_iso()
+            await conn.execute(
+                "UPDATE countries SET created_at = COALESCE(created_at, ?), "
+                "updated_at = COALESCE(updated_at, ?)",
+                (now, now),
+            )
+            await conn.commit()
 
     async def get_country(self, country_id: int) -> Optional[dict[str, Any]]:
         async with self._connect() as conn:
@@ -191,6 +209,7 @@ class CountryDB:
                 UPDATE countries SET
                     budget = ?, population = ?, army_infantry = ?, stability = ?,
                     war_support = ?, happiness = ?, tax_level = ?,
+                    population_capacity = ?, income_daily = ?, expenses_daily = ?,
                     income_accumulator = ?, expense_accumulator = ?, pop_accumulator = ?,
                     tech_stock = ?, num_factories = ?, num_military_factories = ?,
                     num_ports = ?, num_schools = ?, num_trade_deals = ?,
@@ -199,7 +218,7 @@ class CountryDB:
                     afk_budget_start = ?, afk_income_daily = ?,
                     build_slots_used = ?, np_slots_used = ?, res_slots_used = ?,
                     army_accumulator = ?, mob_accumulator = ?,
-                    status = ?
+                    status = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -210,6 +229,9 @@ class CountryDB:
                     data.get("war_support", data.get("support_war", 50)),
                     data.get("happiness", 50),
                     data.get("tax_level", data.get("tax_rate", "Средний")),
+                    data.get("population_capacity", 0),
+                    data.get("income_daily", 0),
+                    data.get("expenses_daily", 0),
                     data.get("income_accumulator", 0),
                     data.get("expense_accumulator", 0),
                     data.get("pop_accumulator", 0),
@@ -234,6 +256,7 @@ class CountryDB:
                     data.get("army_accumulator", 0.0),
                     data.get("mob_accumulator", 0.0),
                     data.get("status", "active"),
+                    self._now_iso(),
                     country_id,
                 ),
             )

@@ -45,6 +45,7 @@ from .db import (
     get_active_countries,
     clear_topic_queue,
     clear_pending_news,
+    _now_iso,
 )
 from .news import process_pending_news, _parse_json_safe, _find_countries_in_text
 from .userbot import userbot, USERBOT_TOPICS
@@ -621,6 +622,7 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
         if existing:
             # Обновляем поля
             updates = []
+            now_iso = _now_iso()
             if ruler:
                 conn.execute("UPDATE countries SET ruler = ? WHERE name = ?", (ruler, country_name))
                 updates.append("ruler")
@@ -647,7 +649,10 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
                 conn.execute("UPDATE countries SET stability = ? WHERE name = ?", (str(stability), country_name))
                 updates.append("stability")
 
-            conn.execute("UPDATE countries SET status = 'active' WHERE name = ?", (country_name,))
+            conn.execute(
+                "UPDATE countries SET status = 'active', updated_at = ? WHERE name = ?",
+                (now_iso, country_name),
+            )
             conn.commit()
 
             return {
@@ -662,11 +667,12 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             new_soldiers = soldiers if soldiers is not None else 50
             new_budget = budget if budget is not None else 100000
             new_stability = stability if stability is not None else 70
+            now_iso = _now_iso()
             conn.execute(
                 """INSERT INTO countries
-                   (name, status, ruler, color, flag_file_id, ideology, population, army_infantry, budget, stability)
-                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (country_name, ruler, color, flag_file_id, ideology, new_population, new_soldiers, new_budget, new_stability),
+                   (name, status, ruler, color, flag_file_id, ideology, population, army_infantry, budget, stability, created_at, updated_at)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, color, flag_file_id, ideology, new_population, new_soldiers, new_budget, new_stability, now_iso, now_iso),
             )
             conn.commit()
 
