@@ -16,6 +16,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 
 from .config import (
     ADMIN_ID,
@@ -33,6 +34,7 @@ from .db import (
     get_country_by_id,
     get_card_message,
     save_card_message,
+    get_daily_token_stats,
     safe_get,
     _connect,
 )
@@ -237,15 +239,24 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
             try:
                 card_text = build_country_card(c)
                 card = get_card_message(name)
+                updated = False
                 if card:
-                    await bot.edit_message_text(
-                        chat_id=TARGET_CHAT_ID,
-                        message_id=card["message_id"],
-                        text=card_text,
-                        parse_mode=ParseMode.HTML,
-                        message_thread_id=TOPIC_CARDS_COUNTRIES,
-                    )
-                else:
+                    try:
+                        await bot.edit_message_text(
+                            chat_id=TARGET_CHAT_ID,
+                            message_id=card["message_id"],
+                            text=card_text,
+                            parse_mode=ParseMode.HTML,
+                        )
+                        updated = True
+                    except TelegramBadRequest as edit_err:
+                        log.warning(
+                            "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                            name,
+                            card["message_id"],
+                            edit_err,
+                        )
+                if not updated:
                     msg = await bot.send_message(
                         TARGET_CHAT_ID,
                         card_text,
@@ -322,7 +333,6 @@ async def admin_publish_faction_cards(cb: CallbackQuery) -> None:
                             message_id=card_message_id,
                             text=card_text,
                             parse_mode=ParseMode.HTML,
-                            message_thread_id=TOPIC_CARDS_FACTIONS,
                         )
                     except Exception:
                         # Если не удалось отредактировать (старше 48ч), отправляем новое
@@ -409,7 +419,27 @@ async def admin_tokens(cb: CallbackQuery) -> None:
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.")
         return
-    await cb.message.answer("📊 Отчёт по токенам: функция в разработке.")
+    try:
+        stats = get_daily_token_stats() or []
+    except Exception as e:
+        await cb.message.answer(f"⚠️ Не удалось получить статистику токенов: {e}")
+        await cb.answer()
+        return
+    if not stats:
+        text = "📊 <b>Отчёт по токенам за сегодня</b>\n\nПока нет запросов к ИИ."
+    else:
+        lines = ["📊 <b>Отчёт по токенам за сегодня</b>", ""]
+        for row in stats:
+            lines.append(
+                f"• <b>{row.get('model', '?')}</b>: "
+                f"вход {row.get('total_input', 0)}, выход {row.get('total_output', 0)}, "
+                f"кэш-хитов {row.get('total_cached', 0)}, вызовов {row.get('total_calls', 0)}"
+            )
+        text = "\n".join(lines)
+    try:
+        await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
+    except Exception:
+        await cb.message.answer(text, parse_mode=ParseMode.HTML)
     await cb.answer()
 
 

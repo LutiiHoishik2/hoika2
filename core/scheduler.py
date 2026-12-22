@@ -11,20 +11,24 @@ import logging
 from datetime import datetime, timezone
 
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 
 from core.db_manager import CountryDB
 from core.economy import apply_economy_tick, apply_bankruptcy, calculate_factory_income
 from core.population import apply_population_tick, apply_mobilization, calculate_capacity
 from core.military import apply_stability_change
 
-from bot.config import DATABASE_PATH, SCHEDULER_INTERVAL_HOURS, ADMIN_ID, TARGET_CHAT_ID, TARGET_TOPIC_ID, NEWS_TOPIC_ID
-from bot.news import process_pending_news
-from bot.db import get_card_message, save_card_message
-from bot.cards import build_country_card
-
-KEY_CARD_FIELDS = (
-    "population", "budget", "army_infantry", "stability", "happiness", "war_support",
+from bot.config import (
+    DATABASE_PATH,
+    SCHEDULER_INTERVAL_HOURS,
+    ADMIN_ID,
+    TARGET_CHAT_ID,
+    NEWS_TOPIC_ID,
+    TOPIC_CARDS_COUNTRIES,
+    TOPIC_CARDS_FACTIONS,
 )
+from bot.news import process_pending_news
+from bot.cards import build_country_card
 
 log = logging.getLogger(__name__)
 
@@ -157,38 +161,6 @@ class Scheduler:
             await self.db.save_country(cid, data)
             updated += 1
 
-            # Обновляем карточку страны в теме, если изменились ключевые поля
-            country_changed = any(
-                data.get(f) != row.get(f) for f in KEY_CARD_FIELDS
-            )
-            if country_changed and TARGET_CHAT_ID and TARGET_TOPIC_ID and self.bot:
-                try:
-                    card = get_card_message(name)
-                    card_text = build_country_card(data)
-                    if card:
-                        await self.bot.edit_message_text(
-                            chat_id=TARGET_CHAT_ID,
-                            message_id=card["message_id"],
-                            text=card_text,
-                            parse_mode=ParseMode,
-                            message_thread_id=TARGET_TOPIC_ID,
-                        )
-                    else:
-                        msg = await self.bot.send_message(
-                            TARGET_CHAT_ID,
-                            card_text,
-                            parse_mode=ParseMode,
-                            message_thread_id=TARGET_TOPIC_ID,
-                        )
-                        save_card_message(
-                            country_name=name,
-                            message_id=msg.message_id,
-                            chat_id=TARGET_CHAT_ID,
-                            thread_id=TARGET_TOPIC_ID,
-                        )
-                except Exception as e:  # noqa: BLE001
-                    log.exception("Не удалось обновить карточку страны %s: %s", name, e)
-
             # Предупреждение о стагнации населения
             cap = calculate_capacity(capital=1)
             pop = data.get("population", 0)
@@ -206,6 +178,137 @@ class Scheduler:
                 pass
 
         log.info("Цикл завершён: обновлено стран %d, предупреждений %d", updated, len(warnings))
+
+        # Публикация карточек стран и группировок
+        try:
+            await self.publish_all_cards()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Ошибка публикации карточек: %s", e)
+    # -----------------------------------------------------------------------
+    # Публикация карточек стран и группировок в темы (каждые 2 часа)
+    # -----------------------------------------------------------------------
+    async def publish_all_cards(self) -> None:
+        """Публиковать все карточки стран и группировок в соответствующие темы."""
+        await self.publish_country_cards()
+        await self.publish_faction_cards()
+
+    # -----------------------------------------------------------------------
+    # Публикация карточек стран и группировок в темы (каждые 2 часа)
+    # -----------------------------------------------------------------------
+    async def publish_country_cards(self) -> None:
+        """Публиковать/редактировать карточки стран в теме карточек стран."""
+        countries = await self.db.get_all_countries()
+        published = 0
+        errors = 0
+        for row in countries:
+            name = row["name"] or "?"
+            if not name:
+                continue
+            try:
+                card_text = build_country_card(row)
+                card = await self.db.get_card_message(name)
+                updated = False
+                if card:
+                    try:
+                        await self.bot.edit_message_text(
+                            chat_id=TARGET_CHAT_ID,
+                            message_id=card["message_id"],
+                            text=card_text,
+                            parse_mode=ParseMode.HTML,
+                        )
+                        updated = True
+                    except TelegramBadRequest as edit_err:
+                        log.warning(
+                            "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                            name,
+                            card["message_id"],
+                            edit_err,
+                        )
+                if not updated:
+                    msg = await self.bot.send_message(
+                        TARGET_CHAT_ID,
+                        card_text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=TOPIC_CARDS_COUNTRIES,
+                    )
+                    await self.db.save_card_message(
+                        country_name=name,
+                        message_id=msg.message_id,
+                        chat_id=TARGET_CHAT_ID,
+                        thread_id=TOPIC_CARDS_COUNTRIES,
+                    )
+                published += 1
+            except Exception as e:  # noqa: BLE001
+                log.exception("Не удалось опубликовать карточку страны %s: %s", name, e)
+                errors += 1
+        log.info("Карточки стран опубликованы: %d, ошибок: %d", published, errors)
+
+    async def publish_faction_cards(self) -> None:
+        """Публиковать/редактировать карточки группировок в теме карточек группировок."""
+        async with self.db._connect() as conn:
+            async with conn.execute(
+                "SELECT id, name, strength, budget, status, description, card_message_id FROM factions WHERE status = 'active' ORDER BY name"
+            ) as cur:
+                factions = await cur.fetchall()
+        published = 0
+        errors = 0
+        for row in factions:
+            fid = row["id"]
+            name = row["name"] or ""
+            if not name:
+                continue
+            try:
+                card_text = (
+                    f"<b>🏛 ГРУППИРОВКА: {name}</b>\n"
+                    f"Сила: {row['strength'] if row['strength'] else 0}\n"
+                    f"Бюджет: {row['budget'] if row['budget'] else 0}\n"
+                    f"Статус: {row['status'] if row['status'] else 'active'}\n"
+                    f"Описание: {row['description'] if row['description'] else '—'}"
+                )
+                card_message_id = (
+                    row["card_message_id"]
+                    if row["card_message_id"] is not None
+                    else None
+                )
+                if card_message_id:
+                    try:
+                        await self.bot.edit_message_text(
+                            chat_id=TARGET_CHAT_ID,
+                            message_id=card_message_id,
+                            text=card_text,
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        msg = await self.bot.send_message(
+                            TARGET_CHAT_ID,
+                            card_text,
+                            parse_mode=ParseMode.HTML,
+                            message_thread_id=TOPIC_CARDS_FACTIONS,
+                        )
+                        async with self.db._connect() as conn2:
+                            await conn2.execute(
+                                "UPDATE factions SET card_message_id = ? WHERE id = ?",
+                                (msg.message_id, fid),
+                            )
+                            await conn2.commit()
+                else:
+                    msg = await self.bot.send_message(
+                        TARGET_CHAT_ID,
+                        card_text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=TOPIC_CARDS_FACTIONS,
+                    )
+                    async with self.db._connect() as conn2:
+                        await conn2.execute(
+                            "UPDATE factions SET card_message_id = ? WHERE id = ?",
+                            (msg.message_id, fid),
+                        )
+                        await conn2.commit()
+                published += 1
+            except Exception as e:  # noqa: BLE001
+                log.exception("Не удалось опубликовать карточку группировки %s: %s", name, e)
+                errors += 1
+        log.info("Карточки группировок опубликованы: %d, ошибок: %d", published, errors)
 
 
 # Глобальный экземпляр (устанавливается в main.py)

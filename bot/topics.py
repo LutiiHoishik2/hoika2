@@ -46,7 +46,7 @@ from .db import (
     clear_topic_queue,
     clear_pending_news,
 )
-from .news import process_pending_news
+from .news import process_pending_news, _parse_json_safe
 from .userbot import userbot, USERBOT_TOPICS
 
 router = Router(name="warlord_topics")
@@ -157,7 +157,10 @@ async def check_application_with_ai(text: str) -> dict[str, Any]:
                 if raw.endswith("```"):
                     raw = raw[:-3]
                 raw = raw.strip()
-                return json.loads(raw)
+                parsed = _parse_json_safe(raw)
+                if isinstance(parsed, dict) and "status" in parsed:
+                    return parsed
+                return {"status": "неизвестно", "country_name": None, "ruler": None}
     except Exception as e:
         log.exception("Ошибка ИИ-проверки анкеты: %s", e)
         return {"status": "неизвестно", "country_name": None, "ruler": None}
@@ -248,17 +251,31 @@ def _extract_after_label(text: str, label: str) -> str | None:
     return None
 
 
+def _extract_int_by_patterns(text_lower: str, patterns: list[str]) -> int | None:
+    """Вернуть первое целое число по списку regex-шаблонов (group(1)) или None."""
+    import re
+
+    for pat in patterns:
+        m = re.search(pat, text_lower)
+        if m:
+            try:
+                return max(0, int(m.group(1)))
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
 def _detect_anketa_type(text: str) -> str:
     """Определить тип анкеты: 'country', 'faction' или 'unknown'."""
     text_lower = text.lower()
 
     # Признаки группировки
-    faction_markers = ["префикс группировки", "название группировки"]
+    faction_markers = ["префикс группировки", "название группировки", "позывной командира", "страна базирования"]
     if any(m in text_lower for m in faction_markers):
         return "faction"
 
     # Признаки страны
-    country_markers = ["название вашей страны", "название страны"]
+    country_markers = ["название страны", "форма правления", "территория", "руководитель", "столица", "цвет", "идеология"]
     if any(m in text_lower for m in country_markers):
         return "country"
 
@@ -313,6 +330,17 @@ def _is_template_garbage(name: str) -> bool:
         "территория",
         "префикс группировки",
         "позывной командира",
+        "пример",
+        "форма правления",
+        "территория",
+        "ссылка на канал",
+        "руководитель",
+        "столица",
+        "цвет",
+        "идеология",
+        "зависимость",
+        "задачи",
+        "страна базирования",
         "пример",
     ]
     if any(m in name_lower for m in garbage_markers):
@@ -377,33 +405,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
 
     # --- Извлекаем правителя ---
     ruler = ""
-    m = re.search(r"правитель\s*[:=]\s*([^\n,;.!?]+)", text_lower)
+    m = re.search(r"руководител\s*[:=]\s*([^\n,;.!?]+)", text_lower)
     if m:
         ruler = _clean_value(m.group(1).strip())
-
-    # --- Извлекаем Soldaten / армию (стартовое 50) ---
-    soldiers = 50
-    m = re.search(r"солдат\s*[:=]\s*(\d+)", text_lower) or re.search(r"солдаты\s*[:=]\s*(\d+)", text_lower) or re.search(r"армия\s*[:=]\s*(\d+)", text_lower) or re.search(r"пехота\s*[:=]\s*(\d+)", text_lower)
-    if m:
-        soldiers = max(50, int(m.group(1)))
-
-    # --- Извлекаем население (стартовое 120) ---
-    population = 120
-    m = re.search(r"населен(?:ия|и)\s*[:=]\s*(\d+)", text_lower) or re.search(r"население\s*[:=]\s*(\d+)", text_lower) or re.search(r"граждан\s*[:=]\s*(\d+)", text_lower) or re.search(r"человек\s*[:=]\s*(\d+)", text_lower)
-    if m:
-        population = max(120, int(m.group(1)))
-
-    # --- Извлекаем бюджет (стартовое 100000) ---
-    budget = 100000
-    m = re.search(r"бюджет\s*[:=]\s*(\d+)", text_lower) or re.search(r"казна\s*[:=]\s*(\d+)", text_lower)
-    if m:
-        budget = max(50000, int(m.group(1)))
-
-    # --- Извлекаем стабильность ---
-    stability = 70
-    m = re.search(r"стабильност\s*[:=]\s*(\d+)", text_lower)
-    if m:
-        stability = max(0, min(100, int(m.group(1))))
 
     # --- Извлекаем цвет ---
     color = ""
@@ -411,11 +415,32 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     if m:
         color = _clean_value(m.group(1).strip())
 
+    # --- Извлекаем идеологию ---
+    ideology = ""
+    m = re.search(r"идеологи[яи]\s*[:=]\s*([^\n,;.!?]+)", text_lower)
+    if m:
+        ideology = _clean_value(m.group(1).strip())
+
     # --- Извлекаем флаг (file_id) ---
     flag_file_id = ""
     m = re.search(r"флаг\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флажок\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флаг\s+([A-Za-z0-9_\-]+)", text_lower)
     if m:
         flag_file_id = _clean_value(m.group(1).strip())
+
+    # --- Числовые поля (None = в анкете не указано, брать дефолт/не трогать) ---
+    sep = r"[ \t]*(?:[:=]|[-–—])[ \t]*"
+    population = _extract_int_by_patterns(text_lower, [
+        rf"населен\w*{sep}(\d+)", rf"граждан\w*{sep}(\d+)", rf"жител\w*{sep}(\d+)",
+    ])
+    soldiers = _extract_int_by_patterns(text_lower, [
+        rf"солдат\w*{sep}(\d+)", rf"арми\w*{sep}(\d+)", rf"пехот\w*{sep}(\d+)",
+    ])
+    budget = _extract_int_by_patterns(text_lower, [
+        rf"бюджет\w*{sep}(\d+)", rf"казн\w*{sep}(\d+)",
+    ])
+    stability = _extract_int_by_patterns(text_lower, [rf"стабильност\w*{sep}(\d+)"])
+    if stability is not None:
+        stability = min(100, stability)
 
     conn = _connect()
     try:
@@ -444,17 +469,20 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             if flag_file_id:
                 conn.execute("UPDATE countries SET flag_file_id = ? WHERE name = ?", (flag_file_id, country_name))
                 updates.append("flag_file_id")
+            if ideology:
+                conn.execute("UPDATE countries SET ideology = ? WHERE name = ?", (ideology, country_name))
+                updates.append("ideology")
             # Числовые поля обновляем только если в анкете указаны явно
-            if re.search(r"солдат\s*[:=]\s*(\d+)|солдаты\s*[:=]\s*(\d+)|армия\s*[:=]\s*(\d+)|пехота\s*[:=]\s*(\d+)", text_lower):
+            if soldiers is not None:
                 conn.execute("UPDATE countries SET army_infantry = ? WHERE name = ?", (str(soldiers), country_name))
                 updates.append("army_infantry")
-            if re.search(r"населен(?:ия|и)\s*[:=]\s*(\d+)|население\s*[:=]\s*(\d+)|граждан\s*[:=]\s*(\d+)", text_lower):
+            if population is not None:
                 conn.execute("UPDATE countries SET population = ? WHERE name = ?", (str(population), country_name))
                 updates.append("population")
-            if re.search(r"бюджет\s*[:=]\s*(\d+)|казна\s*[:=]\s*(\d+)", text_lower):
+            if budget is not None:
                 conn.execute("UPDATE countries SET budget = ? WHERE name = ?", (str(budget), country_name))
                 updates.append("budget")
-            if re.search(r"стабильност\s*[:=]\s*(\d+)", text_lower):
+            if stability is not None:
                 conn.execute("UPDATE countries SET stability = ? WHERE name = ?", (str(stability), country_name))
                 updates.append("stability")
 
@@ -468,18 +496,22 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
                 "message": f"Страна обновлена: {', '.join(updates) if updates else 'без изменений'}",
             }
         else:
-            # Создаём новую страну со стартовыми значениями
+            # Создаём новую страну со стартовыми значениями (ТЗ: 120 / 50 / 100000 / 70 / active)
+            new_population = population if population is not None else 120
+            new_soldiers = soldiers if soldiers is not None else 50
+            new_budget = budget if budget is not None else 100000
+            new_stability = stability if stability is not None else 70
             conn.execute(
                 """INSERT INTO countries
-                   (name, status, ruler, color, flag_file_id, population, army_infantry, budget, stability)
-                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?)""",
-                (country_name, ruler, color, flag_file_id, population, soldiers, budget, stability),
+                   (name, status, ruler, color, flag_file_id, ideology, population, army_infantry, budget, stability)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, color, flag_file_id, ideology, new_population, new_soldiers, new_budget, new_stability),
             )
             conn.commit()
 
             save_change_log(
                 country_name=country_name,
-                content=f"Страна создана из анкеты (userbot импорт). pop={population}, army={soldiers}, budget={budget}, stability={stability}",
+                content=f"Страна создана из анкеты (userbot импорт). pop={new_population}, army={new_soldiers}, budget={new_budget}, stability={new_stability}",
                 event_type="country_created_from_application",
             )
             return {
@@ -510,10 +542,21 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
 
     # --- Извлекаем название группировки ---
     faction_name = None
-    for label in ["префикс группировки", "название группировки"]:
+    prefix = ""
+    for label in ["префикс группировки", "название группировки и полное звучание", "название группировки"]:
         faction_name = _extract_after_label(text, label)
         if faction_name:
+            if label == "префикс группировки":
+                prefix = faction_name
             break
+
+    # Если нашли префикс и название — объединяем
+    if prefix:
+        m = re.search(r"название группировки и полное звучание\s*[:=]\s*([^\n,;.!?]+)", text_lower)
+        if m:
+            faction_name = f"{prefix} {m.group(1).strip()}"
+        else:
+            faction_name = prefix
 
     if not faction_name:
         return {"ok": False, "faction_name": None, "action": "error", "message": "Не удалось извлечь название группировки"}
@@ -571,13 +614,13 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             conn.execute(
                 """INSERT INTO factions (name, strength, budget, status, description, created_at)
-                   VALUES (?, 0, 0, 'active', ?, ?)""",
+                   VALUES (?, 10, 30000, 'active', ?, ?)""",
                 (faction_name, description or f"Группировка '{faction_name}'", now),
             )
             conn.commit()
             save_change_log(
                 country_name=None,
-                content=f"Группировка создана из анкеты: '{faction_name}' (strength=0, budget=0)",
+                content=f"Группировка создана из анкеты: '{faction_name}' (strength=10, budget=30000)",
                 event_type="faction_created",
             )
             return {

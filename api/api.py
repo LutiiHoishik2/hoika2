@@ -128,6 +128,17 @@ def api_register(body: dict):
         raise HTTPException(status_code=400, detail="Нужен login, password и country_name")
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Пароль должен быть минимум 6 символов")
+
+    # Проверка капчи-примера: a и b в диапазоне 1–10, ответ должен быть равен a + b
+    try:
+        captcha_a = int(body.get("captcha_a"))
+        captcha_b = int(body.get("captcha_b"))
+        captcha_answer = int(body.get("captcha_answer"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Неверный ответ на пример")
+    if not (1 <= captcha_a <= 10 and 1 <= captcha_b <= 10) or captcha_answer != captcha_a + captcha_b:
+        raise HTTPException(status_code=400, detail="Неверный ответ на пример")
+
     try:
         result = register_user(login, password, country_name)
     except ValueError as e:

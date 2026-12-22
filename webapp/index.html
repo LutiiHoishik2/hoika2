@@ -299,11 +299,6 @@
                 <div class="modal-body">
                     <div class="form-group"><label>Telegram ID или @username</label><input type="text" id="login-login" placeholder="123456789 или @username"></div>
                     <div class="form-group"><label>Пароль</label><input type="password" id="login-password" placeholder="Введите пароль"></div>
-                    <div class="captcha-box">
-                        <div class="captcha-q" id="login-captcha-q">2 + 3 = ?</div>
-                        <input type="text" id="login-captcha-input" placeholder="Ответ" maxlength="2">
-                        <div class="captcha-refresh" onclick="refreshCaptcha('login')">Обновить</div>
-                    </div>
                     <button class="btn btn-primary" id="btn-login-submit">Войти</button>
                     <div id="msg-login" class="msg"></div>
                 </div>
@@ -324,7 +319,7 @@
                     <div class="form-group"><label>Страна</label><select id="reg-country"></select></div>
                     <div class="captcha-box">
                         <div class="captcha-q" id="reg-captcha-q">2 + 3 = ?</div>
-                        <input type="text" id="reg-captcha-input" placeholder="Ответ" maxlength="2">
+                        <input type="text" id="reg-captcha-input" placeholder="Ответ" maxlength="2" inputmode="numeric" autocomplete="off">
                         <div class="captcha-refresh" onclick="refreshCaptcha('register')">Обновить</div>
                     </div>
                     <button class="btn btn-primary" id="btn-register-submit">Зарегистрироваться</button>
@@ -357,6 +352,6 @@
     <footer class="footer"><div class="footer-line"></div><div class="footer-text">WARLORD RP Web App &nbsp;·&nbsp; Вход через Telegram Web App</div></footer>
 
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="app.js"></script>
+    <script src="app.js?v=8"></script>
 </body>
 </html>

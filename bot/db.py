@@ -105,6 +105,25 @@ def init_db() -> None:
             processed INTEGER DEFAULT 0,
             UNIQUE(topic_id, message_id)
         );
+
+        CREATE TABLE IF NOT EXISTS token_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model TEXT NOT NULL,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cached INTEGER NOT NULL DEFAULT 0,
+            route TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS security_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            username TEXT,
+            content TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         """)
         conn.commit()
     finally:
@@ -508,5 +527,53 @@ def count_pending_news() -> int:
     try:
         cur = conn.execute("SELECT COUNT(*) FROM pending_news")
         return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
+def save_token_usage(model: str, input_tokens: int, output_tokens: int, cached: int, route: str) -> None:
+    """Записать использование токенов в token_usage."""
+    conn = _connect()
+    try:
+        conn.execute(
+            """INSERT INTO token_usage (model, input_tokens, output_tokens, cached, route, timestamp)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (model, input_tokens, output_tokens, 1 if cached else 0, route, _now_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_daily_token_stats() -> dict:
+    """Вернуть статистику токенов за сегодня."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            """SELECT model,
+                   SUM(input_tokens) as total_input,
+                   SUM(output_tokens) as total_output,
+                   SUM(cached) as total_cached,
+                   COUNT(*) as total_calls
+               FROM token_usage
+               WHERE date(timestamp) = date('now')
+               GROUP BY model"""
+        )
+        rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def save_security_log(user_id: int, username: str | None, content: str, reason: str) -> None:
+    """Записать инцидент безопасности (джейлбрейк/оффтоп) в security_log."""
+    conn = _connect()
+    try:
+        conn.execute(
+            """INSERT INTO security_log (user_id, username, content, reason, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (user_id, username, content, reason, _now_iso()),
+        )
+        conn.commit()
     finally:
         conn.close()

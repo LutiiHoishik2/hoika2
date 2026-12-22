@@ -17,10 +17,12 @@ from typing import Any
 from aiogram import Router, F, Bot
 from aiogram.types import Message
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 
 from .config import (
     TARGET_CHAT_ID,
     TARGET_TOPIC_ID,
+    TOPIC_CARDS_COUNTRIES,
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
@@ -66,10 +68,12 @@ def _find_country_by_name_or_alias(name: str) -> str | None:
     Возвращает точное название из БД или None."""
     from .db import get_country_by_name, get_active_countries
 
-    name_lower = name.lower().strip()
+    if not isinstance(name, str) or not name.strip():
+        return None
+    name_lower = name.strip().lower()
 
     # 1. Точное совпадение
-    c = get_country_by_name(name)
+    c = get_country_by_name(name.strip())
     if c:
         return c["name"]
 
@@ -231,10 +235,15 @@ def _parse_json_safe(raw: str) -> dict[str, Any]:
     Если не удаётся — возвращает {'event_type': 'other'}."""
     import json
 
+    if not isinstance(raw, str) or not raw.strip():
+        return {"event_type": "other"}
+
     # Попытка 1: обычный парсинг
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except (json.JSONDecodeError, TypeError, ValueError):
         pass
 
     # Попытка 2: найти первый '{' и последнюю '}'
@@ -243,17 +252,21 @@ def _parse_json_safe(raw: str) -> dict[str, Any]:
     if start != -1 and end != -1 and end > start:
         candidate = raw[start : end + 1]
         try:
-            return json.loads(candidate)
-        except json.JSONDecodeError:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except (json.JSONDecodeError, TypeError, ValueError):
             pass
 
     # Попытка 3: raw_decode от первого '{'
-    decoder = json.JSONDecoder()
-    try:
-        obj, _ = decoder.raw_decode(raw, start)
-        return obj
-    except json.JSONDecodeError:
-        pass
+    if start != -1:
+        decoder = json.JSONDecoder()
+        try:
+            obj, _ = decoder.raw_decode(raw, start)
+            if isinstance(obj, dict):
+                return obj
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
 
     log.warning("Не удалось распарсить JSON: %s", raw[:200])
     return {"event_type": "other"}
@@ -342,21 +355,6 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
 # Применение события (Python, жёсткие формулы — без галлюцинаций ИИ)
 # ---------------------------------------------------------------------------
 
-async def apply_extracted_event(event: dict[str, Any], bot: Bot) -> bool:
-    """Применяет извлечённое событие: обновляет БД, пишет changes_log, обновляет карточку.
-    Возвращает True, если страна была реально обновлена."""
-    event_type = event.get("event_type")
-
-    if event_type == "faction_recruit":
-        await _apply_faction_recruit(event)
-        return False
-    elif event_type == "country_event":
-        return await _apply_country_event(event, bot)
-    else:
-        log.info("Событие пропущено (type=%s): %s", event_type, event)
-        return False
-
-
 async def _apply_faction_recruit(event: dict[str, Any]) -> None:
     """Увеличивает strength фракции на count. Создаёт фракцию если её нет."""
     faction_name = event.get("faction_name")
@@ -399,8 +397,8 @@ async def _apply_faction_recruit(event: dict[str, Any]) -> None:
         conn.close()
 
 
-async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
-    """Применяет изменения к полям страны и обновляет её карточку.
+async def _apply_country_event_to_db(event: dict[str, Any]) -> bool:
+    """Применяет изменения к полям страны и пишет changes_log. Не публикует карточку.
     Возвращает True, если страна была реально обновлена."""
     country_name = event.get("country_name")
     field_changes = event.get("field_changes", {}) or {}
@@ -450,7 +448,7 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
         except (ValueError, TypeError):
             new_stab = cur_stab
         # Применяем через формулу apply_stability_change
-        data_for_stab = {"stability": cur_stab, "soldiers": safe_get(country, "soldiers", 0)}
+        data_for_stab = {"stability": cur_stab, "soldiers": safe_get(country, "army_infantry", 0)}
         data_for_stab = apply_stability_change(data_for_stab, delta_st=int(stability_delta))
         new_stab = data_for_stab["stability"]
         stability_changed = new_stab != cur_stab
@@ -472,50 +470,63 @@ async def _apply_country_event(event: dict[str, Any], bot: Bot) -> bool:
     content = f"{summary}\n" + "; ".join(changes_parts) if summary else "; ".join(changes_parts)
     save_change_log(country_name=country_name, content=content, event_type="country_event")
 
-    # Обновляем карточку в теме (редактируем существующее сообщение, иначе шлём новое)
-    updated_country = get_country_by_id(cid)
-    if not updated_country or not TARGET_CHAT_ID or not TARGET_TOPIC_ID:
-        return True
-
-    card_text = build_country_card(updated_country)
-    card = get_card_message(country_name)
-
-    async def _send_or_edit() -> int | None:
-        if card:
-            try:
-                await bot.edit_message_text(
-                    chat_id=TARGET_CHAT_ID,
-                    message_id=card["message_id"],
-                    text=card_text,
-                    parse_mode=ParseMode.HTML,
-                    message_thread_id=TARGET_TOPIC_ID,
-                )
-                log.info("Карточка страны %s отредактирована (msg %s)", country_name, card["message_id"])
-                return card["message_id"]
-            except Exception as e:
-                log.warning("Не удалось отредактировать карточку %s (%s), шлю новую", country_name, e)
-        msg = await bot.send_message(
-            TARGET_CHAT_ID,
-            card_text,
-            parse_mode=ParseMode.HTML,
-            message_thread_id=TARGET_TOPIC_ID,
-        )
-        log.info("Карточка страны %s отправлена новой (msg %s)", country_name, msg.message_id)
-        return msg.message_id
-
-    try:
-        message_id = await _send_or_edit()
-        if message_id:
-            save_card_message(
-                country_name=country_name,
-                message_id=message_id,
-                chat_id=TARGET_CHAT_ID,
-                thread_id=TARGET_TOPIC_ID,
-            )
-    except Exception as e:
-        log.exception("Не удалось обновить карточку страны %s: %s", country_name, e)
-
     return True
+
+
+async def apply_extracted_event(event: dict[str, Any], bot: Bot, publish_card: bool = False) -> bool:
+    """Применяет извлечённое событие: обновляет БД, пишет changes_log, опционально обновляет карточку.
+    Возвращает True, если страна была реально обновлена."""
+    event_type = event.get("event_type")
+
+    if event_type == "faction_recruit":
+        await _apply_faction_recruit(event)
+        return False
+    elif event_type == "country_event":
+        country_updated = await _apply_country_event_to_db(event)
+        if country_updated and publish_card and bot:
+            # Публикуем карточку в тему
+            country_name = event.get("country_name")
+            country = get_country_by_name(country_name)
+            if country:
+                card_text = build_country_card(country)
+                card = get_card_message(country_name)
+                try:
+                    updated = False
+                    if card:
+                        try:
+                            await bot.edit_message_text(
+                                chat_id=TARGET_CHAT_ID,
+                                message_id=card["message_id"],
+                                text=card_text,
+                                parse_mode=ParseMode.HTML,
+                            )
+                            updated = True
+                        except TelegramBadRequest as edit_err:
+                            log.warning(
+                                "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                                country_name,
+                                card["message_id"],
+                                edit_err,
+                            )
+                    if not updated:
+                        msg = await bot.send_message(
+                            TARGET_CHAT_ID,
+                            card_text,
+                            parse_mode=ParseMode.HTML,
+                            message_thread_id=TOPIC_CARDS_COUNTRIES,
+                        )
+                        save_card_message(
+                            country_name=country_name,
+                            message_id=msg.message_id,
+                            chat_id=TARGET_CHAT_ID,
+                            thread_id=TOPIC_CARDS_COUNTRIES,
+                        )
+                except Exception as e:
+                    log.exception("Не удалось опубликовать карточку страны %s: %s", country_name, e)
+        return country_updated
+    else:
+        log.info("Событие пропущено (type=%s): %s", event_type, event)
+        return False
 
 
 # ---------------------------------------------------------------------------

@@ -92,6 +92,7 @@ if (btnRegisterSubmit) {
         var password = document.getElementById('reg-password').value.trim();
         var passwordConfirm = document.getElementById('reg-password-confirm').value.trim();
         var countryName = document.getElementById('reg-country').value;
+        var captchaInput = document.getElementById('reg-captcha-input');
         var msg = document.getElementById('msg-register');
         if (!msg) return;
         msg.textContent = '';
@@ -107,13 +108,26 @@ if (btnRegisterSubmit) {
             showMsg('msg-register', 'Пароль минимум 6 символов');
             return;
         }
+        if (!valCaptcha('register')) {
+            showMsg('msg-register', 'Неверный ответ на пример');
+            genCaptcha('register');
+            return;
+        }
+        var captcha = window.CAPTCHA_DATA['register'] || {};
         btnRegisterSubmit.disabled = true;
         btnRegisterSubmit.textContent = 'Регистрация...';
         fetch(window.APP_BASE + '/api/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ login: tgId, password: password, country_name: countryName })
+            body: JSON.stringify({
+                login: tgId,
+                password: password,
+                country_name: countryName,
+                captcha_a: captcha.a,
+                captcha_b: captcha.b,
+                captcha_answer: parseInt(captchaInput.value, 10)
+            })
         })
         .then(function(response) {
             if (!response.ok) {
@@ -127,6 +141,7 @@ if (btnRegisterSubmit) {
         .catch(function(err) {
             console.error('Ошибка регистрации:', err);
             showMsg('msg-register', err.message || 'Ошибка сети');
+            genCaptcha('register');
         })
         .finally(function() {
             btnRegisterSubmit.disabled = false;
@@ -226,23 +241,36 @@ if (btnAdminSubmit) {
         });
 })();
 
-// CAPTCHA helpers
-window.CAPTCHA_CODES = window.CAPTCHA_CODES || {};
+// CAPTCHA helpers: a и b — от 1 до 10, генерируются заново при каждой загрузке страницы
+window.CAPTCHA_DATA = window.CAPTCHA_DATA || {};
+// Для регистрации id элементов начинаются с "reg-", для остальных — совпадают с type
+function captchaPrefix(type) {
+    return type === 'register' ? 'reg' : type;
+}
 function genCaptcha(type) {
-    var a = Math.floor(Math.random() * 9) + 1;
-    var b = Math.floor(Math.random() * 9) + 1;
-    window.CAPTCHA_CODES[type] = a + b;
-    var el = document.getElementById(type + '-captcha-q');
+    var a = Math.floor(Math.random() * 10) + 1;
+    var b = Math.floor(Math.random() * 10) + 1;
+    window.CAPTCHA_DATA[type] = { a: a, b: b };
+    var prefix = captchaPrefix(type);
+    var el = document.getElementById(prefix + '-captcha-q');
     if (el) el.textContent = a + ' + ' + b + ' = ?';
-    var el2 = document.getElementById(type + '-captcha-input');
+    var el2 = document.getElementById(prefix + '-captcha-input');
     if (el2) el2.value = '';
 }
 function valCaptcha(type) {
-    var inp = document.getElementById(type + '-captcha-input');
-    if (!inp) return true;
-    var val = parseInt(inp.value);
-    return !isNaN(val) && val === window.CAPTCHA_CODES[type];
+    var inp = document.getElementById(captchaPrefix(type) + '-captcha-input');
+    var data = window.CAPTCHA_DATA[type];
+    if (!inp || !data) return false;
+    var val = parseInt(inp.value, 10);
+    return !isNaN(val) && val === data.a + data.b;
 }
+function refreshCaptcha(type) {
+    genCaptcha(type);
+}
+
+// Пример генерируется сразу при открытии/обновлении страницы
+genCaptcha('register');
+genCaptcha('admin');
 function showMsg(elId, text, type) {
     var el = document.getElementById(elId);
     if (!el) return;
@@ -254,7 +282,4 @@ function setBtnLoad(btnId, loading) {
     if (!btn) return;
     if (loading) { btn.classList.add('btn-loading'); btn.disabled = true; }
     else { btn.classList.remove('btn-loading'); btn.disabled = false; }
-}
-function refreshCaptcha(type) {
-    genCaptcha(type);
 }

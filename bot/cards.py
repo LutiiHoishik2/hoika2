@@ -45,7 +45,9 @@ def _fmt_pct(value: Any) -> str:
 
 
 def _delta_label(old: Any, new: Any) -> str:
-    """Динамика: (+7), (-150), (+2%). Нет изменений — пустая строка."""
+    """Динамика: (+7), (-150), (+2%). Нет предыдущих данных — пустая строка."""
+    if old is None or new is None:
+        return ""
     try:
         old_f = float(old or 0)
         new_f = float(new or 0)
@@ -82,15 +84,8 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
     prev — предыдущие значения для расчёта динамики (из prev_* колонок).
     """
     name = _esc(safe_get(country, "name") or "?")
-
     ruler = _esc(safe_get(country, "ruler") or "—")
-    party = _esc(safe_get(country, "party") or "—")
     ideology = _esc(safe_get(country, "ideology") or "—")
-    color = _esc(safe_get(country, "color") or "—")
-    tax_level = _esc(safe_get(country, "tax_level") or "—")
-
-    status = str(safe_get(country, "status") or "active")
-    banner = _status_banner(status)
 
     # Статистика с динамикой
     pop = int(safe_get(country, "population") or 0)
@@ -126,29 +121,24 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
     summary = _esc(safe_get(country, "summary") or "")
     summary_block = ""
     if summary:
-        summary_block = f"\n📝 Итоги за 2 часа:\n• {summary}"
+        summary_block = f"\n<b>📝 Итоги:</b> {summary}"
 
     lines = [
         f"<b>🏴 {name}</b>",
-        f"👑 Правитель: {ruler}",
-        f"🏛 Партия: {party} | 👁 Идеология: {ideology}",
-        f"🎨 Цвет: {color} | 🏛 Налоги: {tax_level}",
-        f"{banner}" if banner else "",
-        "",
-        "📊 СТАТИСТИКА:",
-        f"👥 Население: {_fmt_int(pop)}{pop_dyn} / {_fmt_int(cap)}",
-        f"💰 Казна: {_fmt_money(budget)} ₽{budget_dyn}",
-        f"📈 Доход/день: +{_fmt_money(income)} ₽",
-        f"📉 Расходы/день: -{_fmt_money(expenses)} ₽",
-        f"🪖 Армия: {_fmt_int(army)}{army_dyn}",
-        f"🛡 Стабильность: {_fmt_pct(stability)}%{stability_dyn}",
-        f"😊 Счастье: {_fmt_pct(happiness)}%{happiness_dyn}",
-        f"⭐ Поддержка войны: {_fmt_pct(war_support)}%{war_support_dyn}",
+        f"<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
+        f"<i>Правитель:</i> {ruler} | <i>Идеология:</i> {ideology}",
+        "<blockquote>"
+        f"👥 Население: <b>{_fmt_int(pop)}{pop_dyn} / {_fmt_int(cap)}</b>\n"
+        f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽{budget_dyn}\n"
+        f"🪖 Армия: <b>{_fmt_int(army)}{army_dyn}</b>\n"
+        f"🛡 Стабильность: <b>{_fmt_pct(stability)}%{stability_dyn}</b>\n"
+        f"😊 Счастье: <b>{_fmt_pct(happiness)}%{happiness_dyn}</b>\n"
+        f"⚔️ Поддержка войны: <b>{_fmt_pct(war_support)}%{war_support_dyn}</b>"
+        "</blockquote>",
+        f"<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
     ]
     if summary_block:
         lines.append(summary_block)
-    lines.append("")
-    lines.append(f"{banner}" if banner else "⚠️ Статус: активна")
 
     return "\n".join(lines)
 
@@ -156,8 +146,6 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
 def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
     """Краткая карточка — только ключевые показатели."""
     name = _esc(safe_get(country, "name") or "?")
-    flag = safe_get(country, "flag_file_id")
-    flag_line = f"🏁 {_esc(flag)}" if flag else "🏳️ Плашка «отсутствует»"
 
     status = str(safe_get(country, "status") or "active")
     banner = _status_banner(status)
@@ -171,14 +159,27 @@ def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | Non
     stability = float(safe_get(country, "stability") or 70)
     happiness = float(safe_get(country, "happiness") or 50)
     war_support = float(safe_get(country, "war_support") or 50)
+    tax_level = _esc(safe_get(country, "tax_level") or "Средний")
 
     pop_dyn = _delta_label(int(safe_get(prev, "population") or 0) if prev else None, pop)
     budget_dyn = _delta_label(float(safe_get(prev, "budget") or 0) if prev else None, budget)
+    army_dyn = _delta_label(
+        int(safe_get(prev, "army_infantry") or 0) if prev else None, army
+    )
+    stability_dyn = _delta_label(
+        float(safe_get(prev, "stability") or 70) if prev else None, stability
+    )
+    happiness_dyn = _delta_label(
+        float(safe_get(prev, "happiness") or 50) if prev else None, happiness
+    )
+    war_support_dyn = _delta_label(
+        float(safe_get(prev, "war_support") or 50) if prev else None, war_support
+    )
 
     lines = [
         f"<b>🏴 {name}</b>",
         f"<i>Статус:</i> {status} | <i>Налоги:</i> {tax_level or 'Средний'}",
-        f"{banner}" if banner else "",
+        *([banner] if banner else []),
         "",
         "<b>📊 КЛЮЧЕВЫЕ ПОКАЗАТЕЛИ</b>",
         f"Население: {_fmt_int(pop)}{pop_dyn} / {_fmt_int(cap)}",
@@ -188,8 +189,6 @@ def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | Non
         "",
         "<b>⚔️ АРМИЯ</b>",
         f"Пехота: {_fmt_int(army)}{army_dyn}",
-        "",
-        f"{banner}" if banner else "⚠️ Статус: активна",
     ]
     return "\n".join(lines)
 

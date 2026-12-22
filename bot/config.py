@@ -61,6 +61,12 @@ TOPIC_WARS = int(os.getenv("TOPIC_WARS", "83064") or "0")                       
 DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+DEEPSEEK_MODEL_FAST: str = os.getenv("DEEPSEEK_MODEL_FAST", "deepseek-chat")
+# Экономия токенов: лимиты на ответ (в токенах)
+LLM_MAX_TOKENS_FAST: int = int(os.getenv("LLM_MAX_TOKENS_FAST", "300"))
+LLM_MAX_TOKENS_NEWS: int = int(os.getenv("LLM_MAX_TOKENS_NEWS", "200"))
+LLM_MAX_TOKENS_NEWS_SMALL: int = int(os.getenv("LLM_MAX_TOKENS_NEWS_SMALL", "150"))
+LLM_CACHE_TTL_SECONDS: int = int(os.getenv("LLM_CACHE_TTL_SECONDS", "3600"))
 
 # =====================================================================
 # ТАЙМЕРЫ

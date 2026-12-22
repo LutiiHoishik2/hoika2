@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import asyncio
+import asyncio
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -14,6 +16,7 @@ from typing import Any, Optional
 from fastapi import HTTPException, status
 
 from bot.config import DATABASE_PATH, ADMIN_ID
+from aiogram import Bot
 
 try:
     from bcrypt import hashpw, gensalt, checkpw
@@ -59,7 +62,7 @@ def init_auth_tables() -> None:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            telegram_id INTEGER UNIQUE NOT NULL,
+            telegram_id INTEGER UNIQUE,
             telegram_username TEXT,
             password_hash TEXT NOT NULL,
             role TEXT DEFAULT 'player',
@@ -80,7 +83,7 @@ def init_auth_tables() -> None:
 
         CREATE TABLE IF NOT EXISTS registration_requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            telegram_id INTEGER NOT NULL,
+            telegram_id INTEGER,
             telegram_username TEXT,
             country_name TEXT NOT NULL,
             created_at TEXT NOT NULL,
@@ -381,7 +384,7 @@ def get_registration_requests() -> list[dict]:
         conn.close()
 
 
-def approve_registration(request_id: int, admin_id: int, country_name: str = None) -> dict[str, Any]:
+def approve_registration(request_id: int, admin_id: int, country_name: str = None, bot: Bot | None = None) -> dict[str, Any]:
     """Подтверждает регистрацию: привязывает страну к пользователю."""
     conn = _connect()
     try:
@@ -406,22 +409,50 @@ def approve_registration(request_id: int, admin_id: int, country_name: str = Non
         if country_row["owner_telegram_id"] is not None:
             raise ValueError(f"Страна '{final_country}' уже принадлежит другому игроку")
 
+        # Находим пользователя: по telegram_id или по telegram_username
+        user_row = None
+        if req["telegram_id"] is not None:
+            user_row = conn.execute(
+                "SELECT * FROM users WHERE telegram_id = ?",
+                (req["telegram_id"],)
+            ).fetchone()
+        elif req["telegram_username"]:
+            user_row = conn.execute(
+                "SELECT * FROM users WHERE telegram_username = ?",
+                (req["telegram_username"],)
+            ).fetchone()
+
+        if not user_row:
+            raise ValueError("Пользователь не найден")
+
         # Привязываем страну к пользователю
         cur.execute(
-            "UPDATE users SET is_confirmed = 1, country_name = ? WHERE telegram_id = ?",
-            (final_country, req["telegram_id"])
+            "UPDATE users SET is_confirmed = 1, country_name = ? WHERE id = ?",
+            (final_country, user_row["id"])
         )
-        # Привязываем владельца к стране
-        cur.execute(
-            "UPDATE countries SET owner_telegram_id = ? WHERE name = ?",
-            (req["telegram_id"], final_country)
-        )
+        # Привязываем владельца к стране (если есть telegram_id)
+        if req["telegram_id"] is not None:
+            cur.execute(
+                "UPDATE countries SET owner_telegram_id = ? WHERE name = ?",
+                (req["telegram_id"], final_country)
+            )
         # Помечаем заявку как одобренную
         cur.execute(
             "UPDATE registration_requests SET status = 'approved' WHERE id = ?",
             (request_id,)
         )
         conn.commit()
+
+        # Уведомляем пользователя
+        if bot and req["telegram_id"]:
+            try:
+                asyncio.create_task(bot.send_message(
+                    req["telegram_id"],
+                    f"✅ Ваша регистрация одобрена! Страна: {final_country}"
+                ))
+            except Exception:
+                pass  # Не критично, если не удалось отправить
+
         return {"ok": True, "country_name": final_country}
     finally:
         conn.close()
@@ -440,10 +471,16 @@ def reject_registration(request_id: int) -> dict[str, Any]:
             raise ValueError("Заявка не найдена или уже обработана")
 
         # Удаляем пользователя, если был создан
-        cur.execute(
-            "DELETE FROM users WHERE telegram_id = ? AND is_confirmed = 0",
-            (req["telegram_id"],)
-        )
+        if req["telegram_id"] is not None:
+            cur.execute(
+                "DELETE FROM users WHERE telegram_id = ? AND is_confirmed = 0",
+                (req["telegram_id"],)
+            )
+        elif req["telegram_username"]:
+            cur.execute(
+                "DELETE FROM users WHERE telegram_username = ? AND is_confirmed = 0",
+                (req["telegram_username"],)
+            )
         cur.execute(
             "UPDATE registration_requests SET status = 'rejected' WHERE id = ?",
             (request_id,)

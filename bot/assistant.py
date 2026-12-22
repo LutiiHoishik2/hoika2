@@ -26,8 +26,11 @@ from .config import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
+    DEEPSEEK_MODEL_FAST,
     DATABASE_PATH,
 )
+from .db import save_security_log
+from .security import is_jailbreak, is_offtopic
 
 log = logging.getLogger("warlord.assistant")
 
@@ -142,11 +145,11 @@ async def gather_country_context(country_name: str) -> str:
         f"Карточка страны '{country['name']}': "
         f"правитель={country.get('ruler','—')}, "
         f"население={country.get('population','—')}, "
-        f"армия={country.get('soldiers','—')}, "
+        f"армия={country.get('army_infantry','—')}, "
         f"бюджет={country.get('budget','—')}, "
         f"стабильность={country.get('stability','—')}, "
-        f"ПВ={country.get('support_war','—')}, "
-        f"ПП={country.get('support_gov','—')}, "
+        f"ПВ={country.get('war_support','—')}, "
+        f"ПП={country.get('happiness','—')}, "
         f"статус={country.get('status','—')}"
     )
 
@@ -201,15 +204,23 @@ LLM_SYSTEM_PROMPT = """Ты — ассистент проекта Warlord RP.
 """
 
 
+def _is_complex_question(text: str) -> bool:
+    """Определяет сложный вопрос: длина > 200 или ключевые слова сложной темы."""
+    text_lower = text.lower()
+    if len(text) > 200:
+        return True
+    complex_keywords = (
+        "война", "армия", "мобилизация", "бюджет", "налог",
+        "реформа", "союз", "анрег", "анрегнута", "колонизац",
+        "оят", "тх-999", "стратегия", "план",
+    )
+    return any(k in text_lower for k in complex_keywords)
+
+
 async def ask_llm_with_context(question: str, rules_text: str, context: str) -> str:
     """Отправляет правила + факты в LLM для оформления ответа."""
     if not DEEPSEEK_API_KEY:
         return "❌ AI-ассистент не настроен: DEEPSEEK_API_KEY не задан в .env"
-
-    headers = {
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-        "Content-Type": "application/json",
-    }
 
     user_prompt = (
         f"Правила проекта:\n{rules_text}\n\n"
@@ -219,39 +230,30 @@ async def ask_llm_with_context(question: str, rules_text: str, context: str) -> 
         "Если информации недостаточно — напиши 'Этого нет в базе знаний. Уточни у админа'."
     )
 
-    payload = {
-        "model": DEEPSEEK_MODEL,
-        "messages": [
-            {"role": "system", "content": LLM_SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 1500,
-    }
+    is_complex = _is_complex_question(question)
+    model = DEEPSEEK_MODEL if is_complex else DEEPSEEK_MODEL_FAST
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{DEEPSEEK_BASE_URL}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                if resp.status != 200:
-                    error_text = await resp.text()
-                    log.error(f"LLM error {resp.status}: {error_text}")
-                    return f"❌ Ошибка ассистента (HTTP {resp.status}). Попробуйте позже."
-                data = await resp.json()
-                return data["choices"][0]["message"]["content"].strip()
-    except asyncio.TimeoutError:
-        return "❌ Ассистент не ответил вовремя. Попробуйте позже."
-    except Exception as e:
-        log.exception("Ошибка при запросе к LLM")
-        return f"❌ Ошибка ассистента: {str(e)}"
+    from .ai import ask_llm_cached
+    return await ask_llm_cached(
+        user_prompt,
+        model=model,
+        system_prompt=LLM_SYSTEM_PROMPT,
+        max_tokens=300,
+    )
 
 
 async def process_ai_request(message: Message, question: str, bot: Bot) -> None:
     """Основная логика обработки вопроса через /ai."""
+    user_id = message.from_user.id if message.from_user else 0
+    username = message.from_user.username if message.from_user else None
+    if is_jailbreak(question):
+        save_security_log(user_id=user_id, username=username, content=question[:1000], reason="jailbreak")
+        await message.answer("⛔ Запрос отклонён системой безопасности.")
+        return
+    if is_offtopic(question):
+        save_security_log(user_id=user_id, username=username, content=question[:1000], reason="offtopic")
+        await message.answer("⛔ Вопрос не относится к WARLORD RP.")
+        return
     # 1. Загружаем правила
     rules_text = load_rules()
     if not rules_text:
@@ -271,6 +273,7 @@ async def process_ai_request(message: Message, question: str, bot: Bot) -> None:
         country_ctx = await gather_country_context(country_name)
         context_parts.append(country_ctx)
 
+    context_parts = context_parts[-6:]
     context = "\n".join(context_parts) if context_parts else "(данных из базы не найдено)"
 
     # 3. LLM формирует ответ
@@ -373,21 +376,91 @@ async def handle_ai_mention(message: Message, bot: Bot) -> None:
     await process_ai_request(message, question, bot)
 
 
+# Ключевые слова, указывающие на тему Warlord RP
+WARLORD_TOPICS = (
+    "страна", "страны", "страну", "стране",
+    "армия", "армию", "армии",
+    "бюджет", "бюджета",
+    "стабильн", "стабильность",
+    "счастье", "поддержк",
+    "войн", "война",
+    "насел", "население",
+    "карточк",
+    "анрет", "анрег",
+    "государств",
+    "налог", "налога",
+    "артефак", "ресурс",
+    "технолог", "технологии",
+    "факция", "фракци",
+    "карта",
+    "игра", "игр",
+)
+
+WARLORD_QUESTION_WORDS = (
+    "как", "что", "где", "когда", "почему", "зачем",
+    "сколько", "какой", "какая", "какие", "чьей",
+    "можно ли", "нельзя ли", "нужно ли",
+    "будет ли", "есть ли", "имеется ли",
+    "кто", "чьей",
+)
+
+
+def _is_question(text: str) -> bool:
+    """Проверяет, является ли текст вопросом (без ИИ)."""
+    t = text.strip().lower()
+    if not t:
+        return False
+    if "?" in t:
+        return True
+    for w in WARLORD_QUESTION_WORDS:
+        if t.startswith(w):
+            return True
+    if " ли " in t:
+        return True
+    return False
+
+
+def _is_warlord_topic(text: str) -> bool:
+    """Проверяет, относится ли текст к теме Warlord RP."""
+    t = text.lower()
+    return any(k in t for k in WARLORD_TOPICS)
+
+
 @router.message(F.reply_to_message)
 async def handle_ai_reply(message: Message, bot: Bot) -> None:
-    """Обработчик реплая на сообщение бота."""
-    bot_me = await bot.me()
-    if message.reply_to_message.from_user.id != bot_me.id:
+    """Обработчик реплая на сообщение бота.
+    Отвечает только если:
+      - реплай на сообщение бота;
+      - есть текст;
+      - текст — вопрос (ключевые слова / "?");
+      - тема относится к Warlord RP.
+    Иначе — молча игнорирует.
+    """
+    replied = message.reply_to_message
+    if not replied or not replied.from_user or replied.from_user.id != bot.id:
         return
     if not message.text:
-        await message.answer("Я понимаю только текстовые вопросы. Напиши свой вопрос текстом.")
         return
-    question = message.text.strip()
-
-    if not question:
-        await show_ai_menu(message)
+    text = message.text.strip()
+    if not text:
         return
-
+    user_id = message.from_user.id if message.from_user else 0
+    username = message.from_user.username if message.from_user else None
+    if is_jailbreak(text):
+        save_security_log(user_id=user_id, username=username, content=text[:1000], reason="jailbreak")
+        log.warning("Jailbreak попытка от %s", user_id)
+        return
+    if is_offtopic(text):
+        save_security_log(user_id=user_id, username=username, content=text[:1000], reason="offtopic")
+        log.info("Реплай не по теме от %s", user_id)
+        return
+    if not _is_question(text):
+        log.info("Реплаю не вопрос: %s", text[:100])
+        return
+    if not _is_warlord_topic(text):
+        log.info("Реплаю не по теме: %s", text[:100])
+        return
+    question = text
     await process_ai_request(message, question, bot)
 
 

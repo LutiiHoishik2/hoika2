@@ -19,6 +19,7 @@ class CountryDB:
     @asynccontextmanager
     async def _connect(self) -> AsyncIterator[aiosqlite.Connection]:
         async with aiosqlite.connect(self.db_path) as conn:
+            conn.row_factory = aiosqlite.Row
             await conn.execute("PRAGMA journal_mode=WAL")
             yield conn
 
@@ -85,6 +86,7 @@ class CountryDB:
                     status TEXT DEFAULT 'active',
                     owner_telegram_id INTEGER,
                     description TEXT DEFAULT '',
+                    card_message_id INTEGER,
                     created_at TEXT NOT NULL
                 );
             """)
@@ -131,19 +133,40 @@ class CountryDB:
                     UNIQUE(topic_id, message_id)
                 );
             """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS token_usage (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    model TEXT NOT NULL,
+                    input_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached INTEGER NOT NULL DEFAULT 0,
+                    route TEXT NOT NULL,
+                    timestamp TEXT NOT NULL
+                );
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS security_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER,
+                    username TEXT,
+                    content TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+            """)
             await conn.commit()
 
-        # Миграция: добавить army_accumulator и mob_accumulator если нет (для существующих БД)
-        try:
-            await conn.execute("ALTER TABLE countries ADD COLUMN army_accumulator REAL DEFAULT 0")
-            await conn.commit()
-        except Exception:
-            pass  # Колонка уже существует
-        try:
-            await conn.execute("ALTER TABLE countries ADD COLUMN mob_accumulator REAL DEFAULT 0")
-            await conn.commit()
-        except Exception:
-            pass
+            # Миграции для существующих БД (выполняются на открытом соединении)
+            for migration_sql in (
+                "ALTER TABLE countries ADD COLUMN army_accumulator REAL DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN mob_accumulator REAL DEFAULT 0",
+                "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
+            ):
+                try:
+                    await conn.execute(migration_sql)
+                    await conn.commit()
+                except Exception:
+                    pass  # Колонка уже существует
 
     async def get_country(self, country_id: int) -> Optional[dict[str, Any]]:
         async with self._connect() as conn:
