@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 import aiohttp
 from typing import Any
@@ -370,9 +371,35 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 JSON:"""
 
 
+_LLM_TIMEOUT_SECONDS = 12
+_LLM_FAIL_THRESHOLD = 2
+_LLM_COOLDOWN_SECONDS = 600
+_llm_fail_count = 0
+_llm_skip_until = 0.0
+
+
+def _llm_record_failure(reason: str) -> None:
+    """Учесть сбой LLM; после нескольких подряд — временно перейти на fallback."""
+    global _llm_fail_count, _llm_skip_until
+    _llm_fail_count += 1
+    if _llm_fail_count >= _LLM_FAIL_THRESHOLD:
+        _llm_skip_until = time.monotonic() + _LLM_COOLDOWN_SECONDS
+        log.warning(
+            "LLM недоступен (%s, сбоев подряд: %d) — fallback-классификация на %d мин",
+            reason, _llm_fail_count, _LLM_COOLDOWN_SECONDS // 60,
+        )
+    else:
+        log.warning("LLM недоступен (%s) — fallback-классификация", reason)
+
+
 async def extract_event_from_news(text: str) -> dict[str, Any]:
-    """Отправляет текст новости в LLM и возвращает извлечённое событие (dict)."""
+    """Отправляет текст новости в LLM и возвращает извлечённое событие (dict).
+    При таймауте/сетевой ошибке возвращает other — вызывающий код применит fallback."""
+    global _llm_fail_count, _llm_skip_until
+
     if not DEEPSEEK_API_KEY:
+        return {"event_type": "other"}
+    if time.monotonic() < _llm_skip_until:
         return {"event_type": "other"}
 
     headers = {
@@ -395,10 +422,10 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
                 f"{DEEPSEEK_BASE_URL}/chat/completions",
                 headers=headers,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=30),
+                timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
             ) as resp:
                 if resp.status != 200:
-                    log.error("LLM error %s: %s", resp.status, await resp.text())
+                    _llm_record_failure(f"HTTP {resp.status}")
                     return {"event_type": "other"}
                 data = await resp.json()
                 raw = data["choices"][0]["message"]["content"].strip()
@@ -411,7 +438,13 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
                     raw = raw[:-3]
                 raw = raw.strip()
                 # Безопасный парсинг JSON: извлекаем первый валидный объект
-                return _parse_json_safe(raw)
+                result = _parse_json_safe(raw)
+                _llm_fail_count = 0
+                _llm_skip_until = 0.0
+                return result
+    except (TimeoutError, aiohttp.ClientError) as e:
+        _llm_record_failure(type(e).__name__)
+        return {"event_type": "other"}
     except Exception as e:
         log.exception("Ошибка извлечения события из новости: %s", e)
         return {"event_type": "other"}
