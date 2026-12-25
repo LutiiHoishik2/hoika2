@@ -449,6 +449,8 @@ async def admin_tokens(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "admin:reg_requests")
 async def admin_reg_requests(cb: CallbackQuery) -> None:
+    from html import escape as html_escape
+
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.")
         return
@@ -468,18 +470,23 @@ async def admin_reg_requests(cb: CallbackQuery) -> None:
     kb_rows = []
     for req in requests[:20]:
         tg_id = req["telegram_id"]
-        tg_user = req["telegram_username"] or "—"
-        country = req["country_name"]
-        lines.append(
-            f"• ID: <code>{tg_id}</code> | @{tg_user} | страна: <b>{country}</b>"
-        )
+        tg_user = req["telegram_username"]
+        raw_country = req["country_name"] or "—"
+        country = html_escape(raw_country)
+        who_parts = []
+        if tg_id:
+            who_parts.append(f"ID: <code>{tg_id}</code>")
+        if tg_user:
+            who_parts.append(f"@{html_escape(tg_user)}")
+        who = " | ".join(who_parts) or "—"
+        lines.append(f"• {who} | страна: <b>{country}</b>")
         kb_rows.append([
             InlineKeyboardButton(
-                text=f"✅ Принять: {country}",
+                text=f"✅ Принять: {raw_country}",
                 callback_data=f"reg:approve:{req['id']}",
             ),
             InlineKeyboardButton(
-                text=f"❌ Отклонить",
+                text="❌ Отклонить",
                 callback_data=f"reg:reject:{req['id']}",
             ),
         ])
@@ -814,6 +821,10 @@ async def admin_status_set(cb: CallbackQuery, state: FSMContext) -> None:
     except Exception as e:
         await cb.message.edit_text(f"❌ Ошибка смены статуса: {e}", parse_mode=ParseMode.HTML)
     await state.clear()
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("reg:approve:"))
 async def admin_reg_approve(cb: CallbackQuery) -> None:
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.")
@@ -838,8 +849,8 @@ async def admin_reg_approve(cb: CallbackQuery) -> None:
     kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
     await cb.message.edit_text(
-        f"<b>✅ Подтвердить регистрацию</b>\n\n"
-        f"Выберите страну для прикрепления пользователя:",
+        "<b>✅ Подтвердить регистрацию</b>\n\n"
+        "Выберите страну для прикрепления пользователя:",
         reply_markup=kb,
         parse_mode=ParseMode.HTML,
     )
@@ -862,17 +873,22 @@ async def admin_reg_confirm(cb: CallbackQuery) -> None:
 
     try:
         result = approve_registration(request_id, cb.from_user.id, country["name"])
-        if result["ok"]:
-            await cb.message.edit_text(
-                f"✅ Регистрация одобрена!\n"
-                f"Пользователь прикреплен к стране: <b>{result['country_name']}</b>",
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await cb.answer(f"❌ {safe_get(result, 'message', 'Ошибка')}", show_alert=True)
     except Exception as e:
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
-    await cb.answer()
+        return
+    if result.get("ok"):
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="⬅️ К заявкам", callback_data="admin:reg_requests")]]
+        )
+        await cb.message.edit_text(
+            f"✅ Регистрация одобрена!\n"
+            f"Пользователь прикреплен к стране: <b>{result['country_name']}</b>",
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+        await cb.answer("✅ Принято")
+    else:
+        await cb.answer(f"❌ {safe_get(result, 'message', 'Ошибка')}", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("reg:reject:"))
@@ -883,10 +899,14 @@ async def admin_reg_reject(cb: CallbackQuery) -> None:
     request_id = int(cb.data.split(":")[2])
     try:
         reject_request(request_id)
-        await cb.message.edit_text("❌ Заявка отклонена.", parse_mode=ParseMode.HTML)
     except Exception as e:
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
-    await cb.answer()
+        return
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="⬅️ К заявкам", callback_data="admin:reg_requests")]]
+    )
+    await cb.message.edit_text("❌ Заявка отклонена.", reply_markup=kb, parse_mode=ParseMode.HTML)
+    await cb.answer("Отклонено")
 
 
 # =====================================================================

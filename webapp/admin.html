@@ -96,7 +96,10 @@
                 <div class="card-section">
                     <div class="section-header">
                         <h2>🏴 Управление странами</h2>
-                        <button class="btn btn-primary" onclick="openCreateCountryModal()">➕ Создать страну</button>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap">
+                            <button class="btn btn-secondary" style="width:auto" onclick="mergeCountriesPrompt()">🔀 Объединить</button>
+                            <button class="btn btn-primary" style="width:auto" onclick="openCreateCountryModal()">➕ Создать страну</button>
+                        </div>
                     </div>
                     <div class="filter-row">
                         <input type="text" id="country-search" placeholder="Поиск по названию..." oninput="renderCountries()">
@@ -138,7 +141,10 @@
 
             <section id="tab-tops" class="tab-panel inactive">
                 <div class="card-section">
-                    <div class="section-header"><h2>🏆 Управление топами</h2></div>
+                    <div class="section-header">
+                        <h2>🏆 Управление топами</h2>
+                        <button class="btn btn-primary" style="width:auto" onclick="openCreateTopModal()">➕ Создать топ</button>
+                    </div>
                     <div id="tops-table-wrap"><p class="empty-state">Загрузка...</p></div>
                 </div>
             </section>
@@ -166,7 +172,18 @@
                             <div class="form-group"><label>Армия (пехота)</label><input type="number" id="edit-country-army" placeholder="0"></div>
                             <div class="form-group"><label>Стабильность (%)</label><input type="number" id="edit-country-stability" min="0" max="100" placeholder="0"></div>
                             <div class="form-group"><label>Счастье (%)</label><input type="number" id="edit-country-happiness" min="0" max="100" placeholder="0"></div>
+                            <div class="form-group"><label>Поддержка войны (%)</label><input type="number" id="edit-country-war-support" min="0" max="100" placeholder="0"></div>
                             <div class="form-group"><label>Налоги</label><input type="text" id="edit-country-tax" placeholder="Средний"></div>
+                            <div class="form-group"><label>Статус</label>
+                                <select id="edit-country-status">
+                                    <option value="">— не менять —</option>
+                                    <option value="active">Активный</option>
+                                    <option value="inactive">Неактивный</option>
+                                    <option value="afk">АФК</option>
+                                    <option value="neutral">Нейтральный</option>
+                                    <option value="not_accepted">Не принят</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -225,7 +242,7 @@
         console.log("ADMIN PAGE LOADED, APP_BASE=" + APP_BASE);
         var currentEditingCountry = null;
         var ADMIN_CACHE = { countries: null, users: null, requests: null, tops: null };
-        function escapeHtml(str) { return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+        function escapeHtml(str) { return String(str==null?'':str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
         var esc = escapeHtml;
         function showMsg(elId, text, type) { var el = document.getElementById(elId); if(!el) return; el.textContent = text; el.className = "msg " + (type||"error"); }
         function setTokenCookie(token) { var d = new Date(); d.setTime(d.getTime()+7*24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
@@ -237,7 +254,7 @@
             if(!resp.ok) throw new Error(data.detail||"Ошибка запроса");
             return data;
         }
-        async function apiGetCountries() { return api("/api/countries","GET"); }
+        async function apiGetCountries() { return api("/api/admin/countries","GET"); }
         async function apiGetRegRequests() { return api("/api/admin/registration_requests","GET"); }
         async function apiGetUsers() { return api("/api/admin/users","GET"); }
         async function apiGetTops() { return api("/api/admin/tops","GET"); }
@@ -269,7 +286,7 @@
                 var cached = ADMIN_CACHE.countries;
                 if (cached) { renderCountries(cached); }
                 var data = await apiGetCountries();
-                window.allCountries = data.countries || [];
+                window.allCountries = Array.isArray(data) ? data : (data.countries || []);
                 ADMIN_CACHE.countries = window.allCountries;
                 renderCountries(window.allCountries);
             } catch(err) {
@@ -293,8 +310,8 @@
                     '<td>'+(c.happiness||0).toFixed(1)+'%</td>'+
                     '<td><span class="status-chip status-'+c.status+'">'+c.status+'</span></td>'+
                     '<td>'+
-                    '<button class="btn btn-sm btn-action" onclick="openEditCountryModal(\''+escapeHtml(c.name)+'\')">✏️ Ред.</button> '+
-                    '<button class="btn btn-sm btn-danger" onclick="deleteCountryConfirm(\''+escapeHtml(c.name)+'\')">🗑</button>'+
+                    '<button class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" onclick="openEditCountryModal(this.dataset.name)">✏️ Ред.</button> '+
+                    '<button class="btn btn-sm btn-danger" data-name="'+escapeHtml(c.name)+'" onclick="deleteCountryConfirm(this.dataset.name)">🗑</button>'+
                     '</td></tr>';
             }).join('');
         }
@@ -314,7 +331,10 @@
                 document.getElementById('edit-country-army').value = country.army_infantry||0;
                 document.getElementById('edit-country-stability').value = country.stability||0;
                 document.getElementById('edit-country-happiness').value = country.happiness||0;
+                document.getElementById('edit-country-war-support').value = country.war_support||0;
                 document.getElementById('edit-country-tax').value = country.tax_level||'';
+                var stSel = document.getElementById('edit-country-status');
+                stSel.value = ['active','inactive','afk','neutral','not_accepted'].indexOf(country.status)>=0 ? country.status : '';
                 document.getElementById('modal-edit-country').classList.remove('hidden');
             } catch(err){ alert('Ошибка загрузки страны: '+err.message); }
         }
@@ -323,44 +343,65 @@
             if(!window.currentEditingCountry) return;
             var name = window.currentEditingCountry;
             var updates = {
+                name: document.getElementById('edit-country-name').value.trim(),
                 population: document.getElementById('edit-country-population').value,
                 budget: document.getElementById('edit-country-budget').value,
                 army_infantry: document.getElementById('edit-country-army').value,
                 stability: document.getElementById('edit-country-stability').value,
                 happiness: document.getElementById('edit-country-happiness').value,
+                war_support: document.getElementById('edit-country-war-support').value,
                 tax_level: document.getElementById('edit-country-tax').value,
                 ruler: document.getElementById('edit-country-ruler').value,
                 party: document.getElementById('edit-country-party').value,
                 ideology: document.getElementById('edit-country-ideology').value,
                 color: document.getElementById('edit-country-color').value,
-                flag_file_id: document.getElementById('edit-country-flag').value
+                flag_file_id: document.getElementById('edit-country-flag').value,
+                status: document.getElementById('edit-country-status').value
             };
             try {
-                await apiUpdateCountry(name, updates);
+                var res = await apiUpdateCountry(name, updates);
                 var notice = document.getElementById('save-notice'); notice.classList.remove('hidden'); setTimeout(function(){ notice.classList.add('hidden'); }, 2000);
                 closeModal('modal-edit-country');
+                ADMIN_CACHE.tops = null; ADMIN_CACHE.users = null; ADMIN_CACHE.requests = null;
                 await loadCountries();
             } catch(err){ alert('Ошибка сохранения: '+err.message); }
         }
         async function deleteCountryConfirm(name) {
             if(!confirm('Удалить страну "'+name+'"? Это необратимо.')) return;
-            try { await apiDeleteCountry(name); await loadCountries(); } catch(err){ alert('Ошибка удаления: '+err.message); }
+            try { await apiDeleteCountry(name); ADMIN_CACHE.tops = null; ADMIN_CACHE.requests = null; await loadCountries(); } catch(err){ alert('Ошибка удаления: '+err.message); }
         }
-        async function deleteCurrentCountry(){ if(!window.currentEditingCountry) return; await deleteCountryConfirm(window.currentEditingCountry); }
+        async function deleteCurrentCountry(){
+            if(!window.currentEditingCountry) return;
+            var name = window.currentEditingCountry;
+            closeModal('modal-edit-country');
+            await deleteCountryConfirm(name);
+        }
+        async function mergeCountriesPrompt(){
+            var c1 = prompt('Первая страна (будет удалена после объединения):');
+            if(!c1) return;
+            var c2 = prompt('Вторая страна (в неё объединяем):');
+            if(!c2) return;
+            var nn = prompt('Новое название объединённой страны:', c2);
+            if(!nn) return;
+            if(!confirm('Объединить "'+c1+'" + "'+c2+'" → "'+nn+'"? Первая страна будет удалена.')) return;
+            try { await apiMergeCountries(c1.trim(), c2.trim(), nn.trim()); ADMIN_CACHE.tops = null; await loadCountries(); }
+            catch(err){ alert('Ошибка объединения: '+err.message); }
+        }
+        function openCreateCountryModal(){ document.getElementById('modal-create-country').classList.remove('hidden'); }
         async function createCountry() {
             var data = { name: document.getElementById('create-country-name').value.trim(), ruler: document.getElementById('create-country-ruler').value.trim(), population: parseInt(document.getElementById('create-country-population').value)||0, budget: parseFloat(document.getElementById('create-country-budget').value)||0, army_infantry: parseInt(document.getElementById('create-country-army').value)||0, stability: parseFloat(document.getElementById('create-country-stability').value)||70, happiness: parseFloat(document.getElementById('create-country-happiness').value)||50, status: document.getElementById('create-country-status').value };
             if(!data.name){ alert('Введите название страны'); return; }
             try { await apiCreateCountry(data); closeModal('modal-create-country'); await loadCountries(); } catch(err){ alert('Ошибка создания: '+err.message); }
         }
         async function loadUsers() {
-            if (ADMIN_CACHE.users) { renderUsers(ADMIN_CACHE.users); return; }
+            if (ADMIN_CACHE.users) renderUsers(ADMIN_CACHE.users);
             try {
                 var data = await apiGetUsers();
                 ADMIN_CACHE.users = data || [];
                 renderUsers(ADMIN_CACHE.users);
             } catch(err) {
                 console.error('Ошибка загрузки пользователей:', err);
-                document.getElementById('users-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+err.message+'</p>';
+                document.getElementById('users-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+escapeHtml(err.message)+'</p>';
             }
         }
         function renderUsers(users) {
@@ -380,30 +421,54 @@
                     '</tr>';
             }).join('')+'</tbody></table>';
         }
-        async function makeAdminUser(userId){ try { await api("/api/admin/users/"+userId+"/make_admin","POST"); await loadUsers(); } catch(err){ alert('Ошибка: '+err.message); } }
-        async function deleteUser(userId){ if(!confirm('Удалить пользователя? Это необратимо.')) return; try { await api("/api/admin/users/"+userId+"/delete","POST"); await loadUsers(); } catch(err){ alert('Ошибка: '+err.message); } }
+        async function makeAdminUser(userId){
+            var u = null;
+            for(var i=0;i<(ADMIN_CACHE.users||[]).length;i++){ if(ADMIN_CACHE.users[i].id===userId){ u=ADMIN_CACHE.users[i]; break; } }
+            var action = (u && u.role==='admin') ? 'remove_admin' : 'make_admin';
+            try { await api("/api/admin/users/"+userId+"/"+action,"POST"); ADMIN_CACHE.users=null; await loadUsers(); } catch(err){ alert('Ошибка: '+err.message); }
+        }
+        async function deleteUser(userId){
+            if(!confirm('Удалить пользователя? Это необратимо.')) return;
+            try { await api("/api/admin/users/"+userId+"/delete","POST"); ADMIN_CACHE.users=null; ADMIN_CACHE.requests=null; await loadUsers(); } catch(err){ alert('Ошибка: '+err.message); }
+        }
         async function loadRequests() {
-            if (ADMIN_CACHE.requests) { renderRequests(ADMIN_CACHE.requests); return; }
+            if (ADMIN_CACHE.requests) renderRequests(ADMIN_CACHE.requests);
             try {
+                if (!window.allCountries || !window.allCountries.length) {
+                    try {
+                        var cdata = await apiGetCountries();
+                        window.allCountries = Array.isArray(cdata) ? cdata : (cdata.countries || []);
+                        ADMIN_CACHE.countries = window.allCountries;
+                    } catch(e) {}
+                }
                 var data = await apiGetRegRequests();
                 ADMIN_CACHE.requests = data || [];
                 renderRequests(ADMIN_CACHE.requests);
             } catch(err) {
                 console.error('Ошибка загрузки заявок:', err);
-                document.getElementById('requests-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+err.message+'</p>';
+                document.getElementById('requests-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+escapeHtml(err.message)+'</p>';
             }
+        }
+        function countryOptionsHtml(selected){
+            var list = (window.allCountries || []).filter(function(c){ return !c.owner_telegram_id || c.name===selected; });
+            var names = list.map(function(c){ return c.name; });
+            if(selected && names.indexOf(selected)<0) names.unshift(selected);
+            var html = '<option value="">— выберите страну —</option>';
+            names.forEach(function(n){ html += '<option value="'+escapeHtml(n)+'"'+(n===selected?' selected':'')+'>'+escapeHtml(n)+'</option>'; });
+            return html;
         }
         function renderRequests(requests) {
             var wrap = document.getElementById('requests-table-wrap');
             if(!requests||requests.length===0){ wrap.innerHTML='<p class="empty-state">Заявок нет</p>'; return; }
-            wrap.innerHTML='<table class="countries-table"><thead><tr><th>ID</th><th>Telegram ID</th><th>Username</th><th>Страна</th><th>Дата</th><th>Действия</th></tr></tbody>'+
+            wrap.innerHTML='<table class="countries-table"><thead><tr><th>ID</th><th>Telegram ID</th><th>Username</th><th>Заявленная страна</th><th>Дата</th><th>Страна для прикрепления</th><th>Действия</th></tr></thead><tbody>'+
             requests.map(function(r){
                 return '<tr>'+
                     '<td>'+r.id+'</td>'+
-                    '<td>'+r.telegram_id+'</td>'+
-                    '<td>'+escapeHtml(r.telegram_username||'—')+'</td>'+
-                    '<td>'+escapeHtml(r.country_name)+'</td>'+
-                    '<td>'+(r.created_at?r.created_at.substring(0,16):'—')+'</td>'+
+                    '<td>'+(r.telegram_id!=null ? r.telegram_id : '—')+'</td>'+
+                    '<td>'+(r.telegram_username ? escapeHtml(r.telegram_username) : '—')+'</td>'+
+                    '<td>'+escapeHtml(r.country_name||'—')+'</td>'+
+                    '<td>'+(r.created_at ? escapeHtml(r.created_at.substring(0,16)) : '—')+'</td>'+
+                    '<td><select class="req-country-select" data-req="'+r.id+'" style="padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:rgba(15,23,42,0.6);color:#e2e8f0;max-width:220px">'+countryOptionsHtml(r.country_name)+'</select></td>'+
                     '<td>'+
                     '<button class="btn btn-sm btn-action" onclick="approveRequest('+r.id+')">✅ Принять</button> '+
                     '<button class="btn btn-sm btn-danger" onclick="rejectRequest('+r.id+')">❌ Отклонить</button>'+
@@ -411,23 +476,33 @@
             }).join('')+'</tbody></table>';
         }
         async function approveRequest(requestId){
-            var cn = prompt('Введите название страны для прикрепления пользователя:');
-            if(!cn) return;
-            try { await api("/api/admin/approve_registration/"+requestId,"POST",{country_name:cn}); await loadRequests(); } catch(err){ alert('Ошибка: '+err.message); }
+            var sel = document.querySelector('.req-country-select[data-req="'+requestId+'"]');
+            var cn = sel ? sel.value : '';
+            if(!cn){ alert('Выберите страну для прикрепления пользователя'); return; }
+            try {
+                await api("/api/admin/approve_registration/"+requestId,"POST",{country_name:cn});
+                ADMIN_CACHE.requests = null; ADMIN_CACHE.users = null; ADMIN_CACHE.countries = null;
+                await loadRequests();
+                await loadCountries();
+            } catch(err){ alert('Ошибка принятия заявки: '+err.message); }
         }
         async function rejectRequest(requestId){
             if(!confirm('Отклонить заявку?')) return;
-            try { await api("/api/admin/reject_registration/"+requestId,"POST"); await loadRequests(); } catch(err){ alert('Ошибка: '+err.message); }
+            try {
+                await api("/api/admin/reject_registration/"+requestId,"POST");
+                ADMIN_CACHE.requests = null; ADMIN_CACHE.users = null;
+                await loadRequests();
+            } catch(err){ alert('Ошибка отклонения заявки: '+err.message); }
         }
         async function loadTops() {
-            if (ADMIN_CACHE.tops) { renderTops(ADMIN_CACHE.tops); return; }
+            if (ADMIN_CACHE.tops) renderTops(ADMIN_CACHE.tops);
             try {
                 var data = await apiGetTops();
                 ADMIN_CACHE.tops = data || [];
                 renderTops(ADMIN_CACHE.tops);
             } catch(err) {
                 console.error('Ошибка загрузки топов:', err);
-                document.getElementById('tops-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+err.message+'</p>';
+                document.getElementById('tops-table-wrap').innerHTML='<p class="empty-state">Ошибка: '+escapeHtml(err.message)+'</p>';
             }
         }
         function renderTops(tops) {

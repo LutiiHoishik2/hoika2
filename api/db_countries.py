@@ -23,6 +23,8 @@ def update_country_field(
     ALLOWED = {
         "population",
         "budget",
+        "income_daily",
+        "expenses_daily",
         "army_infantry",
         "stability",
         "war_support",
@@ -73,6 +75,16 @@ def update_country_field(
         conn.close()
 
 
+def get_all_countries() -> list[dict]:
+    """Вернуть все страны (включая неактивные) для админ-панели."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT * FROM countries ORDER BY name")
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
 def delete_country(country_name: str) -> tuple[bool, str]:
     """Удалить страну из БД."""
     conn = _connect()
@@ -108,6 +120,10 @@ def anreg_country(
 
 def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
     """Создать новую страну."""
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return False, "Нужно название страны"
+    data = {**data, "name": name}
     conn = _connect()
     try:
         cur = conn.execute("SELECT id FROM countries WHERE name = ?", (data["name"],))

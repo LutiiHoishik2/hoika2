@@ -33,6 +33,9 @@ from .config import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
+    CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_API_TOKEN,
+    CLOUDFLARE_MODEL,
     ADMIN_ID,
     log,
 )
@@ -119,49 +122,105 @@ APPLICATION_CHECK_PROMPT = """Ты — модератор заявок на ре
 JSON:"""
 
 
+async def _check_application_request(
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+) -> str:
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            data = await resp.json()
+    if "choices" in data:
+        return data["choices"][0]["message"]["content"]
+    result = data.get("result") if isinstance(data, dict) else None
+    if isinstance(result, dict):
+        if isinstance(result.get("response"), str) and result["response"].strip():
+            return result["response"]
+        choices = result.get("choices")
+        if isinstance(choices, list) and choices:
+            content = (choices[0].get("message") or {}).get("content")
+            if isinstance(content, str):
+                return content
+    raise RuntimeError("пустой ответ")
+
+
 async def check_application_with_ai(text: str) -> dict[str, Any]:
     """Отправляет текст анкеты в ИИ и возвращает вердикт принято/отклонено."""
-    if not DEEPSEEK_API_KEY:
+    if not DEEPSEEK_API_KEY and not (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN):
         return {"status": "неизвестно", "country_name": None, "ruler": None}
 
-    headers = {
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": DEEPSEEK_MODEL,
-        "messages": [
-            {"role": "system", "content": "Ты модератор заявок Warlord RP. Отвечай только JSON."},
-            {"role": "user", "content": APPLICATION_CHECK_PROMPT.format(text=text)},
-        ],
-        "temperature": 0.1,
-        "max_tokens": 300,
-    }
+    messages = [
+        {"role": "system", "content": "Ты модератор заявок Warlord RP. Отвечай только JSON."},
+        {"role": "user", "content": APPLICATION_CHECK_PROMPT.format(text=text)},
+    ]
+
+    raw: str | None = None
+    errors: list[str] = []
+    if DEEPSEEK_API_KEY:
+        try:
+            raw = await _check_application_request(
+                f"{DEEPSEEK_BASE_URL}/chat/completions",
+                {
+                    "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                {
+                    "model": DEEPSEEK_MODEL,
+                    "messages": messages,
+                    "temperature": 0.1,
+                    "max_tokens": 300,
+                },
+            )
+        except Exception as e:
+            errors.append(f"deepseek:{e}")
+            log.warning("AI application check deepseek error: %s", e)
+
+    if raw is None and CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
+        try:
+            url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}"
+                f"/ai/run/{CLOUDFLARE_MODEL}"
+            )
+            raw = await _check_application_request(
+                url,
+                {
+                    "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+                    "Content-Type": "application/json",
+                },
+                {
+                    "messages": messages,
+                    "temperature": 0.1,
+                    "max_tokens": 300,
+                },
+            )
+        except Exception as e:
+            errors.append(f"cloudflare:{e}")
+            log.warning("AI application check cloudflare error: %s", e)
+
+    if raw is None:
+        log.error("AI application check error: %s", "; ".join(errors) or "нет провайдеров")
+        return {"status": "неизвестно", "country_name": None, "ruler": None}
 
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{DEEPSEEK_BASE_URL}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                if resp.status != 200:
-                    log.error("AI application check error %s: %s", resp.status, await resp.text())
-                    return {"status": "неизвестно", "country_name": None, "ruler": None}
-                data = await resp.json()
-                raw = data["choices"][0]["message"]["content"].strip()
-                if raw.startswith("```json"):
-                    raw = raw[7:]
-                if raw.startswith("```"):
-                    raw = raw[3:]
-                if raw.endswith("```"):
-                    raw = raw[:-3]
-                raw = raw.strip()
-                parsed = _parse_json_safe(raw)
-                if isinstance(parsed, dict) and "status" in parsed:
-                    return parsed
-                return {"status": "неизвестно", "country_name": None, "ruler": None}
+        raw = raw.strip()
+        if raw.startswith("```json"):
+            raw = raw[7:]
+        if raw.startswith("```"):
+            raw = raw[3:]
+        if raw.endswith("```"):
+            raw = raw[:-3]
+        raw = raw.strip()
+        parsed = _parse_json_safe(raw)
+        if isinstance(parsed, dict) and "status" in parsed:
+            return parsed
+        return {"status": "неизвестно", "country_name": None, "ruler": None}
     except Exception as e:
         log.exception("Ошибка ИИ-проверки анкеты: %s", e)
         return {"status": "неизвестно", "country_name": None, "ruler": None}

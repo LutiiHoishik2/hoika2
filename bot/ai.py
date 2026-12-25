@@ -5,7 +5,6 @@ bot/ai.py
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -20,6 +19,9 @@ from bot.config import (
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
     DEEPSEEK_MODEL_FAST,
+    CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_API_TOKEN,
+    CLOUDFLARE_MODEL,
     LLM_CACHE_TTL_SECONDS,
     LLM_MAX_TOKENS_FAST,
 )
@@ -73,50 +75,101 @@ async def ask_llm_cached(
         )
         return cached
 
-    if not DEEPSEEK_API_KEY:
+    if not DEEPSEEK_API_KEY and not (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN):
         return "❌ AI-ассистент не настроен: DEEPSEEK_API_KEY не задан"
 
-    headers = {
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt or "Ты — ассистент проекта Warlord RP. Отвечай только по правилам и данным из базы."},
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": 0.1,
-        "max_tokens": max_tokens or LLM_MAX_TOKENS_FAST,
-    }
+    messages = [
+        {"role": "system", "content": system_prompt or "Ты — ассистент проекта Warlord RP. Отвечай только по правилам и данным из базы."},
+        {"role": "user", "content": prompt},
+    ]
+    max_tokens_value = max_tokens or LLM_MAX_TOKENS_FAST
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{DEEPSEEK_BASE_URL}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                if resp.status != 200:
-                    return f"❌ Ошибка ИИ (HTTP {resp.status}). Попробуйте позже."
-                data = await resp.json()
-                result = data["choices"][0]["message"]["content"].strip()
-                # Логирование использования токенов
-                usage = data.get("usage", {})
-                input_tokens = usage.get("prompt_tokens", len(prompt) // 4)
-                output_tokens = usage.get("completion_tokens", len(result) // 4)
-                save_token_usage(
-                    model=model,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    cached=0,
-                    route=route,
-                )
-                _cache_set(key, result)
-                return result
-    except asyncio.TimeoutError:
-        return "❌ Ассистент не ответил вовремя. Попробуйте позже."
-    except Exception as e:
-        log.exception("Ошибка при запросе к LLM")
-        return f"❌ Ошибка ассистента: {str(e)}"
+    result: str | None = None
+    usage: dict[str, Any] = {}
+    errors: list[str] = []
+
+    if DEEPSEEK_API_KEY:
+        try:
+            headers = {
+                "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.1,
+                "max_tokens": max_tokens_value,
+            }
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    f"{DEEPSEEK_BASE_URL}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=30),
+                ) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"HTTP {resp.status}")
+                    data = await resp.json()
+                    result = data["choices"][0]["message"]["content"].strip()
+                    usage = data.get("usage", {}) or {}
+        except Exception as e:
+            errors.append(f"deepseek:{type(e).__name__}:{e}" if not isinstance(e, RuntimeError) else f"deepseek:{e}")
+
+    if result is None and CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
+        try:
+            url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}"
+                f"/ai/run/{CLOUDFLARE_MODEL}"
+            )
+            headers = {
+                "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "messages": messages,
+                "temperature": 0.1,
+                "max_tokens": max_tokens_value,
+            }
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    headers=headers,
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=30),
+                ) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"HTTP {resp.status}")
+                    data = await resp.json()
+            cf_result = data.get("result") if isinstance(data, dict) else None
+            content = None
+            if isinstance(cf_result, dict):
+                if isinstance(cf_result.get("response"), str) and cf_result["response"].strip():
+                    content = cf_result["response"]
+                else:
+                    choices = cf_result.get("choices")
+                    if isinstance(choices, list) and choices:
+                        candidate = (choices[0].get("message") or {}).get("content")
+                        if isinstance(candidate, str) and candidate.strip():
+                            content = candidate
+            if content is None:
+                raise RuntimeError("пустой ответ")
+            result = content.strip()
+            usage = (cf_result or {}).get("usage", {}) or {}
+        except Exception as e:
+            errors.append(f"cloudflare:{type(e).__name__}:{e}" if not isinstance(e, RuntimeError) else f"cloudflare:{e}")
+
+    if result is None:
+        log.error("Ошибка запроса к LLM: %s", "; ".join(errors) or "нет доступных провайдеров")
+        return "❌ Ошибка ИИ. Попробуйте позже."
+
+    input_tokens = usage.get("prompt_tokens", len(prompt) // 4)
+    output_tokens = usage.get("completion_tokens", len(result) // 4)
+    save_token_usage(
+        model=model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cached=0,
+        route=route,
+    )
+    _cache_set(key, result)
+    return result

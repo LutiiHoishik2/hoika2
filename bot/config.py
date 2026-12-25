@@ -74,6 +74,12 @@ DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DEEPSEEK_MODEL_FAST: str = os.getenv("DEEPSEEK_MODEL_FAST", "deepseek-chat")
+# Резервный LLM-провайдер (Cloudflare Workers AI) — используется, если DeepSeek недоступен
+CLOUDFLARE_ACCOUNT_ID: str = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+CLOUDFLARE_API_TOKEN: str = os.getenv("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_MODEL: str = os.getenv(
+    "CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+)
 # Экономия токенов: лимиты на ответ (в токенах)
 LLM_MAX_TOKENS_FAST: int = int(os.getenv("LLM_MAX_TOKENS_FAST", "300"))
 LLM_MAX_TOKENS_NEWS: int = int(os.getenv("LLM_MAX_TOKENS_NEWS", "200"))

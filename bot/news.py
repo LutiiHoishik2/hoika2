@@ -28,6 +28,9 @@ from .config import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
+    CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_API_TOKEN,
+    CLOUDFLARE_MODEL,
     ADMIN_ID,
     log,
 )
@@ -70,6 +73,14 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "хиппи": ("хиппиланд",),
     "хпл": ("хиппиланд",),
     "хиппиланд": ("хиппиланд",),
+    "archidona": ("archidona",),
+    "архидона": ("archidona",),
+    "исфра": ("исфра",),
+    "сип": ("šumadija i pomoravlje",),
+    "sip": ("šumadija i pomoravlje",),
+    "шумадия": ("šumadija i pomoravlje",),
+    "шумадии": ("šumadija i pomoravlje",),
+    "поморавле": ("šumadija i pomoravlje",),
 }
 
 
@@ -89,6 +100,8 @@ def _name_stems_match(a: str, b: str) -> bool:
     if a == b:
         return True
     if min(len(a), len(b)) < 4:
+        return False
+    if abs(len(a) - len(b)) > 3:
         return False
     return a[:4] == b[:4]
 
@@ -374,8 +387,10 @@ JSON:"""
 _LLM_TIMEOUT_SECONDS = 12
 _LLM_FAIL_THRESHOLD = 2
 _LLM_COOLDOWN_SECONDS = 600
+_PROVIDER_RETRY_SECONDS = 300
 _llm_fail_count = 0
 _llm_skip_until = 0.0
+_provider_down_until: dict[str, float] = {}
 
 
 def _llm_record_failure(reason: str) -> None:
@@ -392,62 +407,126 @@ def _llm_record_failure(reason: str) -> None:
         log.warning("LLM недоступен (%s) — fallback-классификация", reason)
 
 
-async def extract_event_from_news(text: str) -> dict[str, Any]:
-    """Отправляет текст новости в LLM и возвращает извлечённое событие (dict).
-    При таймауте/сетевой ошибке возвращает other — вызывающий код применит fallback."""
-    global _llm_fail_count, _llm_skip_until
-
-    if not DEEPSEEK_API_KEY:
-        return {"event_type": "other"}
-    if time.monotonic() < _llm_skip_until:
-        return {"event_type": "other"}
-
+async def _llm_complete_deepseek(messages: list[dict[str, str]], max_tokens: int) -> str:
+    """Запрос к DeepSeek (OpenAI-совместимый /chat/completions)."""
     headers = {
         "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
         "Content-Type": "application/json",
     }
     payload = {
         "model": DEEPSEEK_MODEL,
-        "messages": [
-            {"role": "system", "content": "Ты извлекаешь события из новостей Warlord RP. Отвечай только JSON."},
-            {"role": "user", "content": NEWS_EXTRACTION_PROMPT.format(text=text)},
-        ],
+        "messages": messages,
         "temperature": 0.1,
-        "max_tokens": 500,
+        "max_tokens": max_tokens,
     }
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"{DEEPSEEK_BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            data = await resp.json()
+            return data["choices"][0]["message"]["content"]
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{DEEPSEEK_BASE_URL}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
-            ) as resp:
-                if resp.status != 200:
-                    _llm_record_failure(f"HTTP {resp.status}")
-                    return {"event_type": "other"}
-                data = await resp.json()
-                raw = data["choices"][0]["message"]["content"].strip()
-                # Убираем возможные markdown-обёртки
-                if raw.startswith("```json"):
-                    raw = raw[7:]
-                if raw.startswith("```"):
-                    raw = raw[3:]
-                if raw.endswith("```"):
-                    raw = raw[:-3]
-                raw = raw.strip()
-                # Безопасный парсинг JSON: извлекаем первый валидный объект
-                result = _parse_json_safe(raw)
-                _llm_fail_count = 0
-                _llm_skip_until = 0.0
-                return result
-    except (TimeoutError, aiohttp.ClientError) as e:
-        _llm_record_failure(type(e).__name__)
+
+async def _llm_complete_cloudflare(messages: list[dict[str, str]], max_tokens: int) -> str:
+    """Запрос к Cloudflare Workers AI (резервный провайдер)."""
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}"
+        f"/ai/run/{CLOUDFLARE_MODEL}"
+    )
+    headers = {
+        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messages": messages,
+        "temperature": 0.1,
+        "max_tokens": max_tokens,
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            data = await resp.json()
+    result = data.get("result") if isinstance(data, dict) else None
+    if isinstance(result, dict):
+        if isinstance(result.get("response"), str) and result["response"].strip():
+            return result["response"]
+        choices = result.get("choices")
+        if isinstance(choices, list) and choices:
+            content = (choices[0].get("message") or {}).get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+    raise RuntimeError("пустой ответ")
+
+
+async def extract_event_from_news(text: str) -> dict[str, Any]:
+    """Отправляет текст новости в LLM и возвращает извлечённое событие (dict).
+    Провайдеры перебираются по очереди (DeepSeek, затем Cloudflare Workers AI).
+    При сбое всех провайдеров возвращает other — вызывающий код применит fallback."""
+    global _llm_fail_count, _llm_skip_until
+
+    if time.monotonic() < _llm_skip_until:
         return {"event_type": "other"}
-    except Exception as e:
-        log.exception("Ошибка извлечения события из новости: %s", e)
+
+    providers: list[tuple[str, Any]] = []
+    if DEEPSEEK_API_KEY:
+        providers.append(("deepseek", _llm_complete_deepseek))
+    if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
+        providers.append(("cloudflare", _llm_complete_cloudflare))
+    if not providers:
         return {"event_type": "other"}
+
+    messages = [
+        {"role": "system", "content": "Ты извлекаешь события из новостей Warlord RP. Отвечай только JSON."},
+        {"role": "user", "content": NEWS_EXTRACTION_PROMPT.format(text=text)},
+    ]
+
+    errors: list[str] = []
+    for name, complete in providers:
+        if time.monotonic() < _provider_down_until.get(name, 0.0):
+            continue
+        try:
+            raw = (await complete(messages, 500)).strip()
+        except (TimeoutError, aiohttp.ClientError) as e:
+            _provider_down_until[name] = time.monotonic() + _PROVIDER_RETRY_SECONDS
+            reason = f"{name}:{type(e).__name__}"
+            errors.append(reason)
+            log.info("LLM-провайдер %s недоступен (%s)", name, type(e).__name__)
+            continue
+        except Exception as e:
+            _provider_down_until[name] = time.monotonic() + _PROVIDER_RETRY_SECONDS
+            reason = f"{name}:{e}"
+            errors.append(reason)
+            log.info("LLM-провайдер %s недоступен (%s)", name, e)
+            continue
+
+        # Убираем возможные markdown-обёртки
+        if raw.startswith("```json"):
+            raw = raw[7:]
+        if raw.startswith("```"):
+            raw = raw[3:]
+        if raw.endswith("```"):
+            raw = raw[:-3]
+        raw = raw.strip()
+        # Безопасный парсинг JSON: извлекаем первый валидный объект
+        result = _parse_json_safe(raw)
+        _provider_down_until.pop(name, None)
+        _llm_fail_count = 0
+        _llm_skip_until = 0.0
+        return result
+
+    _llm_record_failure(", ".join(errors) or "нет провайдеров")
+    return {"event_type": "other"}
 
 
 def _parse_json_safe(raw: str) -> dict[str, Any]:
@@ -497,21 +576,44 @@ def _extract_faction_name(text: str) -> str | None:
     Не принимает за название случайные слова после «бойцы»/«отряд»."""
     import re
 
-    fm = re.search(
+    marker_re = (
         r"(?<![А-Яа-яЁё])(?P<prefix>МВО|ЧВК|ДШРГ|Легион[а-яё]*|легион[а-яё]*|"
-        r"группировк[а-яё]*|фракци[а-яё]*|отряд[а-яё]*)\s*[«\"']?"
-        r"(?P<name>[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]{2,}(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]+)?)",
-        text,
+        r"группировк[а-яё]*|фракци[а-яё]*|отряд[а-яё]*)\s*"
     )
-    if fm:
-        prefix = fm.group("prefix")
-        name = fm.group("name").strip()
+
+    def _join(prefix: str, name: str) -> str:
         low = prefix.lower()
         if low in ("мво", "чвк", "дшрг"):
             return f"{prefix.upper()} {name}"
         if low.startswith("легион"):
             return f"Легион {name}"
         return name
+
+    fm = re.search(marker_re + r"[«\"'](?P<name>[^«»\"']{2,40})[»\"']", text)
+    if fm:
+        return _join(fm.group("prefix"), fm.group("name").strip())
+    # Анкеты/заявки: «Префикс группировки: Легион; Название группировки ...: Фраусваффен»
+    f_prefix = re.search(
+        r"префикс\s+группировк[а-яё]*\s*:\s*(?P<p>[A-Za-zА-Яа-яЁё-]+)", text, re.IGNORECASE
+    )
+    f_name = re.search(
+        r"название\s+группировк[а-яё]*[^:\n]{0,60}:\s*"
+        r"(?P<n>[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]+(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]+)?)",
+        text,
+        re.IGNORECASE,
+    )
+    if f_name:
+        prefix = f_prefix.group("p").strip() if f_prefix else ""
+        name = f_name.group("n").strip()
+        if prefix and prefix.lower() not in name.lower():
+            return _join(prefix, name)
+        return name
+    fm = re.search(
+        marker_re + r"(?P<name>[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]{2,}(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]+)?)",
+        text,
+    )
+    if fm:
+        return _join(fm.group("prefix"), fm.group("name").strip())
     fm = re.search(r"(?:бойцы|отряд|группировка)\s+[«\"']([^«»\"']{2,40})[»\"']", text)
     if fm:
         return fm.group(1).strip()
@@ -540,6 +642,13 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
     if any(m in text_lower for m in no_event_markers):
         return {"event_type": "other"}
     if not re.sub(r"[@#]\w+|[^\w\s]", "", text_lower).strip():
+        return {"event_type": "other"}
+    # Явные просьбы/вопросы (например, «прошу рассказать характеристики оружия») — не событие
+    if re.search(
+        r"(?:прошу|просьба)\s+[^.!?\n]{0,40}(?:рассказать|подсказать|уточнить|объяснить)"
+        r"|(?:подскажите|расскажите)[,!.\s]",
+        text_lower,
+    ):
         return {"event_type": "other"}
 
     # --- faction_recruit: набор в группу ---
@@ -632,42 +741,80 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
             "target_country": c2,
             "summary": stripped[:300],
         }
-    if _has_any((
-        "валютн", "валют", "обмен", "торгов", "сделк", "экспорт", "импорт",
-        "продаж", "закупк", "банк", "груз,", "груз ", "покупател", "продав", "передан",
-        "передал", "поставк", "товар",
-    )):
-        return {
-            "event_type": "trade",
-            "country_name": c1,
-            "target_country": c2,
-            "summary": stripped[:300],
-        }
-    if _has_any((
-        "производ", "вооружен", "произвед", "выпуск", "автомат", "выплав",
-        "изготов", "постро", "завод", "техник", "грузовик", "автомобил", "оружи",
-    )):
-        return {
-            "event_type": "production",
-            "country_name": c1,
-            "summary": stripped[:300],
-        }
-    faction_marker = re.search(
-        r"(?<![а-яё])(?:мво|чвк|дшрг|легион[а-яё]*|группировк[а-яё]*|фракци[а-яё]*|отряд[а-яё]*)(?![а-яё])",
-        text_lower,
-    )
-    faction_action = bool(re.search(
-        r"(?<![а-яё])(?:патрул[а-яё]*|операци[а-яё]*|рейд[а-яё]*|штурм[а-яё]*|на[её]мник[а-яё]*)(?![а-яё])",
-        text_lower,
-    ))
-    faction_name = _extract_faction_name(text)
     legal_marker = bool(re.search(
         r"(?<![а-яё])(?:законопроект[а-яё]*|закон[а-яё]*|конституц[а-яё]*|комисси[а-яё]*|"
         r"парламент[а-яё]*|дум[а-яё]*|указ[а-яё]*|постановлен[а-яё]*|реформ[а-яё]*|"
         r"министерств[а-яё]*|правительств[а-яё]*|собрани[а-яё]*)(?![а-яё])",
         text_lower,
     ))
-    if faction_marker or faction_name or (faction_action and not legal_marker):
+    trade_re = re.compile(
+        r"(?:"
+        r"валютн[а-яё]*\s+(?:обмен|торгов|сделк|поставк|банк|курс)|"
+        r"обмен[а-яё]*\s+(?:национальн[а-яё]*\s+)?(?:валют|товар|денег|купюр|ценност)|"
+        r"обменн[а-яё]*\s+банк|"
+        r"торгов[а-яё]*\s+(?:договор|соглаш|сделк|отношен|поставк|представител)|"
+        r"торговл[а-яё]*\s+(?:с|между|договор|соглаш|отношен|сделк|поставк|экспорт|импорт)|"
+        r"(?:экспорт|импорт|поставк|сделк)[а-яё]*|"
+        r"(?:покупател|продав)[а-яё]*|"
+        r"(?<![а-яё])груз(?![а-яё])|"
+        r"(?:передан[а-яё]*|передал[а-яё]*)\s+(?:груз|товар|валют)|"
+        r"(?:товар|продукц|оружи|техник)[а-яё]*\s+(?:передан|постав|продан|обмен|на\s+продаж)|"
+        r"(?:выставлен[а-яё]*|отправлен[а-яё]*|поступ[а-яё]*)\s+на\s+продаж"
+        r")"
+    )
+    if trade_re.search(text_lower):
+        return {
+            "event_type": "trade",
+            "country_name": c1,
+            "target_country": c2,
+            "summary": stripped[:300],
+        }
+    prod_action = re.compile(
+        r"(?:производ|произвед|произвес|выпуск|выплав|изготов|налаж|строит|постро|"
+        r"открыт|начат|создан|запущ|освоен|собран)"
+    )
+    prod_strong = re.compile(
+        r"(?:производ(?:ств[а-яё]*|ит|ят|ил[а-яё]*|ить|я(?:т|тся)?)|"
+        r"произвед(?:ен[а-яё]*|ено|ены)(?=\s+(?:товар|продукц|автомат|оруж|техник|машин|единиц|суд|станк|оборудован))|"
+        r"произвес(?:ти|тен[а-яё]*|тено|тены)|"
+        r"выпуск|выплав|изготов|налаж|строительств|"
+        r"постро[а-яё]*|автомат(?:ы|ов|а|у|ом|е)?(?![а-яё]))"
+    )
+    prod_weak = re.compile(
+        r"(?<![а-яё])(?:завод[а-яё]*|техник[а-яё]*|грузовик[а-яё]*|автомобил[а-яё]*|"
+        r"оружи[а-яё]*|вооружени[а-яё]*)(?![а-яё])"
+    )
+    prod_sentences = re.split(r"[.!?\n]+", text_lower)
+    request_sentence_re = re.compile(
+        r"(?:прошу|просьба|подскаж|расскаж|кто\s+знает|характеристик|вопрос\b)"
+    )
+    prod_strong_found = any(
+        prod_strong.search(s) and not request_sentence_re.search(s)
+        for s in prod_sentences
+    )
+    prod_weak_action = any(
+        prod_weak.search(s) and prod_action.search(s) and not request_sentence_re.search(s)
+        for s in prod_sentences
+    )
+    if prod_strong_found or (prod_weak_action and not legal_marker):
+        return {
+            "event_type": "production",
+            "country_name": c1,
+            "summary": stripped[:300],
+        }
+    faction_marker = re.search(
+        r"(?<![а-яё])(?:мво|чвк|дшрг|легион[а-яё]*|группировк[а-яё]*)(?![а-яё])",
+        text_lower,
+    )
+    faction_generic = re.search(r"(?<![а-яё])фракци[а-яё]*(?![а-яё])", text_lower)
+    faction_action = bool(re.search(
+        r"(?<![а-яё])(?:патрул[а-яё]*|операци[а-яё]*|рейд[а-яё]*|штурм[а-яё]*|на[её]мник[а-яё]*)(?![а-яё])",
+        text_lower,
+    ))
+    faction_name = _extract_faction_name(text)
+    if faction_marker or faction_name or (
+        (faction_generic or faction_action) and not legal_marker
+    ):
         return {
             "event_type": "faction_action",
             "faction_name": faction_name,

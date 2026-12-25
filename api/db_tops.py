@@ -16,7 +16,21 @@ def _connect():
     return conn
 
 
+_ALLOWED_TOP_FIELDS = {
+    "population",
+    "budget",
+    "army_infantry",
+    "stability",
+    "happiness",
+    "war_support",
+}
+
+
 def create_top(name: str, field: str, order_type: str) -> tuple[bool, str]:
+    if field not in _ALLOWED_TOP_FIELDS:
+        return False, f"Поле '{field}' не разрешено для топа"
+    if order_type not in ("asc", "desc"):
+        order_type = "desc"
     conn = _connect()
     try:
         cur = conn.execute(
@@ -36,8 +50,12 @@ def edit_top(top_id: int, body: dict) -> tuple[bool, str]:
         if "name" in body:
             fields["name"] = body["name"]
         if "field" in body:
+            if body["field"] not in _ALLOWED_TOP_FIELDS:
+                return False, f"Поле '{body['field']}' не разрешено для топа"
             fields["field"] = body["field"]
         if "order_type" in body:
+            if body["order_type"] not in ("asc", "desc"):
+                return False, "Порядок сортировки должен быть asc или desc"
             fields["order_type"] = body["order_type"]
 
         if not fields:

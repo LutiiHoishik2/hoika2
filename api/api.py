@@ -119,7 +119,7 @@ def api_login(body: dict, response: Response):
 
 
 @app.post("/api/register")
-def api_register(body: dict):
+async def api_register(body: dict):
     """Регистрация пользователя. Создаёт заявку на подтверждение админу."""
     login = body.get("login", "").strip()
     password = body.get("password", "")
@@ -145,16 +145,6 @@ def api_register(body: dict):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
-
-    return {
-        "ok": True,
-        "user_id": result.get("user_id"),
-        "telegram_id": result.get("telegram_id"),
-        "telegram_username": result.get("telegram_username"),
-        "country_name": result.get("country_name"),
-        "status": result.get("status"),
-        "message": result.get("message", "Заявка отправлена. Ожидайте подтверждения админа."),
-    }
 
     # Уведомляем админа о новой заявке через военного бота
     if war_bot_instance:
@@ -189,7 +179,7 @@ def api_register(body: dict):
             import logging
             logging.getLogger("warlord.api").warning(f"Не удалось отправить уведомление админу: {e}")
 
-    return result
+    return {"ok": True, **result}
 
 
 @app.post("/api/admin/login")

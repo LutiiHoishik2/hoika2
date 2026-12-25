@@ -7,6 +7,7 @@ callback_data использует country_id (число), а не имя — �
 from __future__ import annotations
 
 from typing import Any
+from html import escape as html_escape
 
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
@@ -14,7 +15,7 @@ from aiogram.fsm.state import StatesGroup, State
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     Message, CallbackQuery,
-    ReplyKeyboardRemove, InlineKeyboardMarkup, InlineKeyboardButton,
+    InlineKeyboardMarkup, InlineKeyboardButton,
 )
 from aiogram.enums import ParseMode
 
@@ -105,6 +106,9 @@ FIELD_LABELS = {
 }
 
 
+NUMERIC_FIELDS = {"population", "budget", "army_infantry", "stability", "war_support", "happiness"}
+
+
 def adjust_keyboard(field: str, current_value: Any) -> InlineKeyboardMarkup:
     """Клавиатура с кнопками +/− для числовых полей."""
     rows = [
@@ -122,6 +126,9 @@ def adjust_keyboard(field: str, current_value: Any) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="⌨️ Ввести вручную", callback_data=f"adj:manual:{field}"),
+            InlineKeyboardButton(text="⬅️ К полям", callback_data="adj:back"),
+        ],
+        [
             InlineKeyboardButton(text="❌ Отмена", callback_data="edit:cancel"),
         ],
     ]
@@ -197,9 +204,8 @@ async def edit_choose_field(cb: CallbackQuery, state: FSMContext) -> None:
     field = cb.data.split(":", 1)[1]
     await state.update_data(field=field)
     label = FIELD_LABELS.get(field, field)
-    numeric_fields = {"population", "budget", "army_infantry", "stability", "war_support", "happiness"}
 
-    if field in numeric_fields:
+    if field in NUMERIC_FIELDS:
         data = await state.get_data()
         cid = safe_get(data, "country_id", 0)
         country = get_country_by_id(cid)
@@ -226,19 +232,33 @@ async def edit_adjust_value(cb: CallbackQuery, state: FSMContext) -> None:
         return
     parts = cb.data.split(":")
     action = parts[1]
-    field = parts[3] if action == "manual" else parts[2]
 
     data = await state.get_data()
     cid = data["country_id"]
     country = get_country_by_id(cid)
     if not country:
         await cb.message.edit_text("❌ Страна не найдена.")
+        await state.clear()
         await cb.answer()
         return
 
-    if action == "manual":
+    if action == "back":
         await cb.message.edit_text(
-            f"<b>✏️ {FIELD_LABELS.get(field, field)}</b>\nВведите новое значение:",
+            f"<b>✏️ Страна: {html_escape(country['name'])}</b>\nВыберите поле для изменения:",
+            reply_markup=FIELD_KEYBOARD,
+            parse_mode=ParseMode.HTML,
+        )
+        await state.set_state(EditStates.choose_field)
+        await cb.answer()
+        return
+
+    field = parts[2]
+    label = FIELD_LABELS.get(field, field)
+
+    if action == "manual":
+        await state.update_data(field=field)
+        await cb.message.edit_text(
+            f"<b>✏️ {label}</b>\nВведите новое значение:",
             parse_mode=ParseMode.HTML,
         )
         await state.set_state(EditStates.enter_value)
@@ -248,22 +268,33 @@ async def edit_adjust_value(cb: CallbackQuery, state: FSMContext) -> None:
     delta = int(action)
     current = safe_get(country, field, 0)
     try:
-        current = int(current)
+        current_num = float(current)
     except (ValueError, TypeError):
-        current = 0
-    new_value = current + delta
+        current_num = 0.0
+    if field in ("population", "army_infantry"):
+        current_num = int(current_num)
+    new_value = current_num + delta
+    if isinstance(new_value, float) and new_value.is_integer():
+        new_value = int(new_value)
 
     ok, msg = update_country_field_by_id(cid, field, str(new_value), admin_id=cb.from_user.id)
-    await state.clear()
+    await state.update_data(field=field)
+    await state.set_state(EditStates.adjust_value)
 
     if ok:
         await cb.message.edit_text(
-            f"✅ {FIELD_LABELS.get(field, field)} изменено: {current} → {new_value}\n{msg}",
+            f"<b>{label}</b>\nБыло: {current}\nСтало: <b>{new_value}</b>\n{html_escape(msg)}\n\n"
+            f"Можно продолжить изменять или выбрать другое поле:",
+            reply_markup=adjust_keyboard(field, new_value),
             parse_mode=ParseMode.HTML,
         )
     else:
-        await cb.message.edit_text(f"❌ {msg}", parse_mode=ParseMode.HTML)
-    await cb.answer()
+        await cb.message.edit_text(
+            f"❌ {html_escape(msg)}\n\n<b>{label}</b>\nТекущее значение: {current}\nВыберите изменение:",
+            reply_markup=adjust_keyboard(field, current),
+            parse_mode=ParseMode.HTML,
+        )
+    await cb.answer(f"{'+' if delta > 0 else ''}{delta} → {new_value}" if ok else "Ошибка")
 
 
 @router.message(EditStates.enter_value)
@@ -273,15 +304,34 @@ async def edit_enter_value(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     cid = data["country_id"]
     field = data["field"]
-    value = message.text.strip()
+    value = (message.text or "").strip()
+    label = FIELD_LABELS.get(field, field)
 
     ok, msg = update_country_field_by_id(cid, field, value, admin_id=message.from_user.id)
-    await state.clear()
+    if not ok:
+        await message.answer(
+            f"❌ {html_escape(msg)}\nВведите значение ещё раз:",
+            parse_mode=ParseMode.HTML,
+        )
+        return
 
-    if ok:
-        await message.answer(f"✅ {msg}", reply_markup=ReplyKeyboardRemove())
+    if field in NUMERIC_FIELDS:
+        await state.set_state(EditStates.adjust_value)
+        await state.update_data(field=field)
+        await message.answer(
+            f"✅ <b>{label}</b>: <b>{value}</b>\n{html_escape(msg)}\n\nВыберите изменение:",
+            reply_markup=adjust_keyboard(field, value),
+            parse_mode=ParseMode.HTML,
+        )
     else:
-        await message.answer(f"❌ {msg}", reply_markup=ReplyKeyboardRemove())
+        await state.set_state(EditStates.choose_field)
+        await state.update_data(field=field)
+        await message.answer(
+            f"✅ <b>{label}</b>: <b>{html_escape(value)}</b>\n{html_escape(msg)}\n\n"
+            f"Выберите поле для изменения:",
+            reply_markup=FIELD_KEYBOARD,
+            parse_mode=ParseMode.HTML,
+        )
 
 
 @router.callback_query(F.data == "edit:cancel")
@@ -319,7 +369,7 @@ async def add_entity_choose_country(cb: CallbackQuery, state: FSMContext) -> Non
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.", show_alert=True)
         return
-    cid = int(cb.data.split(":", 1)[2])
+    cid = int(cb.data.split(":", 1)[1])
     await state.update_data(country_id=cid)
     country = get_country_by_id(cid)
     await cb.message.edit_text(
@@ -389,7 +439,7 @@ async def remove_entity_choose_country(cb: CallbackQuery, state: FSMContext) -> 
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.", show_alert=True)
         return
-    cid = int(cb.data.split(":", 1)[2])
+    cid = int(cb.data.split(":", 1)[1])
     await state.update_data(country_id=cid)
     country = get_country_by_id(cid)
     await cb.message.edit_text(
