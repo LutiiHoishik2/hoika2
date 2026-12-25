@@ -726,12 +726,16 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             new_soldiers = soldiers if soldiers is not None else 50
             new_budget = budget if budget is not None else 100000
             new_stability = stability if stability is not None else 70
+            try:
+                start_capacity = max(300, int(new_population) * 3)
+            except (TypeError, ValueError):
+                start_capacity = 300
             now_iso = _now_iso()
             conn.execute(
                 """INSERT INTO countries
-                   (name, status, ruler, color, flag_file_id, ideology, population, army_infantry, budget, stability, created_at, updated_at)
-                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (country_name, ruler, color, flag_file_id, ideology, new_population, new_soldiers, new_budget, new_stability, now_iso, now_iso),
+                   (name, status, ruler, color, flag_file_id, ideology, population, population_capacity, army_infantry, budget, stability, created_at, updated_at)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, color, flag_file_id, ideology, new_population, start_capacity, new_soldiers, new_budget, new_stability, now_iso, now_iso),
             )
             conn.commit()
 

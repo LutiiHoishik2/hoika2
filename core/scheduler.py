@@ -21,6 +21,7 @@ from bot.growth import calculate_growth, calculate_capacity as calculate_growth_
 from bot.config import (
     DATABASE_PATH,
     SCHEDULER_INTERVAL_HOURS,
+    UPDATE_INTERVAL_MINUTES,
     ADMIN_ID,
     TARGET_CHAT_ID,
     NEWS_TOPIC_ID,
@@ -33,25 +34,41 @@ from bot.cards import build_country_card
 log = logging.getLogger(__name__)
 
 
+_NEWS_BATCH_SIZE = 10
+_NEWS_MAX_BATCHES_PER_TICK = 5
+_NEWS_MIN_SLEEP_SECONDS = 2
+
+
 class Scheduler:
     def __init__(self, bot) -> None:
         self.bot = bot
         self._task: asyncio.Task | None = None
+        self._news_task: asyncio.Task | None = None
         self._running = False
+        self._news_lock = asyncio.Lock()
         self.db = CountryDB(DATABASE_PATH)
 
     async def start(self) -> None:
         await self.db.init_db()
         self._running = True
+        # Первый цикл считаем сразу, не дожидаясь интервала (иначе после рестарта
+        # статистика стран остаётся стартовой до 2 часов).
         self._task = asyncio.create_task(self._loop())
-        log.info("Планировщик запущен (интервал %.1f ч)", SCHEDULER_INTERVAL_HOURS)
+        self._news_task = asyncio.create_task(self._news_loop())
+        log.info(
+            "Планировщик запущен (экономика — раз в %.1f ч, первый цикл сразу; новости — каждые %d мин)",
+            SCHEDULER_INTERVAL_HOURS,
+            max(1, UPDATE_INTERVAL_MINUTES),
+        )
 
     async def stop(self) -> None:
         self._running = False
-        if self._task:
-            self._task.cancel()
+        tasks = [t for t in (self._task, self._news_task) if t]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
             try:
-                await self._task
+                await task
             except asyncio.CancelledError:
                 pass
         log.info("Планировщик остановлен")
@@ -59,27 +76,64 @@ class Scheduler:
     async def _loop(self) -> None:
         while self._running:
             try:
-                await asyncio.sleep(SCHEDULER_INTERVAL_HOURS * 3600)
-                if not self._running:
-                    break
                 await self.run_cycle()
             except asyncio.CancelledError:
                 break
             except Exception as exc:  # noqa: BLE001
                 log.exception("Планировщик упал: %s", exc)
+            try:
+                await asyncio.sleep(SCHEDULER_INTERVAL_HOURS * 3600)
+            except asyncio.CancelledError:
+                break
+
+    async def _process_news_batch(self, batch_size: int = _NEWS_BATCH_SIZE) -> tuple[int, int]:
+        """Обработать одну пачку pending_news (под блокировкой, без дублей)."""
+        if not (TARGET_CHAT_ID and NEWS_TOPIC_ID and self.bot):
+            return 0, 0
+        async with self._news_lock:
+            return await process_pending_news(
+                self.bot, batch_size=batch_size, thread_id=NEWS_TOPIC_ID
+            )
+
+    async def _news_loop(self) -> None:
+        """Частая обработка очереди новостей, чтобы события применялись без ожидания 2 часов."""
+        interval = max(30, max(1, UPDATE_INTERVAL_MINUTES) * 60)
+        while self._running:
+            processed_any = False
+            try:
+                for _ in range(_NEWS_MAX_BATCHES_PER_TICK):
+                    processed, updated = await self._process_news_batch()
+                    if not processed:
+                        break
+                    processed_any = True
+                    log.info(
+                        "Фоновая обработка новостей: обработано %d, обновлено стран %d",
+                        processed,
+                        updated,
+                    )
+                    if processed < _NEWS_BATCH_SIZE:
+                        break
+                    await asyncio.sleep(1)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Ошибка фоновой обработки новостей: %s", exc)
+            try:
+                await asyncio.sleep(_NEWS_MIN_SLEEP_SECONDS if processed_any else interval)
+            except asyncio.CancelledError:
+                break
 
     async def run_cycle(self) -> None:
         """Один тик: новости (пачками) + экономика + население + стабильность для всех стран."""
         log.info("Цикл обновления начат: %s", datetime.now(timezone.utc).isoformat())
 
         # 1. Обрабатываем pending_news пачками по 10, чтобы не перегружать LLM
-        if TARGET_CHAT_ID and NEWS_TOPIC_ID and self.bot:
-            try:
-                processed, updated = await process_pending_news(self.bot, batch_size=10, thread_id=NEWS_TOPIC_ID)
-                if processed:
-                    log.info("Новостей обработано в этом цикле: %d, обновлено стран: %d", processed, updated)
-            except Exception as e:  # noqa: BLE001
-                log.exception("Ошибка обработки новостей: %s", e)
+        try:
+            processed, updated = await self._process_news_batch(_NEWS_BATCH_SIZE)
+            if processed:
+                log.info("Новостей обработано в этом цикле: %d, обновлено стран: %d", processed, updated)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Ошибка обработки новостей: %s", e)
 
         countries = await self.db.get_all_countries()
         updated = 0
@@ -241,12 +295,15 @@ class Scheduler:
                         )
                         updated = True
                     except TelegramBadRequest as edit_err:
-                        log.warning(
-                            "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
-                            name,
-                            card["message_id"],
-                            edit_err,
-                        )
+                        if "message is not modified" in str(edit_err).lower():
+                            updated = True
+                        else:
+                            log.warning(
+                                "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                                name,
+                                card["message_id"],
+                                edit_err,
+                            )
                 if not updated:
                     msg = await self.bot.send_message(
                         TARGET_CHAT_ID,
@@ -294,6 +351,7 @@ class Scheduler:
                     else None
                 )
                 if card_message_id:
+                    updated = False
                     try:
                         await self.bot.edit_message_text(
                             chat_id=TARGET_CHAT_ID,
@@ -301,7 +359,18 @@ class Scheduler:
                             text=card_text,
                             parse_mode=ParseMode.HTML,
                         )
-                    except Exception:
+                        updated = True
+                    except TelegramBadRequest as edit_err:
+                        if "message is not modified" in str(edit_err).lower():
+                            updated = True
+                        else:
+                            log.warning(
+                                "Не удалось обновить карточку группировки %s (message_id=%s), публикую новую: %s",
+                                name,
+                                card_message_id,
+                                edit_err,
+                            )
+                    if not updated:
                         msg = await self.bot.send_message(
                             TARGET_CHAT_ID,
                             card_text,

@@ -250,12 +250,15 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
                         )
                         updated = True
                     except TelegramBadRequest as edit_err:
-                        log.warning(
-                            "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
-                            name,
-                            card["message_id"],
-                            edit_err,
-                        )
+                        if "message is not modified" in str(edit_err).lower():
+                            updated = True
+                        else:
+                            log.warning(
+                                "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                                name,
+                                card["message_id"],
+                                edit_err,
+                            )
                 if not updated:
                     msg = await bot.send_message(
                         TARGET_CHAT_ID,
@@ -327,6 +330,7 @@ async def admin_publish_faction_cards(cb: CallbackQuery) -> None:
                 )
                 card_message_id = f["card_message_id"] if "card_message_id" in f.keys() and f["card_message_id"] else None
                 if card_message_id:
+                    updated = False
                     try:
                         await bot.edit_message_text(
                             chat_id=TARGET_CHAT_ID,
@@ -334,8 +338,18 @@ async def admin_publish_faction_cards(cb: CallbackQuery) -> None:
                             text=card_text,
                             parse_mode=ParseMode.HTML,
                         )
-                    except Exception:
-                        # Если не удалось отредактировать (старше 48ч), отправляем новое
+                        updated = True
+                    except TelegramBadRequest as edit_err:
+                        if "message is not modified" in str(edit_err).lower():
+                            updated = True
+                        else:
+                            log.warning(
+                                "Не удалось обновить карточку группировки %s (message_id=%s), публикую новую: %s",
+                                name,
+                                card_message_id,
+                                edit_err,
+                            )
+                    if not updated:
                         msg = await bot.send_message(
                             TARGET_CHAT_ID,
                             card_text,

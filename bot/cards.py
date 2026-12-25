@@ -93,6 +93,8 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
     pop_dyn = _delta_label(pop_prev, pop)
 
     cap = int(safe_get(country, "population_capacity") or 0)
+    if cap <= 0:
+        cap = max(300, pop * 3)
 
     budget = float(safe_get(country, "budget") or 0)
     budget_prev = float(safe_get(prev, "budget") or 0) if prev else None

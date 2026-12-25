@@ -1096,6 +1096,53 @@ async def _apply_note_event(event: dict[str, Any]) -> None:
     log.info("Событие type=%s сохранено в changes_log (note): %s", event_type, summary[:100])
 
 
+async def _publish_country_card_update(bot: Bot, country_name: str) -> bool:
+    """Обновить существующую карточку страны или опубликовать новую (без дублей)."""
+    country = get_country_by_name(country_name)
+    if not country:
+        return False
+    card_text = build_country_card(country)
+    card = get_card_message(country_name)
+    try:
+        updated = False
+        if card:
+            try:
+                await bot.edit_message_text(
+                    chat_id=TARGET_CHAT_ID,
+                    message_id=card["message_id"],
+                    text=card_text,
+                    parse_mode=ParseMode.HTML,
+                )
+                updated = True
+            except TelegramBadRequest as edit_err:
+                if "message is not modified" in str(edit_err).lower():
+                    updated = True
+                else:
+                    log.warning(
+                        "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                        country_name,
+                        card["message_id"],
+                        edit_err,
+                    )
+        if not updated:
+            msg = await bot.send_message(
+                TARGET_CHAT_ID,
+                card_text,
+                parse_mode=ParseMode.HTML,
+                message_thread_id=TOPIC_CARDS_COUNTRIES,
+            )
+            save_card_message(
+                country_name=country_name,
+                message_id=msg.message_id,
+                chat_id=TARGET_CHAT_ID,
+                thread_id=TOPIC_CARDS_COUNTRIES,
+            )
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.exception("Не удалось опубликовать карточку страны %s: %s", country_name, e)
+        return False
+
+
 async def apply_extracted_event(event: dict[str, Any], bot: Bot, publish_card: bool = False) -> bool:
     """Применяет извлечённое событие: обновляет БД, пишет changes_log, опционально обновляет карточку.
     Возвращает True, если страна была реально обновлена."""
@@ -1109,43 +1156,8 @@ async def apply_extracted_event(event: dict[str, Any], bot: Bot, publish_card: b
         if country_updated and publish_card and bot:
             # Публикуем карточку в тему
             country_name = event.get("country_name")
-            country = get_country_by_name(country_name)
-            if country:
-                card_text = build_country_card(country)
-                card = get_card_message(country_name)
-                try:
-                    updated = False
-                    if card:
-                        try:
-                            await bot.edit_message_text(
-                                chat_id=TARGET_CHAT_ID,
-                                message_id=card["message_id"],
-                                text=card_text,
-                                parse_mode=ParseMode.HTML,
-                            )
-                            updated = True
-                        except TelegramBadRequest as edit_err:
-                            log.warning(
-                                "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
-                                country_name,
-                                card["message_id"],
-                                edit_err,
-                            )
-                    if not updated:
-                        msg = await bot.send_message(
-                            TARGET_CHAT_ID,
-                            card_text,
-                            parse_mode=ParseMode.HTML,
-                            message_thread_id=TOPIC_CARDS_COUNTRIES,
-                        )
-                        save_card_message(
-                            country_name=country_name,
-                            message_id=msg.message_id,
-                            chat_id=TARGET_CHAT_ID,
-                            thread_id=TOPIC_CARDS_COUNTRIES,
-                        )
-                except Exception as e:
-                    log.exception("Не удалось опубликовать карточку страны %s: %s", country_name, e)
+            if country_name:
+                await _publish_country_card_update(bot, str(country_name))
         return country_updated
     elif event_type == "diplomacy":
         return await _apply_diplomacy_event(event)
@@ -1182,6 +1194,7 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
 
     processed = 0
     updated_countries = 0
+    changed_country_names: set[str] = set()
     seen_message_keys: set[tuple] = set()
     for news in news_list:
         news_id = news["id"]
@@ -1248,10 +1261,23 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
             processed += 1
             if country_updated:
                 updated_countries += 1
+                for key in ("country_name", "target_country"):
+                    value = event.get(key)
+                    if isinstance(value, str) and value.strip():
+                        resolved = _find_country_by_name_or_alias(value) or value.strip()
+                        changed_country_names.add(resolved)
+                if event.get("event_type") == "diplomacy":
+                    for found_name in _find_countries_in_text(str(event.get("summary") or "")):
+                        changed_country_names.add(found_name)
         except Exception as e:
             log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
             # Помечаем как обработанную, чтобы не зацикливаться
             mark_news_processed(news_id)
+
+    # Обновляем карточки затронутых стран (по одному разу на страну за пачку)
+    if bot and changed_country_names:
+        for country_name in sorted(changed_country_names):
+            await _publish_country_card_update(bot, country_name)
 
     log.info("Обработано новостей: %d, обновлено стран: %d", processed, updated_countries)
     return processed, updated_countries

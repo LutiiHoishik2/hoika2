@@ -130,6 +130,17 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         if cur.fetchone():
             return False, f"Страна '{data['name']}' уже существует"
 
+        try:
+            pop_value = int(data.get("population", 120) or 120)
+        except (TypeError, ValueError):
+            pop_value = 120
+        try:
+            cap_value = int(data.get("population_capacity", 0) or 0)
+        except (TypeError, ValueError):
+            cap_value = 0
+        if cap_value <= 0:
+            cap_value = max(300, pop_value * 3)
+
         now = _now_iso()
         conn.execute(
             """INSERT INTO countries (
@@ -142,8 +153,8 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
             (
                 data["name"],
                 data.get("status", "active"),
-                data.get("population", 120),
-                data.get("population_capacity", 0),
+                pop_value,
+                cap_value,
                 data.get("budget", 100000),
                 data.get("income_daily", 0),
                 data.get("expenses_daily", 0),
