@@ -9,6 +9,8 @@ import aiosqlite
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional
 
+from .military import clamp_army
+
 
 class CountryDB:
     """Async SQLite manager for the `countries` table."""
@@ -214,6 +216,28 @@ class CountryDB:
             )
             await conn.commit()
 
+            # Армия не может быть >= населения и не выше мобилизационного лимита
+            await conn.execute(
+                """
+                UPDATE countries SET army_infantry = MIN(
+                    MAX(COALESCE(army_infantry, 0), 0),
+                    MAX(COALESCE(population, 0) - 1, 0),
+                    CASE
+                        WHEN COALESCE(war_support, 0) >= 80 AND COALESCE(happiness, 0) >= 80
+                            THEN CAST(COALESCE(population, 0) * 0.40 AS INTEGER)
+                        WHEN COALESCE(war_support, 0) >= 60 AND COALESCE(happiness, 0) >= 60
+                            THEN CAST(COALESCE(population, 0) * 0.30 AS INTEGER)
+                        WHEN COALESCE(war_support, 0) >= 40 AND COALESCE(happiness, 0) >= 40
+                            THEN CAST(COALESCE(population, 0) * 0.20 AS INTEGER)
+                        WHEN COALESCE(war_support, 0) >= 20 AND COALESCE(happiness, 0) >= 20
+                            THEN CAST(COALESCE(population, 0) * 0.10 AS INTEGER)
+                        ELSE MAX(COALESCE(army_infantry, 0), 0)
+                    END
+                )
+                """
+            )
+            await conn.commit()
+
             now = self._now_iso()
             await conn.execute(
                 "UPDATE countries SET created_at = COALESCE(created_at, ?), "
@@ -239,6 +263,7 @@ class CountryDB:
                 return dict(row) if row else None
 
     async def save_country(self, country_id: int, data: dict[str, Any]) -> None:
+        data = clamp_army(dict(data))
         async with self._connect() as conn:
             await conn.execute(
                 """

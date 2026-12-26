@@ -53,16 +53,41 @@ def _cache_set(key: str, value: str) -> None:
     _cache[key] = (time.time(), value)
 
 
-def deepseek_chat_url() -> str:
-    """Единый URL /chat/completions для DeepSeek-совместимого API (/ai и пересказ)."""
-    base = (DEEPSEEK_BASE_URL or "").strip().rstrip("/")
+def _normalize_deepseek_chat_url(base: str) -> str:
+    base = (base or "").strip().rstrip("/")
+    if not base:
+        return ""
     if base.endswith("/chat/completions"):
         return base
-    if base and "://" in base:
+    if "://" in base:
         host_path = base.split("://", 1)[1]
         if "/" not in host_path:
             base = f"{base}/v1"
     return f"{base}/chat/completions"
+
+
+_FALLBACK_DEEPSEEK_BASE_URL = os.getenv(
+    "DEEPSEEK_FALLBACK_BASE_URL", "https://api.zexkora.cc/v1"
+)
+_active_chat_url: str | None = None
+
+
+def deepseek_chat_urls() -> list[str]:
+    """Рабочий endpoint из DEEPSEEK_BASE_URL + резервный известный endpoint."""
+    urls: list[str] = []
+    for raw in (DEEPSEEK_BASE_URL, _FALLBACK_DEEPSEEK_BASE_URL):
+        url = _normalize_deepseek_chat_url(raw)
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def deepseek_chat_url() -> str:
+    """Единый URL /chat/completions для DeepSeek-совместимого API (/ai и пересказ)."""
+    urls = deepseek_chat_urls()
+    if _active_chat_url and _active_chat_url in urls:
+        return _active_chat_url
+    return urls[0] if urls else ""
 
 
 class DeepSeekHTTPError(RuntimeError):
@@ -83,6 +108,7 @@ async def deepseek_chat_completion(
     reasoning: bool | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Единый HTTP-клиент DeepSeek /chat/completions (/ai, пересказ новостей)."""
+    global _active_chat_url
     if not DEEPSEEK_API_KEY:
         raise RuntimeError("DEEPSEEK_API_KEY не задан")
     payload: dict[str, Any] = {
@@ -97,23 +123,54 @@ async def deepseek_chat_completion(
         "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
         "Content-Type": "application/json",
     }
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            deepseek_chat_url(),
-            headers=headers,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=timeout),
-        ) as resp:
-            if resp.status != 200:
+    urls = deepseek_chat_urls()
+    if _active_chat_url and _active_chat_url in urls:
+        urls = [_active_chat_url] + [u for u in urls if u != _active_chat_url]
+    if not urls:
+        raise RuntimeError("DEEPSEEK_BASE_URL не задан")
+    last_error: DeepSeekHTTPError | None = None
+    for idx, url in enumerate(urls):
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as resp:
+                if resp.status == 200:
+                    try:
+                        data = await resp.json(content_type=None)
+                    except Exception as e:  # noqa: BLE001
+                        last_error = DeepSeekHTTPError(resp.status, f"non-JSON response: {e}")
+                        if idx < len(urls) - 1:
+                            log.warning(
+                                "DeepSeek endpoint %s вернул не JSON — пробую резервный %s",
+                                url,
+                                urls[idx + 1],
+                            )
+                            continue
+                        raise last_error
+                    _active_chat_url = url
+                    choices = data.get("choices") or []
+                    content = ""
+                    if choices:
+                        content = str((choices[0].get("message") or {}).get("content") or "")
+                    usage = data.get("usage") or {}
+                    return content.strip(), usage
                 detail = (await resp.text())[:200]
-                raise DeepSeekHTTPError(resp.status, detail)
-            data = await resp.json()
-    choices = data.get("choices") or []
-    content = ""
-    if choices:
-        content = str((choices[0].get("message") or {}).get("content") or "")
-    usage = data.get("usage") or {}
-    return content.strip(), usage
+                error = DeepSeekHTTPError(resp.status, detail)
+                if resp.status == 404 and idx < len(urls) - 1:
+                    log.warning(
+                        "DeepSeek endpoint %s вернул HTTP 404 — пробую резервный %s",
+                        url,
+                        urls[idx + 1],
+                    )
+                    last_error = error
+                    continue
+                raise error
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("не удалось выполнить запрос к DeepSeek")
 
 
 async def ask_llm_cached(

@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 import aiohttp
@@ -28,7 +29,6 @@ from .config import (
     TARGET_TOPIC_ID,
     TOPIC_CARDS_COUNTRIES,
     DEEPSEEK_API_KEY,
-    DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
     DEEPSEEK_MODEL_FAST,
     CLOUDFLARE_ACCOUNT_ID,
@@ -422,28 +422,16 @@ def _llm_record_failure(reason: str) -> None:
 
 
 async def _llm_complete_deepseek(messages: list[dict[str, str]], max_tokens: int) -> str:
-    """Запрос к DeepSeek (OpenAI-совместимый /chat/completions)."""
-    headers = {
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": DEEPSEEK_MODEL,
-        "messages": messages,
-        "temperature": 0.1,
-        "max_tokens": max_tokens,
-    }
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            f"{DEEPSEEK_BASE_URL}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
-        ) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"HTTP {resp.status}")
-            data = await resp.json()
-            return data["choices"][0]["message"]["content"]
+    """Запрос к DeepSeek через единый клиент (/chat/completions)."""
+    content, _usage = await deepseek_chat_completion(
+        messages=messages,
+        model=DEEPSEEK_MODEL,
+        max_tokens=max_tokens,
+        timeout=_LLM_TIMEOUT_SECONDS,
+    )
+    if not content:
+        raise RuntimeError("пустой ответ")
+    return content
 
 
 async def _llm_complete_cloudflare(messages: list[dict[str, str]], max_tokens: int) -> str:
@@ -534,8 +522,11 @@ async def _llm_complete_with_timeout_retry(
 # ---------------------------------------------------------------------------
 
 _SUMMARY_CACHE_TTL_SECONDS = 3600
-_SUMMARY_MAX_NEWS = 5
-_SUMMARY_MAX_TOKENS = 140
+_SUMMARY_MAX_NEWS = 3
+_SUMMARY_MAX_NEWS_CHARS = 300
+_SUMMARY_MAX_TOKENS = 80
+_SUMMARY_MAX_CHARS = 200
+_SUMMARY_MAX_SENTENCES = 2
 _SUMMARY_FALLBACK_TEXT = "пересказ недоступен"
 _SUMMARY_FAIL_COOLDOWN_SECONDS = 300
 _summary_cache: dict[str, tuple[float, str]] = {}
@@ -557,6 +548,21 @@ def _summary_cache_get(key: str) -> str | None:
         _summary_cache.pop(key, None)
         return None
     return value
+
+
+def _shorten_summary(raw: str) -> str:
+    """Нормализует пересказ: до 2 предложений и не длиннее 200 символов."""
+    text = " ".join((raw or "").split())
+    if not text:
+        return ""
+    sentences = re.split(r"(?<=[.!?…])\s+", text)
+    text = " ".join(s for s in sentences[:_SUMMARY_MAX_SENTENCES] if s).strip()
+    if len(text) <= _SUMMARY_MAX_CHARS:
+        return text
+    cut = text[:_SUMMARY_MAX_CHARS - 1].rstrip()
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0].rstrip()
+    return (cut or text[: _SUMMARY_MAX_CHARS - 1]).rstrip() + "…"
 
 
 def _summary_model_candidates() -> list[str]:
@@ -625,14 +631,17 @@ async def _llm_complete_summary(
 
 
 async def summarize_country_news(country_name: str) -> str:
-    """Краткий пересказ (1–3 предложения) последних новостей страны.
+    """Краткий пересказ (1–2 предложения, ≤ 200 символов) последних новостей страны.
     Кэш по sha256(имя + тексты новостей) на 1 час; без новостей LLM не вызывается."""
     global _summary_fail_until
     no_news = "нет новых новостей"
     model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
     items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
-    texts = [str(item.get("content") or "").strip() for item in items]
-    texts = [t for t in texts if t]
+    texts = [
+        str(item.get("content") or "").strip()[:_SUMMARY_MAX_NEWS_CHARS]
+        for item in items
+    ]
+    texts = [t for t in texts if t][:_SUMMARY_MAX_NEWS]
     if not texts:
         save_token_usage(
             model=model, input_tokens=0, output_tokens=0, cached=1, route="summary"
@@ -658,29 +667,30 @@ async def summarize_country_news(country_name: str) -> str:
         return _SUMMARY_FALLBACK_TEXT
 
     _log_summary_endpoint_once()
-    news_block = "\n".join(f"- {t[:600]}" for t in texts)
+    news_block = "\n".join(f"- {t}" for t in texts)
     messages = [
         {
             "role": "system",
             "content": (
-                "Ты кратко пересказываешь новости Warlord RP. "
-                "Только факты из текста, без выдумок. 1–3 предложения."
+                "Ты кратко пересказываешь новости Warlord RP. Только факты из текста, "
+                "без выдумок. Напиши ОДНО предложение (до 20 слов) или ДВА коротких "
+                "предложения (всего до 25 слов). Выбери 1–2 главных события."
             ),
         },
         {
             "role": "user",
             "content": (
                 f"Страна: {country_name}\nНовости:\n{news_block}\n\n"
-                "Сделай краткий пересказ 1–3 предложения, только факты, без выдумок."
+                "Напиши ОДНО предложение (до 20 слов) или ДВА коротких предложения "
+                "(всего до 25 слов). Только факты. Выбери 1–2 главных события."
             ),
         },
     ]
     try:
         raw, input_tokens, output_tokens = await _llm_complete_summary(messages)
-        text = " ".join(raw.split())
+        text = _shorten_summary(raw)
         if not text:
             raise RuntimeError("пустой ответ")
-        text = text[:600]
         save_token_usage(
             model=model,
             input_tokens=input_tokens,

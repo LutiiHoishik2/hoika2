@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timezone
 
 from aiogram.enums import ParseMode
@@ -15,7 +16,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 from core.db_manager import CountryDB
 from core.economy import apply_economy_tick, apply_bankruptcy
-from core.military import apply_stability_change
+from core.military import apply_stability_change, clamp_army, mobilization_limit_percent
 from bot.growth import calculate_growth, calculate_capacity as calculate_growth_capacity
 
 from bot.config import (
@@ -220,40 +221,47 @@ class Scheduler:
             # 5. Мобилизация (уровень зависит от поддержки войны и счастья)
             ws = data.get("war_support", 50)
             hp = data.get("happiness", 50)
+            mob_cap_percent = mobilization_limit_percent(ws, hp)
 
-            if ws >= 80 and hp >= 80:
-                mob_percent = 0.05      # 全面 mobilization: 5% населения в сутки
+            if mob_cap_percent <= 0:
+                mob_percent = 0.0
+                stab_cost = 0
+            elif ws >= 80 and hp >= 80:
+                mob_percent = 0.05      # 5% населения в сутки
                 stab_cost = -2
             elif ws >= 60 and hp >= 60:
-                mob_percent = 0.03      # Общая мобилизация: 3% в сутки
+                mob_percent = 0.03      # 3% в сутки
                 stab_cost = -1
             elif ws >= 40 and hp >= 40:
-                mob_percent = 0.015     # Частичная мобилизация: 1.5% в сутки
-                stab_cost = 0
-            elif ws >= 20 and hp >= 20:
-                mob_percent = 0.005     # Ограниченная мобилизация: 0.5% в сутки
+                mob_percent = 0.015     # 1.5% в сутки
                 stab_cost = 0
             else:
-                mob_percent = 0.0
+                mob_percent = 0.005     # 0.5% в сутки
                 stab_cost = 0
 
             mob_acc = data.get("mob_accumulator", 0.0)
-            pop = data.get("population", 0)
+            pop = max(0, int(data.get("population", 0) or 0))
             if mob_percent > 0:
                 mob_acc += pop * mob_percent / 12.0
             mob_soldiers = int(mob_acc)
             mob_acc = mob_acc - mob_soldiers
 
-            army = data.get("army_infantry", 0)
-            free_pop = pop - army  # civiles не в армии
+            army = max(0, int(data.get("army_infantry", 0) or 0))
+            free_pop = max(0, pop - army - 1)  # минимум 1 гражданин вне армии
 
             # Добровольцы (из свободного населения)
             voluntary = min(army_growth, free_pop)
-            # Мобилизованные (из свободного населения)
-            mobilized = min(mob_soldiers, max(0, free_pop - voluntary))
+            army += voluntary
+            free_pop = max(0, pop - army - 1)
 
-            data["army_infantry"] = min(pop, army + voluntary + mobilized)
-            data["soldiers"] = data["army_infantry"]
+            # Мобилизованные: N = min(request, max_mob, population - soldiers - 1)
+            max_mob = math.floor(pop * mob_cap_percent) if mob_cap_percent > 0 else 0
+            mobilized = max(0, min(mob_soldiers, max_mob, free_pop))
+            pop -= mobilized
+            army += mobilized
+            data["population"] = pop
+            data["army_infantry"] = army
+            data["soldiers"] = army
             data["army_accumulator"] = army_acc
             data["mob_accumulator"] = mob_acc
 
@@ -269,6 +277,12 @@ class Scheduler:
             else:
                 data["negative_budget_days"] = 0
             data = apply_bankruptcy(data)
+            data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+            data["soldiers"] = data["army_infantry"]
+
+            # Финальный clamp армии: soldiers <= population - 1 и <= мобилизационного лимита
+            data = clamp_army(data, ws, hp)
+            army_clamped = bool(data.pop("_army_clamped", False))
             data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
             data["soldiers"] = data["army_infantry"]
 
@@ -302,6 +316,8 @@ class Scheduler:
                 "mob_accumulator",
                 "stability",
             ):
+                if field == "army_infantry" and army_clamped:
+                    continue
                 old_val = old_state[field]
                 new_val = data.get(field, 0)
                 if _value_changed(old_val, new_val):
@@ -310,6 +326,14 @@ class Scheduler:
                         f"{field}: {_fmt_change_value(old_val)} → {_fmt_change_value(new_val)} (reason=population)",
                         "population",
                     )
+            if army_clamped:
+                old_army = old_state["army_infantry"]
+                new_army = data.get("army_infantry", 0)
+                await self.db.save_change_log(
+                    name,
+                    f"army_infantry: {_fmt_change_value(old_army)} → {_fmt_change_value(new_army)} (reason=army_clamp)",
+                    "population",
+                )
 
             # Предупреждение о стагнации населения
             cap = cap_total

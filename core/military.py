@@ -10,6 +10,56 @@ import math
 from typing import Any
 
 
+def mobilization_limit_percent(
+    support_war: float | int,
+    support_gov: float | int,
+) -> float:
+    """Максимальная доля армии от населения по ПВ/ПП (40/30/20/10/0%)."""
+    ws = float(support_war or 0)
+    sg = float(support_gov or 0)
+    if ws >= 80 and sg >= 80:
+        return 0.40
+    if ws >= 60 and sg >= 60:
+        return 0.30
+    if ws >= 40 and sg >= 40:
+        return 0.20
+    if ws >= 20 and sg >= 20:
+        return 0.10
+    return 0.0
+
+
+def clamp_army(
+    data: dict[str, Any],
+    support_war: float | int | None = None,
+    support_gov: float | int | None = None,
+) -> dict[str, Any]:
+    """Ограничить армию: soldiers <= population - 1 и <= мобилизационному лимиту.
+
+    При percent_mob == 0 армия не ограничивается мобилизационным лимитом,
+    применяется только clamp по population - 1.
+    """
+    population = max(0, int(data.get("population", 0) or 0))
+    soldiers = max(
+        0, int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+    )
+    max_by_pop = max(0, population - 1)
+    if support_war is None:
+        support_war = data.get("war_support", data.get("support_war", 0))
+    if support_gov is None:
+        support_gov = data.get("happiness", data.get("support_gov", 0))
+    percent_mob = mobilization_limit_percent(support_war, support_gov)
+    if percent_mob > 0:
+        max_by_mob = math.floor(population * percent_mob)
+        clamped = min(soldiers, max_by_pop, max_by_mob)
+    else:
+        clamped = min(soldiers, max_by_pop)
+    if clamped < soldiers:
+        data["_army_clamped"] = True
+    data["soldiers"] = clamped
+    data["army_infantry"] = clamped
+    return data
+
+
 def apply_stability_change(
     data: dict[str, Any],
     delta_st: float,
@@ -31,6 +81,8 @@ def apply_stability_change(
     else:
         data["stability_penalty_active"] = False
 
+    if "population" in data:
+        data = clamp_army(data)
     return data
 
 

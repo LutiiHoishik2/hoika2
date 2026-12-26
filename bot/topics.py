@@ -31,7 +31,6 @@ from .config import (
     TOPIC_WARS,
     ANKETA_TOPIC_ID,
     DEEPSEEK_API_KEY,
-    DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
     CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN,
@@ -51,6 +50,7 @@ from .db import (
     _now_iso,
 )
 from .news import process_pending_news, _parse_json_safe, _find_countries_in_text
+from .ai import deepseek_chat_completion
 from .userbot import userbot, USERBOT_TOPICS
 
 router = Router(name="warlord_topics")
@@ -165,18 +165,11 @@ async def check_application_with_ai(text: str) -> dict[str, Any]:
     errors: list[str] = []
     if DEEPSEEK_API_KEY:
         try:
-            raw = await _check_application_request(
-                f"{DEEPSEEK_BASE_URL}/chat/completions",
-                {
-                    "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-                    "Content-Type": "application/json",
-                },
-                {
-                    "model": DEEPSEEK_MODEL,
-                    "messages": messages,
-                    "temperature": 0.1,
-                    "max_tokens": 300,
-                },
+            raw, _usage = await deepseek_chat_completion(
+                messages=messages,
+                model=DEEPSEEK_MODEL,
+                max_tokens=300,
+                timeout=30,
             )
         except Exception as e:
             errors.append(f"deepseek:{e}")
@@ -565,13 +558,140 @@ def _repair_faction_names() -> int:
         conn.close()
 
 
+_ANKETA_TEMPLATE_LABELS = (
+    "фио руководителя страны",
+    "имя руководителя страны",
+    "название вашей страны",
+    "форма правления государства",
+    "территория на которой",
+    "флаг вашей страны",
+    "ссылка на канал страны",
+    "местоположение и название",
+    "цвет который будет обозначать",
+    "идеология вашего государства",
+    "правитель",
+    "руководитель",
+    "идеология",
+    "партия",
+    "цвет",
+    "флаг",
+)
+
+_ANKETA_EMOJI_RE = r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u20E3]"
+
+
+def _clean_anketa_field(value: Any) -> str:
+    """Очистить значение поля анкеты от шаблонных префиксов, эмодзи, Markdown и кавычек."""
+    import re
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+
+    # Убрать ведущую нумерацию/маркеры списка/эмодзи
+    text = re.sub(rf"^\s*(?:{_ANKETA_EMOJI_RE}|[-*•])*\s*", "", text)
+    text = re.sub(r"^\d+\s*(?:[.)\]:\-–—]|\uFE0F?\u20E3)?\s*", "", text)
+    text = re.sub(rf"^(?:{_ANKETA_EMOJI_RE}|\s)+", "", text)
+
+    # Срезать шаблонный префикс до первого «:» (например, «ФИО руководителя страны: ...»)
+    if ":" in text:
+        prefix, after = text.split(":", 1)
+        prefix_norm = " ".join(
+            re.sub(r"[^\w\s]+", " ", prefix.lower().replace("ё", "е")).split()
+        )
+        if any(label in prefix_norm for label in _ANKETA_TEMPLATE_LABELS):
+            text = after.strip()
+
+    # Убрать Markdown-разметку
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = text.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+    text = re.sub(r"^[#>*_\-\s]+", "", text)
+    text = re.sub(rf"{_ANKETA_EMOJI_RE}", "", text)
+
+    # Убрать кавычки/лишние пробелы по краям
+    text = text.strip().strip("\"'«»„“”‘’").strip()
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def _extract_anketa_field(text: str, number: int, labels: list[str]) -> str:
+    """Найти поле анкеты по номеру (2, 6, 9...) или ключевой фразе и очистить значение."""
+    import re
+
+    lines = text.splitlines()
+    labels_norm = [label.lower().replace("ё", "е") for label in labels]
+
+    def _strip_leading(line: str) -> str:
+        line = re.sub(rf"^\s*(?:{_ANKETA_EMOJI_RE}|[-*•])*\s*", "", line)
+        return line.strip()
+
+    def _is_item_start(line: str) -> bool:
+        raw = _strip_leading(line)
+        return bool(re.match(r"^\d+\s*(?:[.)\]:\-–—]|\uFE0F?\u20E3)?\s+", raw))
+
+    def _value_from_line(line: str) -> str:
+        raw = line.strip()
+        if ":" in raw:
+            prefix, after = raw.split(":", 1)
+            prefix_norm = " ".join(
+                re.sub(r"[^\w\s]+", " ", prefix.lower().replace("ё", "е")).split()
+            )
+            if any(label in prefix_norm for label in _ANKETA_TEMPLATE_LABELS) or any(
+                label in prefix_norm for label in labels_norm
+            ):
+                return after.strip()
+        low = raw.lower().replace("ё", "е")
+        for label in sorted(labels_norm, key=len, reverse=True):
+            idx = low.find(label)
+            if idx >= 0:
+                tail = raw[idx + len(label):]
+                return re.sub(r"^\s*[:=\-–—]+\s*", "", tail).strip()
+        return raw
+
+    for idx, line in enumerate(lines):
+        raw = _strip_leading(line)
+        if not raw:
+            continue
+        m = re.match(r"^(\d+)\s*(?:[.)\]:\-–—]|\uFE0F?\u20E3)?\s*(.*)$", raw)
+        matched = False
+        candidate = raw
+        if m:
+            if int(m.group(1)) == number:
+                matched = True
+                candidate = m.group(2).strip()
+        if not matched:
+            low = raw.lower().replace("ё", "е")
+            if any(label in low for label in labels_norm):
+                matched = True
+                candidate = raw
+        if not matched:
+            continue
+
+        value = _value_from_line(candidate)
+        if not value:
+            for nxt in lines[idx + 1 : idx + 4]:
+                if not nxt.strip():
+                    continue
+                if _is_item_start(nxt):
+                    break
+                if _value_from_line(_strip_leading(nxt)):
+                    value = _strip_leading(nxt)
+                break
+        cleaned = _clean_anketa_field(value)
+        if cleaned:
+            return cleaned
+
+    return ""
+
+
 def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     """Парсит текст анкеты и создаёт/обновляет страну в countries.
-    Извлекает: название, правителя, солдат, население, бюджет, стабильность, цвет, флаг.
+    Извлекает: название, правителя, идеологию, форму правления, солдат, население, бюджет, стабильность, цвет, флаг.
     Возвращает dict с результатом: {ok, country_name, action, message}."""
     import re
 
     from .db import _connect, get_country_by_name, save_change_log
+    from core.military import clamp_army
 
     text_lower = text.lower()
 
@@ -584,11 +704,14 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
         return {"ok": False, "country_name": None, "action": "error", "message": "Не является анкетой страны"}
 
     # --- Извлекаем название страны ---
-    country_name = None
-    for label in ["название вашей страны", "название страны"]:
-        country_name = _extract_after_label(text, label)
-        if country_name:
-            break
+    country_name = _extract_anketa_field(
+        text, 1, ["название вашей страны", "название страны"]
+    )
+    if not country_name:
+        for label in ["название вашей страны", "название страны"]:
+            country_name = _extract_after_label(text, label)
+            if country_name:
+                break
     if not country_name:
         # Старый формат без подписей: пункт 1
         country_name = _extract_numbered_item(text, 1)
@@ -596,41 +719,76 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     if not country_name:
         return {"ok": False, "country_name": None, "action": "error", "message": "Не удалось извлечь название страны"}
 
-    # Очищаем название от мусора
-    country_name = _clean_name(country_name)
+    # Очищаем название от мусора и шаблонных префиксов
+    country_name = _clean_name(_clean_anketa_field(country_name))
 
     # Фильтруем шаблонный мусор
     if _is_template_garbage(country_name):
         log.warning("Пропущен шаблонный мусор вместо страны: '%s'", country_name)
         return {"ok": False, "country_name": None, "action": "skipped", "message": "Шаблонный мусор, пропущен"}
 
-    # --- Извлекаем правителя ---
-    ruler = ""
-    for label in ["имя руководителя страны", "имя руководителя", "руководитель страны", "руководитель"]:
-        ruler = _extract_after_label(text, label) or ""
-        if ruler:
-            break
+    # --- Извлекаем правителя (пункт 6 или ключевые фразы) ---
+    ruler = _extract_anketa_field(
+        text,
+        6,
+        [
+            "фио руководителя страны",
+            "имя руководителя страны",
+            "имя руководителя",
+            "руководитель страны",
+            "фио руководителя",
+            "руководитель",
+            "правитель",
+        ],
+    )
+    if not ruler:
+        ruler = _extract_after_label(text, "имя руководителя страны") or ""
     if not ruler:
         ruler = _extract_numbered_item(text, 6) or ""
-    ruler = _clean_value(ruler).strip()
+    ruler = _clean_anketa_field(ruler)
+
+    # --- Извлекаем форму правления (пункт 2) ---
+    government_type = _extract_anketa_field(
+        text,
+        2,
+        ["форма правления государства", "форма правления"],
+    )
 
     # --- Извлекаем цвет ---
-    color = ""
-    m = re.search(r"цвет\s*[:=]\s*([^\n,;.!?]+)", text_lower)
-    if m:
-        color = _clean_value(m.group(1).strip())
+    color = _extract_anketa_field(
+        text, 0, ["цвет который будет обозначать", "цвет"]
+    )
+    if not color:
+        m = re.search(r"цвет\s*(?:который[^\n:]*)?[:=]\s*([^\n,;.!?]+)", text, re.IGNORECASE)
+        if m:
+            color = _clean_anketa_field(m.group(1))
 
-    # --- Извлекаем идеологию ---
-    ideology = ""
-    m = re.search(r"идеологи[яи]\s*[:=]\s*([^\n,;.!?]+)", text_lower)
-    if m:
-        ideology = _clean_value(m.group(1).strip())
+    # --- Извлекаем идеологию (пункт 9) ---
+    ideology = _extract_anketa_field(
+        text,
+        9,
+        ["идеология вашего государства", "идеология государства", "идеология"],
+    )
+    if not ideology:
+        m = re.search(r"идеологи[яи][^\n:]*[:=]\s*([^\n,;.!?]+)", text, re.IGNORECASE)
+        if m:
+            ideology = _clean_anketa_field(m.group(1))
 
     # --- Извлекаем флаг (file_id) ---
-    flag_file_id = ""
-    m = re.search(r"флаг\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флажок\s*[:=]\s*([^\n,;.!?]+)", text_lower) or re.search(r"флаг\s+([A-Za-z0-9_\-]+)", text_lower)
-    if m:
-        flag_file_id = _clean_value(m.group(1).strip())
+    flag_file_id = _extract_anketa_field(text, 0, ["флаг вашей страны", "флажок", "флаг"])
+    if not flag_file_id:
+        m = re.search(r"флаг\s*[:=]\s*([^\n,;.!?]+)", text, re.IGNORECASE) or re.search(
+            r"флаг\s+([A-Za-z0-9_\-]+)", text, re.IGNORECASE
+        )
+        if m:
+            flag_file_id = _clean_anketa_field(m.group(1))
+
+    # Поля, которых нет в текущей схеме БД, но значения очищаем для полноты парсера
+    territory = _extract_anketa_field(
+        text, 0, ["территория на которой", "территория", "местоположение и название", "местоположение"]
+    )
+    channel_link = _extract_anketa_field(text, 0, ["ссылка на канал страны", "ссылка на канал"])
+    _ = (territory, channel_link)
 
     # --- Числовые поля (None = в анкете не указано, брать дефолт/не трогать) ---
     def _extract_with_unit(patterns: list[str]) -> int | None:
@@ -694,13 +852,36 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             if ideology:
                 conn.execute("UPDATE countries SET ideology = ? WHERE name = ?", (ideology, country_name))
                 updates.append("ideology")
+            if government_type:
+                # В текущей схеме нет government_type — сохраняем форму правления в party
+                conn.execute("UPDATE countries SET party = ? WHERE name = ?", (government_type, country_name))
+                updates.append("party")
             # Числовые поля обновляем только если в анкете указаны явно
-            if soldiers is not None:
-                conn.execute("UPDATE countries SET army_infantry = ? WHERE name = ?", (str(soldiers), country_name))
-                updates.append("army_infantry")
+            eff_population = (
+                population
+                if population is not None
+                else int(existing.get("population", 0) or 0)
+            )
+            eff_army = (
+                soldiers
+                if soldiers is not None
+                else int(existing.get("army_infantry", 0) or 0)
+            )
+            army_data = clamp_army(
+                {
+                    "population": eff_population,
+                    "soldiers": eff_army,
+                    "war_support": existing.get("war_support", 50),
+                    "happiness": existing.get("happiness", 50),
+                }
+            )
+            clamped_army = int(army_data.get("army_infantry", eff_army) or 0)
             if population is not None:
                 conn.execute("UPDATE countries SET population = ? WHERE name = ?", (str(population), country_name))
                 updates.append("population")
+            if soldiers is not None or clamped_army != int(existing.get("army_infantry", 0) or 0):
+                conn.execute("UPDATE countries SET army_infantry = ? WHERE name = ?", (str(clamped_army), country_name))
+                updates.append("army_infantry")
             if budget is not None:
                 conn.execute("UPDATE countries SET budget = ? WHERE name = ?", (str(budget), country_name))
                 updates.append("budget")
@@ -722,8 +903,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             }
         else:
             # Создаём новую страну со стартовыми значениями (ТЗ: 120 / 50 / 100000 / 70 / active)
-            new_population = population if population is not None else 120
+            new_population = max(0, population if population is not None else 120)
             new_soldiers = soldiers if soldiers is not None else 50
+            new_soldiers = max(0, min(int(new_soldiers), 50, max(0, int(new_population) - 1)))
             new_budget = budget if budget is not None else 100000
             new_stability = stability if stability is not None else 70
             try:
@@ -733,9 +915,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             now_iso = _now_iso()
             conn.execute(
                 """INSERT INTO countries
-                   (name, status, ruler, color, flag_file_id, ideology, population, population_capacity, army_infantry, budget, stability, created_at, updated_at)
-                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (country_name, ruler, color, flag_file_id, ideology, new_population, start_capacity, new_soldiers, new_budget, new_stability, now_iso, now_iso),
+                   (name, status, ruler, party, color, flag_file_id, ideology, population, population_capacity, army_infantry, budget, stability, created_at, updated_at)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, government_type, color, flag_file_id, ideology, new_population, start_capacity, new_soldiers, new_budget, new_stability, now_iso, now_iso),
             )
             conn.commit()
 

@@ -69,6 +69,20 @@ def update_country_field(
                 return False, f"{field} должен быть числом"
 
         conn.execute(f"UPDATE countries SET {field} = ?, updated_at = ? WHERE name = ?", (value, _now_iso(), country_name))
+        if field in ("population", "army_infantry", "war_support", "happiness"):
+            from core.military import clamp_army
+
+            updated_row = dict(
+                conn.execute(
+                    "SELECT * FROM countries WHERE name = ?", (country_name,)
+                ).fetchone()
+            )
+            clamped_army = int(clamp_army(updated_row).get("army_infantry", 0) or 0)
+            if clamped_army != int(updated_row.get("army_infantry") or 0):
+                conn.execute(
+                    "UPDATE countries SET army_infantry = ?, updated_at = ? WHERE name = ?",
+                    (clamped_army, _now_iso(), country_name),
+                )
         conn.commit()
         return True, f"{field} обновлён: {old_value} → {value}"
     finally:
@@ -135,6 +149,11 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         except (TypeError, ValueError):
             pop_value = 120
         try:
+            army_value = int(data.get("army_infantry", 50) or 50)
+        except (TypeError, ValueError):
+            army_value = 50
+        army_value = max(0, min(army_value, 50, max(0, pop_value - 1)))
+        try:
             cap_value = int(data.get("population_capacity", 0) or 0)
         except (TypeError, ValueError):
             cap_value = 0
@@ -158,7 +177,7 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 data.get("budget", 100000),
                 data.get("income_daily", 0),
                 data.get("expenses_daily", 0),
-                data.get("army_infantry", 50),
+                army_value,
                 data.get("army_light_vehicles", 0),
                 data.get("army_heavy_wheeled", 0),
                 data.get("army_artillery", 0),

@@ -10,6 +10,8 @@ import math
 import random
 from typing import Any
 
+from .military import clamp_army, mobilization_limit_percent
+
 
 def calculate_delta_pop(
     act: int,
@@ -68,39 +70,21 @@ def apply_mobilization(
     support_gov: int,
 ) -> dict[str, Any]:
     """
-    Mobilization available if PV >= 30 and PP >= 30.
     Max percent: PV/PP >= 80 -> 40%, >=60 -> 30%, >=40 -> 20%, >=20 -> 10%, else 0%.
     MaxMob = floor(population * Percent_mob).
-    N = min(request, MaxMob).
-    population -= N, soldiers += N. Limit: soldiers <= population.
+    N = min(request, MaxMob, population - soldiers - 1).
+    population -= N, soldiers += N. После расчёта действует clamp_army.
     """
-    if support_war < 30 or support_gov < 30:
-        return data
+    percent_mob = mobilization_limit_percent(support_war, support_gov)
+    population = max(0, int(data.get("population", 0) or 0))
+    soldiers = max(0, int(data.get("soldiers", data.get("army_infantry", 0)) or 0))
+    max_mob = math.floor(population * percent_mob)
+    free_for_mob = max(0, population - soldiers - 1)
+    n = max(0, min(int(request or 0), max_mob, free_for_mob))
 
-    if support_war >= 80 and support_gov >= 80:
-        percent_mob = 0.40
-    elif support_war >= 60 and support_gov >= 60:
-        percent_mob = 0.30
-    elif support_war >= 40 and support_gov >= 40:
-        percent_mob = 0.20
-    elif support_war >= 20 and support_gov >= 20:
-        percent_mob = 0.10
-    else:
-        percent_mob = 0.0
-
-    max_mob = math.floor(data.get("population", 0) * percent_mob)
-    n = min(request, max_mob)
-    n = max(n, 0)
-
-    data["population"] = max(0, data.get("population", 0) - n)
-    data["soldiers"] = data.get("soldiers", data.get("army_infantry", 0)) + n
-
-    # soldiers cannot exceed population
-    if data["soldiers"] > data["population"]:
-        overflow = data["soldiers"] - data["population"]
-        data["soldiers"] -= overflow
-        data["population"] += overflow
-        n -= overflow
+    data["population"] = population - n
+    data["soldiers"] = soldiers + n
+    data = clamp_army(data, support_war, support_gov)
     data["army_infantry"] = data["soldiers"]
 
     return data

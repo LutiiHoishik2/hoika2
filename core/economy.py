@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .military import clamp_army
+
 
 FACTORY_INCOME_TABLE: list[int] = [500, 450, 400, 350, 300, 250, 200, 150, 100, 50]
 
@@ -239,6 +241,7 @@ def apply_bankruptcy(data: dict[str, Any]) -> dict[str, Any]:
         data["soldiers"] = math.floor(soldiers * 0.5)
         data["army_infantry"] = data["soldiers"]
         data["population"] = math.floor(data.get("population", 0) * 0.9)
+        data = clamp_army(data)
         data["negative_budget_days"] = 0
     return data
 
