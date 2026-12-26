@@ -7,6 +7,45 @@ window.onerror = function(msg, url, line) {
 
 window.APP_BASE = window.location.origin;
 
+// Глобальная обработка истёкшей сессии (401): очистить состояние и вернуть на вход
+window.__warlordHandle401 = window.__warlordHandle401 || function () {
+    document.cookie = "session_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+    try {
+        sessionStorage.clear();
+        Object.keys(localStorage).forEach(function (k) {
+            if (/session|token|auth|user/i.test(k)) localStorage.removeItem(k);
+        });
+    } catch (e) {}
+    var path = window.location.pathname;
+    if (path === "/" || path === "/index.html") {
+        document.querySelectorAll('.modal-overlay').forEach(function (el) { el.classList.remove('active'); });
+        var modal = document.getElementById('modal-login');
+        if (modal) modal.classList.add('active');
+        var msg = document.getElementById('msg-login');
+        if (msg) {
+            msg.textContent = "Сессия истекла. Войдите снова.";
+            msg.className = "msg error";
+        }
+        return;
+    }
+    window.location.replace("/?expired=1");
+};
+
+if (!window.__warlordFetchPatched) {
+    window.__warlordFetchPatched = true;
+    var __warlordNativeFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+        return __warlordNativeFetch(input, init).then(function (resp) {
+            var url = typeof input === "string" ? input : (input && input.url) || "";
+            var exempt = /\/api\/(login|register|admin\/login|auth\/admin)(\?|$)/.test(url);
+            if (resp.status === 401 && !exempt) {
+                if (window.__warlordHandle401) window.__warlordHandle401();
+            }
+            return resp;
+        });
+    };
+}
+
 function closeAllModals() {
     document.querySelectorAll('.modal-overlay').forEach(function(el) {
         el.classList.remove('active');
@@ -54,7 +93,7 @@ if (btnLoginSubmit) {
         })
         .then(function(data) {
             var d = new Date();
-            d.setTime(d.getTime() + 7 * 24 * 60 * 60 * 1000);
+            d.setTime(d.getTime() + 24 * 60 * 60 * 1000);
             document.cookie = "session_token=" + data.token + "; expires=" + d.toUTCString() + "; path=/; SameSite=Lax";
             closeAllModals();
             window.location.href = '/dashboard.html';
@@ -192,7 +231,7 @@ if (btnAdminSubmit) {
         })
         .then(function(data) {
             var d = new Date();
-            d.setTime(d.getTime() + 7 * 24 * 60 * 60 * 1000);
+            d.setTime(d.getTime() + 24 * 60 * 60 * 1000);
             document.cookie = "session_token=" + data.token + "; expires=" + d.toUTCString() + "; path=/; SameSite=Lax";
             closeAllModals();
             window.location.href = '/admin.html';

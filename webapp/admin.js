@@ -279,8 +279,9 @@
     // Топы
     // =====================================================================
     async function loadTops() {
+        if (!topsList) return;
         try {
-            const resp = await fetch(`${APP_BASE}/api/tops`, { credentials: "include" });
+            const resp = await fetch(`${APP_BASE}/api/admin/tops`, { credentials: "include" });
             if (!resp.ok) throw new Error("Не удалось загрузить топы");
             const tops = await resp.json();
             renderTops(tops);
@@ -319,14 +320,26 @@
     }
 
     window.adminEditTop = async (topId) => {
-        // Заглушка для редактирования топа
-        alert("Редактирование топа будет доступно в следующей версии");
+        const newName = prompt("Введите новое название топа:");
+        if (!newName) return;
+        try {
+            const resp = await fetch(`${APP_BASE}/api/admin/top/${topId}/edit`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({ name: newName.trim() }),
+            });
+            if (!resp.ok) throw new Error("Не удалось обновить топ");
+            loadTops();
+        } catch (err) {
+            alert("Ошибка: " + err.message);
+        }
     };
 
     window.adminDeleteTop = async (topId) => {
         if (!confirm("Удалить этот топ?")) return;
         try {
-            const resp = await fetch(`${APP_BASE}/api/admin/top/${top_id}/delete`, {
+            const resp = await fetch(`${APP_BASE}/api/admin/top/${topId}/delete`, {
                 method: "POST",
                 credentials: "include",
             });

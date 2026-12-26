@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.auth import (
+    SESSION_TTL_SECONDS,
     verify_session,
     login_user,
     logout_user,
@@ -48,6 +49,41 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _extract_request_token(request: Request) -> str | None:
+    token = request.cookies.get("session_token")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header.split(" ", 1)[1].strip()
+    return token or None
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True,
+        secure=False,  # True в продакшене с HTTPS
+        samesite="lax",
+        max_age=SESSION_TTL_SECONDS,
+        path="/",
+    )
+
+
+@app.middleware("http")
+async def sliding_session_middleware(request: Request, call_next):
+    """Sliding-сессия: активный пользователь получает cookie с новым сроком 24ч."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        token = _extract_request_token(request)
+        if token:
+            if response.status_code == 401:
+                response.delete_cookie("session_token", path="/")
+            elif response.status_code < 400 and verify_session(token):
+                _set_session_cookie(response, token)
+    return response
 
 # Инициализация таблиц БД
 init_db()
@@ -97,16 +133,8 @@ def api_login(body: dict, response: Response):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
-    # Устанавливаем httpOnly cookie с токеном
-    response.set_cookie(
-        key="session_token",
-        value=data["token"],
-        httponly=True,
-        secure=False,  # True в продакшене с HTTPS
-        samesite="lax",
-        max_age=7 * 24 * 60 * 60,
-        path="/",
-    )
+    # Устанавливаем httpOnly cookie с токеном (TTL 24 часа, продлевается при активности)
+    _set_session_cookie(response, data["token"])
     return {
         "ok": True,
         "user_id": data["user_id"],
@@ -194,15 +222,7 @@ def api_admin_login(body: dict, response: Response):
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
-    response.set_cookie(
-        key="session_token",
-        value=data["token"],
-        httponly=True,
-        secure=False,  # True в продакшене с HTTPS
-        samesite="lax",
-        max_age=7 * 24 * 60 * 60,
-        path="/",
-    )
+    _set_session_cookie(response, data["token"])
     return {
         "ok": True,
         "role": data["role"],
@@ -214,7 +234,7 @@ def api_admin_login(body: dict, response: Response):
 @app.get("/api/me")
 def api_me(request: Request):
     """Получить данные текущего пользователя."""
-    token = request.cookies.get("session_token")
+    token = _extract_request_token(request)
     if not token:
         raise HTTPException(status_code=401, detail="Не авторизован")
     user = verify_session(token)
@@ -227,6 +247,56 @@ def api_me(request: Request):
         "country_name": user.get("country_name"),
         "is_confirmed": user.get("is_confirmed"),
     }
+
+
+def _get_request_user(request: Request) -> dict[str, Any]:
+    """Проверить сессию (JWT-cookie) и вернуть текущего пользователя."""
+    token = _extract_request_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail="Не авторизован")
+    user = verify_session(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Сессия истекла")
+    return user
+
+
+def _get_country_for_user(user: dict[str, Any]) -> dict[str, Any] | None:
+    """Найти страну пользователя по country_name или owner_telegram_id."""
+    country_name = str(user.get("country_name") or "").strip()
+    if country_name:
+        country = get_country_by_name(country_name)
+        if country:
+            return dict(country)
+
+    telegram_id = user.get("telegram_id")
+    if telegram_id is None:
+        return None
+    from bot.config import DATABASE_PATH
+    import sqlite3
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        row = conn.execute(
+            "SELECT * FROM countries WHERE owner_telegram_id = ? "
+            "ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, id LIMIT 1",
+            (telegram_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+@app.get("/api/my_country")
+@app.get("/api/country/my")
+def api_my_country(request: Request):
+    """Вернуть страну текущего пользователя (по country_name или owner_telegram_id)."""
+    user = _get_request_user(request)
+    country = _get_country_for_user(user)
+    if not country:
+        raise HTTPException(status_code=404, detail="Страна не привязана")
+    return country
 
 
 @app.get("/api/countries")
@@ -245,12 +315,33 @@ def api_get_country_by_name(name: str):
     return country
 
 
+@app.get("/api/tops")
+def api_tops():
+    """Список всех кастомных топов с записями (для дашборда)."""
+    tops = get_all_tops()
+    for top in tops:
+        top["items"] = get_top_entries(top["id"])
+    return tops
+
+
+@app.get("/api/top/{top_id}")
+def api_top_by_id(top_id: int):
+    """Данные топа по id: описание и отсортированные записи."""
+    tops = get_all_tops()
+    top = next((t for t in tops if t["id"] == top_id), None)
+    if not top:
+        raise HTTPException(status_code=404, detail="Топ не найден")
+    top["items"] = get_top_entries(top_id)
+    return top
+
+
 @app.post("/api/logout")
-def api_logout(request: Request):
+def api_logout(request: Request, response: Response):
     """Выйти из системы."""
-    token = request.cookies.get("session_token")
+    token = _extract_request_token(request)
     if token:
         logout_user(token)
+    response.delete_cookie("session_token", path="/")
     return {"ok": True}
 
 
@@ -291,11 +382,15 @@ def api_admin_country_my(request: Request, user=Depends(require_admin)):
 
 @app.post("/api/admin/country/{name}/top/create")
 def api_admin_create_top_for_country(name: str, body: dict, user=Depends(require_admin)):
-    """Создать топ для конкретной страны."""
-    ok, msg = create_top(body)
+    """Создать топ (в т.ч. в контексте страны из админки)."""
+    body = body or {}
+    top_name = str(body.get("name") or f"Топ: {name}").strip()
+    top_field = str(body.get("field") or "population").strip()
+    top_order = str(body.get("order_type") or "desc").strip().lower()
+    ok, msg = create_top(top_name, top_field, top_order)
     if not ok:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"ok": True, "message": msg}
+        raise HTTPException(status_code=400, detail=str(msg))
+    return {"ok": True, "message": str(msg)}
 
 
 # =====================================================================

@@ -14,6 +14,59 @@
     var btnLoginAdmin = document.getElementById("btn-admin-submit");
     var regCountrySelect = document.getElementById("reg-country");
 
+    // Очистка локального состояния сессии (cookie + storage)
+    function clearLocalSession() {
+        document.cookie = "session_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+        try {
+            sessionStorage.clear();
+            Object.keys(localStorage).forEach(function (k) {
+                if (/session|token|auth|user/i.test(k)) localStorage.removeItem(k);
+            });
+        } catch (e) {}
+    }
+
+    // Показать экран входа (или редирект на страницу входа)
+    function showLoginScreen(message) {
+        clearLocalSession();
+        var loginModal = document.getElementById("modal-login");
+        if (loginModal) {
+            document.querySelectorAll(".modal-overlay").forEach(function (el) { el.classList.remove("active"); });
+            loginModal.classList.add("active");
+            var msg = document.getElementById("msg-login");
+            if (msg) {
+                msg.textContent = message || "Сессия истекла. Войдите снова.";
+                msg.className = "msg error";
+            }
+            return;
+        }
+        if (document.getElementById("msg-login")) {
+            var msgEl = document.getElementById("msg-login");
+            msgEl.textContent = message || "Сессия истекла. Войдите снова.";
+            msgEl.className = "msg error";
+            return;
+        }
+        if (window.location.pathname !== "/" && window.location.pathname !== "/index.html") {
+            window.location.href = "/?expired=1";
+        }
+    }
+    window.__warlordShowLogin = showLoginScreen;
+
+    // Глобальный перехват 401: очистить сессию и показать вход
+    if (!window.__warlordAuthFetchPatched) {
+        window.__warlordAuthFetchPatched = true;
+        var nativeFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+            return nativeFetch(input, init).then(function (resp) {
+                var url = typeof input === "string" ? input : (input && input.url) || "";
+                var exempt = /\/api\/(login|register|admin\/login|auth\/admin)(\?|$)/.test(url);
+                if (resp.status === 401 && !exempt) {
+                    showLoginScreen();
+                }
+                return resp;
+            });
+        };
+    }
+
     if (!msgLogin || !msgRegister) {
         console.log("auth.js: не на странице входа");
         return;
@@ -30,7 +83,7 @@
     }
 
     function setTokenCookie(token, days) {
-        if (days === void 0) { days = 7; }
+        if (days === void 0) { days = 1; }
         var d = new Date();
         d.setTime(d.getTime() + days * 24 * 60 * 60 * 1000);
         document.cookie = "session_token=" + token + "; expires=" + d.toUTCString() + "; path=/; SameSite=Strict";

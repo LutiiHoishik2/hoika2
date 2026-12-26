@@ -368,7 +368,7 @@
         var APP_BASE = window.location.origin;
         console.log("DASHBOARD LOADED, APP_BASE=" + APP_BASE);
         function esc(str){ return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
-        function setToken(token){ var d=new Date(); d.setTime(d.getTime()+7*24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
+        function setToken(token){ var d=new Date(); d.setTime(d.getTime()+24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
         function doLogout(){
             try { fetch(APP_BASE+"/api/logout",{ method:"POST", credentials:"include" }); } catch(e){}
             document.cookie="session_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
@@ -378,6 +378,7 @@
             var opts={ method:method, headers:{ "Content-Type":"application/json" }, credentials:"include" };
             if(body) opts.body=JSON.stringify(body);
             var resp=await fetch(APP_BASE+path,opts);
+            if(resp.status===401){ if(window.__warlordHandle401) window.__warlordHandle401(); throw new Error("Сессия истекла. Войдите снова."); }
             var data=await resp.json().catch(()=>({}));
             if(!resp.ok) throw new Error(data.detail||"Ошибка запроса");
             return data;
@@ -393,12 +394,41 @@
         }
         async function loadMyCountry(){
             try {
-                var c=await api("/api/country/my","GET");
+                var c=await api("/api/my_country","GET");
                 renderCountry(c);
             } catch(err){
                 console.error('Ошибка загрузки страны:',err);
+                if(String(err.message||'').toLowerCase().indexOf('не привязана')!==-1){
+                    showNoCountry();
+                    return;
+                }
                 document.getElementById('d-name').textContent="Ошибка загрузки: "+err.message;
             }
+        }
+        function showNoCountry(){
+            document.getElementById('d-name').textContent="Страна не привязана";
+            document.getElementById('d-ruler').textContent="Правитель: —";
+            document.getElementById('d-party').textContent="Партия: — | Идеология: —";
+            document.getElementById('d-status').textContent="Статус: —";
+            document.getElementById('d-flag').textContent="🏳️";
+            document.getElementById('d-population').textContent="—";
+            document.getElementById('d-budget').textContent="—";
+            document.getElementById('d-income').textContent="—";
+            document.getElementById('d-expenses').textContent="—";
+            document.getElementById('d-stability').textContent="—";
+            document.getElementById('d-happiness').textContent="—";
+            document.getElementById('d-war-support').textContent="—";
+            document.getElementById('d-army').textContent="—";
+            document.getElementById('d-army-infantry').textContent="—";
+            document.getElementById('d-army-light').textContent="—";
+            document.getElementById('d-army-heavy').textContent="—";
+            document.getElementById('d-army-artillery').textContent="—";
+            document.getElementById('d-army-drones').textContent="—";
+            document.getElementById('d-army-navy').textContent="—";
+            ['d-bar-stab','d-bar-hap','d-bar-ws'].forEach(function(id){
+                var el=document.getElementById(id); if(el) el.style.width="0%";
+            });
+            document.getElementById('d-updated').textContent="Обновлено: —";
         }
         function renderCountry(c){
             document.getElementById('d-name').textContent=c.name||"Неизвестно";

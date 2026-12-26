@@ -28,33 +28,37 @@ def mobilization_limit_percent(
     return 0.0
 
 
+def mark_army_reduction(data: dict[str, Any], reason: str) -> None:
+    """Запомнить причину уменьшения армии для changes_log."""
+    reasons = data.get("_army_reduction_reasons")
+    if not isinstance(reasons, list):
+        reasons = []
+    if reason not in reasons:
+        reasons.append(reason)
+    data["_army_reduction_reasons"] = reasons
+    data["_army_reduction_reason"] = "+".join(reasons)
+
+
 def clamp_army(
     data: dict[str, Any],
     support_war: float | int | None = None,
     support_gov: float | int | None = None,
 ) -> dict[str, Any]:
-    """Ограничить армию: soldiers <= population - 1 и <= мобилизационному лимиту.
+    """Ограничить армию только при реальном превышении: soldiers <= population - 1.
 
-    При percent_mob == 0 армия не ограничивается мобилизационным лимитом,
-    применяется только clamp по population - 1.
+    Мобилизационный лимит (40/30/20/10/0%) применяется только к приросту N
+    при мобилизации, а не к уже существующей армии. Параметры support_*
+    оставлены для обратной совместимости вызовов.
     """
     population = max(0, int(data.get("population", 0) or 0))
     soldiers = max(
         0, int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
     )
     max_by_pop = max(0, population - 1)
-    if support_war is None:
-        support_war = data.get("war_support", data.get("support_war", 0))
-    if support_gov is None:
-        support_gov = data.get("happiness", data.get("support_gov", 0))
-    percent_mob = mobilization_limit_percent(support_war, support_gov)
-    if percent_mob > 0:
-        max_by_mob = math.floor(population * percent_mob)
-        clamped = min(soldiers, max_by_pop, max_by_mob)
-    else:
-        clamped = min(soldiers, max_by_pop)
+    clamped = soldiers if soldiers <= max_by_pop else max_by_pop
     if clamped < soldiers:
         data["_army_clamped"] = True
+        mark_army_reduction(data, "army_clamp")
     data["soldiers"] = clamped
     data["army_infantry"] = clamped
     return data
@@ -72,9 +76,15 @@ def apply_stability_change(
     data["stability"] = min(100, max(0, data.get("stability", 70) + delta_st))
 
     if data["stability"] < 25:
-        soldiers = data.get("soldiers", data.get("army_infantry", 0))
+        soldiers = max(
+            0, int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+        )
         rebels = math.floor(soldiers * 0.2)
-        data["soldiers"] = max(0, soldiers - rebels)
+        new_soldiers = max(0, soldiers - rebels)
+        data["soldiers"] = new_soldiers
+        data["army_infantry"] = new_soldiers
+        if new_soldiers < soldiers:
+            mark_army_reduction(data, "desertion")
         data["stability_penalty_active"] = False  # critical stability handled via rebels
     elif 25 <= data["stability"] <= 49:
         data["stability_penalty_active"] = True  # caller halves factory income

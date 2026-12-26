@@ -168,7 +168,7 @@ def create_session(user_id: int, token: str) -> None:
             (
                 user_id,
                 token,
-                (datetime.now(timezone.utc) + __import__("datetime").timedelta(days=7)).isoformat(timespec="seconds"),
+                (datetime.now(timezone.utc) + __import__("datetime").timedelta(hours=24)).isoformat(timespec="seconds"),
                 _now_iso(),
             ),
         )

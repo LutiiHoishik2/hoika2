@@ -216,24 +216,19 @@ class CountryDB:
             )
             await conn.commit()
 
-            # Армия не может быть >= населения и не выше мобилизационного лимита
+            # Армия не может быть >= населения: режем только реальное превышение,
+            # мобилизационный лимит существующую армию не урезает
             await conn.execute(
                 """
-                UPDATE countries SET army_infantry = MIN(
-                    MAX(COALESCE(army_infantry, 0), 0),
-                    MAX(COALESCE(population, 0) - 1, 0),
+                UPDATE countries SET army_infantry =
                     CASE
-                        WHEN COALESCE(war_support, 0) >= 80 AND COALESCE(happiness, 0) >= 80
-                            THEN CAST(COALESCE(population, 0) * 0.40 AS INTEGER)
-                        WHEN COALESCE(war_support, 0) >= 60 AND COALESCE(happiness, 0) >= 60
-                            THEN CAST(COALESCE(population, 0) * 0.30 AS INTEGER)
-                        WHEN COALESCE(war_support, 0) >= 40 AND COALESCE(happiness, 0) >= 40
-                            THEN CAST(COALESCE(population, 0) * 0.20 AS INTEGER)
-                        WHEN COALESCE(war_support, 0) >= 20 AND COALESCE(happiness, 0) >= 20
-                            THEN CAST(COALESCE(population, 0) * 0.10 AS INTEGER)
-                        ELSE MAX(COALESCE(army_infantry, 0), 0)
+                        WHEN COALESCE(army_infantry, 0) <= 0 THEN 0
+                        WHEN COALESCE(army_infantry, 0) >= COALESCE(population, 0)
+                            THEN MAX(COALESCE(population, 0) - 1, 0)
+                        ELSE COALESCE(army_infantry, 0)
                     END
-                )
+                WHERE COALESCE(army_infantry, 0) >= COALESCE(population, 0)
+                   OR COALESCE(army_infantry, 0) < 0
                 """
             )
             await conn.commit()

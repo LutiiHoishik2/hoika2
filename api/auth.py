@@ -52,6 +52,37 @@ def _now_iso() -> str:
 
 
 # =====================================================================
+# Сессии: TTL 24 часа + продление при активности (sliding expiration)
+# =====================================================================
+
+SESSION_TTL = timedelta(hours=24)
+SESSION_TTL_SECONDS = 24 * 60 * 60
+_SESSION_LEGACY_TOLERANCE = timedelta(minutes=5)
+
+
+def _session_expiry_iso(now: Optional[datetime] = None) -> str:
+    """Срок действия сессии: now + 24 часа (ISO UTC)."""
+    base = now or datetime.now(timezone.utc)
+    return (base + SESSION_TTL).isoformat(timespec="seconds")
+
+
+def _parse_iso_dt(value: Any) -> Optional[datetime]:
+    """Безопасно разобрать ISO-время из БД в aware UTC datetime."""
+    if not value:
+        return None
+    try:
+        text = str(value).strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+# =====================================================================
 # Инициализация таблиц пользователей
 # =====================================================================
 
@@ -234,7 +265,7 @@ def login_user(login: str, password: str) -> dict[str, Any]:
 
         # Создаем сессию
         token = _generate_token()
-        expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(timespec="seconds")
+        expires_at = _session_expiry_iso()
         conn.execute(
             """INSERT INTO sessions (user_id, token, expires_at, created_at)
                VALUES (?, ?, ?, ?)""",
@@ -289,7 +320,7 @@ def admin_login(password: str) -> dict[str, Any]:
         conn.close()
 
     token = _generate_token()
-    expires_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(timespec="seconds")
+    expires_at = _session_expiry_iso()
 
     # Создаём сессию для пользователя-админа
     conn = _connect()
@@ -312,21 +343,50 @@ def admin_login(password: str) -> dict[str, Any]:
 
 
 def verify_session(token: str) -> Optional[dict[str, Any]]:
-    """Проверяет сессию по токену."""
+    """Проверяет сессию по токену и продлевает её на 24 часа (sliding)."""
     if not token:
         return None
+    now = datetime.now(timezone.utc)
     conn = _connect()
     try:
         cur = conn.execute(
-            """SELECT s.*, u.* FROM sessions s
+            """SELECT s.id AS session_row_id,
+                      s.expires_at AS session_expires_at,
+                      s.created_at AS session_created_at,
+                      u.*
+               FROM sessions s
                JOIN users u ON s.user_id = u.id
-               WHERE s.token = ? AND s.expires_at > ?""",
-            (token, _now_iso())
+               WHERE s.token = ?""",
+            (token,)
         )
         row = cur.fetchone()
         if not row:
             return None
-        return dict(row)
+
+        expires_at = _parse_iso_dt(row["session_expires_at"])
+        created_at = _parse_iso_dt(row["session_created_at"])
+
+        valid = expires_at is not None and expires_at > now
+        # Старые сессии с 7-дневным сроком: действуют, только если
+        # последняя активность (created_at) была менее 24 часов назад.
+        if valid and expires_at > now + SESSION_TTL + _SESSION_LEGACY_TOLERANCE:
+            valid = created_at is not None and created_at >= now - SESSION_TTL
+
+        if not valid:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
+            return None
+
+        new_expires_at = _session_expiry_iso(now)
+        conn.execute(
+            "UPDATE sessions SET expires_at = ? WHERE token = ?",
+            (new_expires_at, token),
+        )
+        conn.commit()
+
+        user = dict(row)
+        user["session_expires_at"] = new_expires_at
+        return user
     finally:
         conn.close()
 

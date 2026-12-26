@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .military import clamp_army
+from .military import clamp_army, mark_army_reduction
 
 
 FACTORY_INCOME_TABLE: list[int] = [500, 450, 400, 350, 300, 250, 200, 150, 100, 50]
@@ -237,9 +237,15 @@ def apply_bankruptcy(data: dict[str, Any]) -> dict[str, Any]:
     """
     if data.get("negative_budget_days", 0) >= 3:
         data["stability"] = min(data.get("stability", 70), 25)
-        soldiers = data.get("soldiers", data.get("army_infantry", 0))
-        data["soldiers"] = math.floor(soldiers * 0.5)
-        data["army_infantry"] = data["soldiers"]
+        raw_soldiers = data.get("soldiers")
+        if raw_soldiers is None:
+            raw_soldiers = data.get("army_infantry", 0)
+        soldiers = max(0, int(raw_soldiers or 0))
+        new_soldiers = math.floor(soldiers * 0.5)
+        data["soldiers"] = new_soldiers
+        data["army_infantry"] = new_soldiers
+        if new_soldiers < soldiers:
+            mark_army_reduction(data, "bankruptcy")
         data["population"] = math.floor(data.get("population", 0) * 0.9)
         data = clamp_army(data)
         data["negative_budget_days"] = 0

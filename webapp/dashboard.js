@@ -64,11 +64,13 @@
             tg.setBackgroundColor('#0a0b0e');
         }
 
-        // URL параметр country (из бота)
+        // URL параметр country (из бота), иначе — своя страна пользователя
         const urlParams = new URLSearchParams(window.location.search);
         const countryParam = urlParams.get('country');
         if (countryParam) {
             fetchCountry(countryParam);
+        } else {
+            loadMyCountry();
         }
 
         // Автообновление каждые 60 секунд
@@ -76,9 +78,57 @@
             if (currentCountry) {
                 fetchCountry(currentCountry.name);
             } else {
-                loadCountries();
+                loadMyCountry();
             }
         }, 60 * 1000);
+    }
+
+    async function loadMyCountry() {
+        try {
+            const resp = await fetch(`${APP_BASE}/api/my_country`, {
+                credentials: 'include',
+            });
+            if (resp.status === 401) {
+                if (window.__warlordHandle401) window.__warlordHandle401();
+                return;
+            }
+            if (resp.status === 404) {
+                showNoCountry();
+                return;
+            }
+            if (!resp.ok) throw new Error('Ошибка загрузки страны');
+            const data = await resp.json();
+            if (!data || !data.name) {
+                showNoCountry();
+                return;
+            }
+            currentCountry = data;
+            renderCountry(data);
+            showCountrySection();
+        } catch (err) {
+            console.error(err);
+            showNoCountry();
+        }
+    }
+
+    function showNoCountry() {
+        currentCountry = null;
+        if (countryNameEl) countryNameEl.textContent = 'Страна не привязана';
+        if (countryRuler) countryRuler.textContent = 'Правитель: —';
+        if (countryParty) countryParty.textContent = 'Партия: — | Идеология: —';
+        if (statusChip) { statusChip.textContent = '—'; statusChip.className = 'status-chip'; }
+        if (flagEl) flagEl.textContent = '🏳️';
+        [statPopulation, statCapacity, statBudget, statBudgetFlow, statIncome,
+         statExpenses, statStability, statHappiness, statWarSupport,
+         statArmyInfantry, statArmyLight, statArmyHeavy, statArmyArtillery,
+         statArmyDrones, statArmyNavy].forEach(el => {
+            if (el) el.textContent = '—';
+        });
+        [statBarStability, statBarHappiness, statBarWarSupport].forEach(el => {
+            if (el) el.style.width = '0%';
+        });
+        if (updatedAt) updatedAt.textContent = 'Обновлено: —';
+        showCountrySection();
     }
 
     // =====================================================================
@@ -86,7 +136,9 @@
     // =====================================================================
     async function loadCountries() {
         try {
-            const resp = await fetch(`${APP_BASE}/api/countries`);
+            const resp = await fetch(`${APP_BASE}/api/countries`, {
+                credentials: 'include',
+            });
             if (!resp.ok) throw new Error('Ошибка загрузки стран');
             const data = await resp.json();
             allCountries = data.countries || [];
@@ -314,6 +366,7 @@
     // Кнопка обновления
     window.refreshData = function () {
         loadCountries();
+        loadMyCountry();
     };
 
     // =====================================================================

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 from datetime import datetime, timezone
 
 from aiogram.enums import ParseMode
@@ -16,8 +15,9 @@ from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 from core.db_manager import CountryDB
 from core.economy import apply_economy_tick, apply_bankruptcy
-from core.military import apply_stability_change, clamp_army, mobilization_limit_percent
-from bot.growth import calculate_growth, calculate_capacity as calculate_growth_capacity
+from core.military import apply_stability_change, clamp_army
+from core.population import apply_population_tick, population_growth_components
+from bot.growth import calculate_capacity as calculate_growth_capacity
 
 from bot.config import (
     DATABASE_PATH,
@@ -161,6 +161,7 @@ class Scheduler:
         countries = await self.db.get_all_countries()
         updated = 0
         warnings = []
+        pop_diag_logged = False
 
         for row in countries:
             cid = row["id"]
@@ -196,80 +197,61 @@ class Scheduler:
             # 2. Экономика (тиковый расчёт дохода/расхода, аккумуляторы; учитывает stability_penalty_active)
             data = apply_economy_tick(data)
 
-            # 3. Население: вместимость и рост (формула раздела 6, 12 тиков в сутки)
+            # 3. Население: вместимость и рост
+            #    Delta_Pop = clamp(Act+LS+Mood+Ev, -10..+10), 12 тиков в сутки,
+            #    накопитель pop_accumulator += Delta_Pop / 12
+            population_before = max(0, int(data.get("population", 0) or 0))
             cap_total = calculate_growth_capacity(data)
+            if population_before >= cap_total:
+                # Пересчёт вместимости: max(300, population*3 + НП + больницы/школы)
+                cap_total = calculate_growth_capacity(
+                    {**data, "population": population_before}
+                )
             data["population_capacity"] = cap_total
-            daily_growth = calculate_growth(data)
-            pop_acc = float(data.get("pop_accumulator") or 0.0)
-            if daily_growth > 0:
-                pop_acc += daily_growth / 12.0
-                whole = int(pop_acc)
-                if whole > 0:
-                    old_pop = int(data.get("population", 0) or 0)
-                    new_pop = old_pop + whole
-                    if cap_total > 0:
-                        new_pop = min(new_pop, cap_total)
-                    data["population"] = max(0, new_pop)
-                    pop_acc -= whole
-            data["pop_accumulator"] = pop_acc
+            components = population_growth_components(data)
+            data = apply_population_tick(
+                data,
+                act=components["act"],
+                life_level_delta=components["life_level_delta"],
+                mood=components["mood"],
+                event_pop=components["event_pop"],
+                cap_total=cap_total,
+            )
+            delta_pop = int(data.get("delta_pop", 0) or 0)
+            if not pop_diag_logged and str(data.get("status") or "active").strip().lower() == "active":
+                log.info(
+                    "Delta_Pop диагностика: country=%s status=%s Act=%d LS=%d Mood=%d Ev=%d "
+                    "Delta_Pop=%d capacity=%d population=%d pop_accumulator=%.4f",
+                    name,
+                    data.get("status") or "active",
+                    components["act"],
+                    components["life_level_delta"],
+                    components["mood"],
+                    components["event_pop"],
+                    delta_pop,
+                    cap_total,
+                    int(data.get("population", 0) or 0),
+                    float(data.get("pop_accumulator", 0.0) or 0.0),
+                )
+                pop_diag_logged = True
 
             # 4. Добровольный рост армии: +5 солдат в день (аккумулятор, 12 тиков в сутках)
             army_acc = data.get("army_accumulator", 0.0) + 5.0 / 12.0
             army_growth = int(army_acc)
             army_acc = army_acc - army_growth
 
-            # 5. Мобилизация (уровень зависит от поддержки войны и счастья)
-            ws = data.get("war_support", 50)
-            hp = data.get("happiness", 50)
-            mob_cap_percent = mobilization_limit_percent(ws, hp)
-
-            if mob_cap_percent <= 0:
-                mob_percent = 0.0
-                stab_cost = 0
-            elif ws >= 80 and hp >= 80:
-                mob_percent = 0.05      # 5% населения в сутки
-                stab_cost = -2
-            elif ws >= 60 and hp >= 60:
-                mob_percent = 0.03      # 3% в сутки
-                stab_cost = -1
-            elif ws >= 40 and hp >= 40:
-                mob_percent = 0.015     # 1.5% в сутки
-                stab_cost = 0
-            else:
-                mob_percent = 0.005     # 0.5% в сутки
-                stab_cost = 0
-
-            mob_acc = data.get("mob_accumulator", 0.0)
+            # 5. Добровольцы из свободного населения.
+            # Автоматическая мобилизация в цикле отключена: она списывала население
+            # каждый тик и гасила рост Delta_Pop. Мобилизация — только по запросу
+            # (apply_mobilization); mob_accumulator сохраняем без изменений.
             pop = max(0, int(data.get("population", 0) or 0))
-            if mob_percent > 0:
-                mob_acc += pop * mob_percent / 12.0
-            mob_soldiers = int(mob_acc)
-            mob_acc = mob_acc - mob_soldiers
-
             army = max(0, int(data.get("army_infantry", 0) or 0))
             free_pop = max(0, pop - army - 1)  # минимум 1 гражданин вне армии
-
-            # Добровольцы (из свободного населения)
             voluntary = min(army_growth, free_pop)
             army += voluntary
-            free_pop = max(0, pop - army - 1)
-
-            # Мобилизованные: N = min(request, max_mob, population - soldiers - 1)
-            max_mob = math.floor(pop * mob_cap_percent) if mob_cap_percent > 0 else 0
-            mobilized = max(0, min(mob_soldiers, max_mob, free_pop))
-            pop -= mobilized
-            army += mobilized
-            data["population"] = pop
             data["army_infantry"] = army
             data["soldiers"] = army
             data["army_accumulator"] = army_acc
-            data["mob_accumulator"] = mob_acc
-
-            # Стабильность: цена мобилизации (через формулу)
-            if stab_cost != 0 and (voluntary + mobilized) > 0:
-                data = apply_stability_change(data, delta_st=stab_cost)
-                data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
-                data["soldiers"] = data["army_infantry"]
 
             # 6. Стабильность (если банкротство — применяем штрафы)
             if int(data.get("budget", 0) or 0) < 0:
@@ -280,9 +262,14 @@ class Scheduler:
             data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
             data["soldiers"] = data["army_infantry"]
 
-            # Финальный clamp армии: soldiers <= population - 1 и <= мобилизационного лимита
-            data = clamp_army(data, ws, hp)
+            # Финальный clamp армии: только при реальном превышении population - 1
+            # (мобилизационный лимит применяется только к приросту N при мобилизации)
+            data = clamp_army(data)
             army_clamped = bool(data.pop("_army_clamped", False))
+            army_reason = str(data.pop("_army_reduction_reason", "") or "")
+            data.pop("_army_reduction_reasons", None)
+            if army_clamped and not army_reason:
+                army_reason = "army_clamp"
             data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
             data["soldiers"] = data["army_infantry"]
 
@@ -316,24 +303,26 @@ class Scheduler:
                 "mob_accumulator",
                 "stability",
             ):
-                if field == "army_infantry" and army_clamped:
+                if field == "army_infantry" and army_reason:
                     continue
                 old_val = old_state[field]
                 new_val = data.get(field, 0)
                 if _value_changed(old_val, new_val):
+                    extra = f", delta_pop={delta_pop}" if field == "population" else ""
                     await self.db.save_change_log(
                         name,
-                        f"{field}: {_fmt_change_value(old_val)} → {_fmt_change_value(new_val)} (reason=population)",
+                        f"{field}: {_fmt_change_value(old_val)} → {_fmt_change_value(new_val)} (reason=population{extra})",
                         "population",
                     )
-            if army_clamped:
+            if army_reason:
                 old_army = old_state["army_infantry"]
                 new_army = data.get("army_infantry", 0)
-                await self.db.save_change_log(
-                    name,
-                    f"army_infantry: {_fmt_change_value(old_army)} → {_fmt_change_value(new_army)} (reason=army_clamp)",
-                    "population",
-                )
+                if _value_changed(old_army, new_army):
+                    await self.db.save_change_log(
+                        name,
+                        f"army_infantry: {_fmt_change_value(old_army)} → {_fmt_change_value(new_army)} (reason={army_reason})",
+                        "population",
+                    )
 
             # Предупреждение о стагнации населения
             cap = cap_total

@@ -71,7 +71,51 @@
         .modal-footer { display: flex; gap: 10px; padding: 20px 24px; border-top: 1px solid rgba(255,255,255,0.08); justify-content: flex-end; }
         .save-notice { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(76,175,80,0.95); color: #fff; padding: 10px 24px; border-radius: 30px; font-size: 0.9rem; font-weight: 600; z-index: 2000; box-shadow: 0 10px 30px -10px rgba(76,175,80,0.4); }
         .save-notice.hidden { display: none !important; }
-        @media (max-width: 640px) { .container { padding: 14px; } .modal-grid { grid-template-columns: 1fr; } .filter-row { flex-direction: column; align-items: stretch; } .section-header { flex-direction: column; align-items: flex-start; gap: 10px; } }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+        #users-table-wrap, #requests-table-wrap, #tops-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; margin-bottom: 16px; }
+        @media (max-width: 768px) {
+            .container { padding: 12px; }
+            .header { padding: 12px 14px; }
+            .logo { font-size: 1.2rem; }
+            .logo-icon { font-size: 1.5rem; }
+            .ptitle { font-size: 1.25rem; margin-bottom: 14px; }
+            .tabs { gap: 6px; padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
+            .tab-btn { padding: 10px 12px; font-size: 0.85rem; min-height: 44px; }
+            .card-section { padding: 14px; border-radius: 14px; }
+            .table-wrap, #users-table-wrap, #requests-table-wrap, #tops-table-wrap {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                width: 100%;
+                max-width: 100%;
+            }
+            .countries-table { width: max-content; min-width: 100%; font-size: 0.8rem; }
+            .countries-table th, .countries-table td { padding: 9px 10px; }
+            /* Второстепенные колонки стран на телефоне скрыты: остаются страна, население, бюджет, армия, статус, действия */
+            #tab-countries .countries-table th:nth-child(1),
+            #tab-countries .countries-table td:nth-child(1),
+            #tab-countries .countries-table th:nth-child(6),
+            #tab-countries .countries-table td:nth-child(6),
+            #tab-countries .countries-table th:nth-child(7),
+            #tab-countries .countries-table td:nth-child(7) { display: none; }
+            .btn, .btn-logout, .btn-close-modal { min-height: 44px; }
+            .btn-sm { padding: 8px 12px; font-size: 0.8rem; }
+            .btn-close-modal { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+            .filter-row input[type="text"], .filter-row select, .filter-row button { min-height: 44px; font-size: 16px; }
+            .filter-row input[type="text"] { min-width: 0; width: 100%; }
+            .modal-overlay { padding: 10px; }
+            .modal { max-width: 95vw; max-height: 90vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+            .modal-header, .modal-body, .modal-footer { padding: 14px; }
+            .modal-header h3 { font-size: 1.05rem; }
+            .modal-grid { gap: 12px; }
+            .modal-footer { flex-wrap: wrap; }
+            .modal-footer .btn { flex: 1 1 120px; min-height: 44px; }
+            .form-group { display: flex; flex-direction: column; gap: 6px; }
+            .form-group label { font-size: 0.8rem; color: #94a3b8; font-weight: 600; }
+            .form-group input, .form-group select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: rgba(15,23,42,0.6); color: #e2e8f0; font-size: 16px; }
+            .req-country-select { max-width: 100% !important; min-height: 44px; }
+        }
+        @media (max-width: 640px) { .container { padding: 10px; } .modal-grid { grid-template-columns: 1fr; } .filter-row { flex-direction: column; align-items: stretch; } .section-header { flex-direction: column; align-items: flex-start; gap: 10px; } }
     </style>
 </head>
 <body onload="initAdminPage()">
@@ -245,11 +289,12 @@
         function escapeHtml(str) { return String(str==null?'':str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
         var esc = escapeHtml;
         function showMsg(elId, text, type) { var el = document.getElementById(elId); if(!el) return; el.textContent = text; el.className = "msg " + (type||"error"); }
-        function setTokenCookie(token) { var d = new Date(); d.setTime(d.getTime()+7*24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
+        function setTokenCookie(token) { var d = new Date(); d.setTime(d.getTime()+24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
         async function api(path,method,body){
             var opts={ method:method, headers:{ "Content-Type":"application/json" }, credentials:"include" };
             if(body) opts.body=JSON.stringify(body);
             var resp=await fetch(APP_BASE+path,opts);
+            if(resp.status===401){ if(window.__warlordHandle401) window.__warlordHandle401(); throw new Error("Сессия истекла. Войдите снова."); }
             var data=await resp.json().catch(()=>({}));
             if(!resp.ok) throw new Error(data.detail||"Ошибка запроса");
             return data;

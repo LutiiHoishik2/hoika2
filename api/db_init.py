@@ -171,6 +171,11 @@ def init_db() -> None:
         if "owner_telegram_id" not in cols:
             cur.execute("ALTER TABLE countries ADD COLUMN owner_telegram_id INTEGER")
 
+        # Миграция top_tables: добираем order_type, если таблица была создана без него
+        top_cols = [r[1] for r in cur.execute("PRAGMA table_info(top_tables)").fetchall()]
+        if top_cols and "order_type" not in top_cols:
+            cur.execute("ALTER TABLE top_tables ADD COLUMN order_type TEXT DEFAULT 'desc'")
+
         # Миграция: дорисовать недостающие колонки countries (защита от устаревшей схемы БД после вайпа)
         expected_country_cols = {
             "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
