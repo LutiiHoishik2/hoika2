@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import datetime, timezone
 from typing import Optional
 
 from telethon import TelegramClient, events
@@ -86,7 +87,7 @@ class WarLordUserbot:
             if thread_id and thread_id in USERBOT_TOPICS:
                 text = event.message.message or ""
                 if text.strip():
-                    from bot.db import save_pending_news
+                    from bot.db import save_pending_news, set_import_state
                     save_pending_news(
                         country_name=None,
                         content=text,
@@ -94,6 +95,17 @@ class WarLordUserbot:
                         chat_id=TARGET_CHAT_ID,
                         thread_id=thread_id,
                     )
+                    msg_date = getattr(event.message, "date", None)
+                    iso_date = None
+                    if msg_date is not None:
+                        try:
+                            iso_date = msg_date.astimezone(timezone.utc).isoformat(timespec="seconds")
+                        except Exception:
+                            iso_date = str(msg_date)
+                    try:
+                        set_import_state(thread_id, int(event.message.id), iso_date)
+                    except Exception:
+                        logger.debug("Userbot: не удалось обновить import_state для темы %s", thread_id)
                     logger.info(
                         "Userbot: сохранено новое сообщение из темы '%s' (msg %s)",
                         USERBOT_TOPICS[thread_id],
@@ -102,62 +114,141 @@ class WarLordUserbot:
 
         await self.client.run_until_disconnected()
 
-    async def _import_topic_history(self, topic_id: int, topic_name: str) -> None:
-        """Импортирует историю сообщений из указанной темы."""
-        if self.client is None:
-            return
+    async def _import_topic_history(
+        self,
+        topic_id: int,
+        topic_name: str,
+        *,
+        reset: bool = False,
+    ) -> dict[str, int | str]:
+        """Импортирует только новые сообщения темы (инкрементально).
 
-        logger.info("Userbot: импорт истории темы '%s' (topic_id=%s)...", topic_name, topic_id)
-        imported = 0
-        skipped = 0
+        Прогресс хранится в import_state.last_message_id. Обычный запуск
+        продолжает с последнего обработанного message_id; reset=True
+        сбрасывает прогресс (только после явного подтверждения админа).
+        """
+        stats: dict[str, int | str] = {
+            "topic_id": topic_id,
+            "topic_name": topic_name,
+            "imported": 0,
+            "new": 0,
+            "skipped": 0,
+            "duplicates": 0,
+            "last_message_id": 0,
+        }
+        if self.client is None:
+            return stats
+
+        from bot.db import (
+            get_import_state,
+            reset_import_state,
+            save_pending_news_ex,
+            set_import_state,
+        )
+
+        if reset:
+            reset_import_state(topic_id)
+        state = get_import_state(topic_id)
+        last_id = int(state.get("last_message_id") or 0)
+        last_date = state.get("last_message_date")
+        stats["last_message_id"] = last_id
+
+        logger.info(
+            "Userbot: импорт истории темы '%s' (topic_id=%s, after_id=%s)...",
+            topic_name,
+            topic_id,
+            last_id,
+        )
+        new_count = 0
+        duplicate_count = 0
+        skipped_before_wipe = 0
+        seen_max_id = last_id
+        seen_max_date = last_date
+        processed_since_flush = 0
 
         # Дата вайпа — сообщения старше неё не импортируются
         wiper_date = None
         try:
             from bot.config import WIPE_DATE
-            from datetime import datetime, timezone
             wiper_date = datetime.fromisoformat(WIPE_DATE).replace(tzinfo=timezone.utc)
         except Exception:
             pass
 
+        def flush_state() -> None:
+            nonlocal processed_since_flush
+            if seen_max_id > last_id:
+                set_import_state(topic_id, seen_max_id, seen_max_date)
+                processed_since_flush = 0
+
         try:
             entity = await self.client.get_entity(TARGET_CHAT_ID)
 
+            # min_id + reverse: только сообщения новее last_id, от старых к новым,
+            # чтобы прогресс можно было безопасно фиксировать по ходу импорта.
             async for message in self.client.iter_messages(
                 entity,
                 reply_to=topic_id,  # фильтр по теме
+                min_id=last_id,
+                reverse=True,
             ):
+                msg_id = int(getattr(message, "id", 0) or 0)
+                if msg_id <= last_id:
+                    continue
                 text = message.message or ""
-                if not text.strip():
-                    continue
+                msg_date = getattr(message, "date", None)
 
-                # Пропускаем сообщения до даты вайпа
-                if wiper_date and message.date < wiper_date:
-                    skipped += 1
-                    continue
+                if text.strip():
+                    if wiper_date and msg_date is not None and msg_date < wiper_date:
+                        skipped_before_wipe += 1
+                    else:
+                        _, created = save_pending_news_ex(
+                            country_name=None,
+                            content=text,
+                            message_id=msg_id,
+                            chat_id=TARGET_CHAT_ID,
+                            thread_id=topic_id,
+                        )
+                        if created:
+                            new_count += 1
+                        else:
+                            duplicate_count += 1
 
-                from bot.db import save_pending_news
-                save_pending_news(
-                    country_name=None,
-                    content=text,
-                    message_id=message.id,
-                    chat_id=TARGET_CHAT_ID,
-                    thread_id=topic_id,
-                )
-                imported += 1
-
-                if imported % 50 == 0:
-                    logger.info("Userbot: импортировано %s сообщений из темы '%s'...", imported, topic_name)
-
+                # Сообщение обработано (сохранено/уже есть/до вайпа/пустое) — двигаем прогресс
+                if msg_id > seen_max_id:
+                    seen_max_id = msg_id
+                    if msg_date is not None:
+                        try:
+                            seen_max_date = msg_date.astimezone(timezone.utc).isoformat(timespec="seconds")
+                        except Exception:
+                            seen_max_date = str(msg_date)
+                processed_since_flush += 1
+                if processed_since_flush >= 25:
+                    flush_state()
         except Exception as e:  # noqa: BLE001
             logger.exception("Userbot: ошибка импорта истории темы %s: %s", topic_name, e)
+        finally:
+            try:
+                flush_state()
+            except Exception as e:  # noqa: BLE001
+                logger.exception("Userbot: не удалось сохранить import_state темы %s: %s", topic_name, e)
 
+        stats.update({
+            "imported": new_count,
+            "new": new_count,
+            "skipped": skipped_before_wipe,
+            "duplicates": duplicate_count,
+            "last_message_id": seen_max_id,
+        })
         logger.info(
-            "Userbot: импорт темы '%s' завершён, импортировано: %s, пропущено (до вайпа): %s",
+            "Userbot: импорт темы '%s' завершён: новых: %s, пропущено (уже есть): %s, "
+            "до вайпа: %s, last_id: %s",
             topic_name,
-            imported,
-            skipped,
+            new_count,
+            duplicate_count,
+            skipped_before_wipe,
+            seen_max_id,
         )
+        return stats
 
     async def stop(self) -> None:
         if self.client:

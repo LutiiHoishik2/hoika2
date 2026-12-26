@@ -108,6 +108,13 @@ def init_db() -> None:
             UNIQUE(topic_id, message_id)
         );
 
+        CREATE TABLE IF NOT EXISTS import_state (
+            topic_id INTEGER PRIMARY KEY,
+            last_message_id INTEGER NOT NULL DEFAULT 0,
+            last_message_date TEXT,
+            updated_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS token_usage (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             model TEXT NOT NULL,
@@ -361,15 +368,16 @@ def safe_get(row: sqlite3.Row | None, key: str, default: Any = None) -> Any:
 # Pending news (модерация новостей из темы)
 # =====================================================================
 
-def save_pending_news(
+def save_pending_news_ex(
     country_name: str | None,
     content: str,
     message_id: int | None = None,
     chat_id: int | None = None,
     thread_id: int | None = None,
-) -> int:
-    """Сохранить необработанную новость в pending_news. Вернуть ID записи.
-    Дубликаты с тем же (chat_id, thread_id, message_id) не создаются."""
+) -> tuple[int, bool]:
+    """Сохранить новость в pending_news.
+    Возвращает (id, created): created=False, если запись с тем же
+    (chat_id, thread_id, message_id) уже существует."""
     conn = _connect()
     try:
         if message_id is not None and thread_id is not None:
@@ -381,7 +389,7 @@ def save_pending_news(
                 (message_id, thread_id, chat_id),
             ).fetchone()
             if existing:
-                return int(existing["id"])
+                return int(existing["id"]), False
         cur = conn.execute(
             """INSERT INTO pending_news
                (country_name, content, message_id, chat_id, thread_id, created_at, processed)
@@ -389,7 +397,95 @@ def save_pending_news(
             (country_name, content, message_id, chat_id, thread_id, _now_iso()),
         )
         conn.commit()
-        return cur.lastrowid
+        return int(cur.lastrowid), True
+    finally:
+        conn.close()
+
+
+def save_pending_news(
+    country_name: str | None,
+    content: str,
+    message_id: int | None = None,
+    chat_id: int | None = None,
+    thread_id: int | None = None,
+) -> int:
+    """Сохранить необработанную новость в pending_news. Вернуть ID записи.
+    Дубликаты с тем же (chat_id, thread_id, message_id) не создаются."""
+    return save_pending_news_ex(
+        country_name=country_name,
+        content=content,
+        message_id=message_id,
+        chat_id=chat_id,
+        thread_id=thread_id,
+    )[0]
+
+
+def get_import_state(topic_id: int) -> dict[str, Any]:
+    """Вернуть последний импортированный message_id/дату для темы."""
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT last_message_id, last_message_date FROM import_state WHERE topic_id = ?",
+            (topic_id,),
+        ).fetchone()
+        if not row:
+            return {"last_message_id": 0, "last_message_date": None}
+        return {
+            "last_message_id": int(row["last_message_id"] or 0),
+            "last_message_date": row["last_message_date"],
+        }
+    finally:
+        conn.close()
+
+
+def set_import_state(
+    topic_id: int,
+    last_message_id: int,
+    last_message_date: str | None = None,
+) -> None:
+    """Сохранить прогресс импорта темы (message_id не уменьшается)."""
+    if not topic_id:
+        return
+    conn = _connect()
+    try:
+        now = _now_iso()
+        row = conn.execute(
+            "SELECT last_message_id, last_message_date FROM import_state WHERE topic_id = ?",
+            (topic_id,),
+        ).fetchone()
+        new_id = int(last_message_id or 0)
+        if row is None:
+            conn.execute(
+                """INSERT INTO import_state
+                   (topic_id, last_message_id, last_message_date, updated_at)
+                   VALUES (?, ?, ?, ?)""",
+                (topic_id, new_id, last_message_date, now),
+            )
+        else:
+            cur_id = int(row["last_message_id"] or 0)
+            final_id = max(cur_id, new_id)
+            final_date = last_message_date if new_id >= cur_id and last_message_date else row["last_message_date"]
+            conn.execute(
+                """UPDATE import_state
+                   SET last_message_id = ?, last_message_date = ?, updated_at = ?
+                   WHERE topic_id = ?""",
+                (final_id, final_date, now, topic_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def reset_import_state(topic_id: int | None = None) -> int:
+    """Сбросить прогресс импорта (всех тем или одной). Вернуть число удалённых строк."""
+    conn = _connect()
+    try:
+        if topic_id is None:
+            cur = conn.execute("DELETE FROM import_state")
+        else:
+            cur = conn.execute("DELETE FROM import_state WHERE topic_id = ?", (topic_id,))
+        conn.commit()
+        return cur.rowcount
     finally:
         conn.close()
 

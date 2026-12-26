@@ -148,7 +148,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
          InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
         [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests"),
          InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
-        [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history"),
+        [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history_confirm"),
          InlineKeyboardButton(text="🃏 Выложить все карточки", callback_data="admin:publish_cards")],
         [InlineKeyboardButton(text="🃏 Выложить карточки группировок", callback_data="admin:publish_faction_cards"),
          InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
@@ -430,6 +430,35 @@ async def admin_publish_faction_cards(cb: CallbackQuery) -> None:
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 
+@router.callback_query(F.data == "admin:reimport_history_confirm")
+async def admin_reimport_history_confirm(cb: CallbackQuery) -> None:
+    """Подтверждение перед сбросом last_id и переимпортом с даты вайпа."""
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.")
+        return
+    text = (
+        "<b>⚠️ Переимпорт истории после вайпа</b>\n\n"
+        "Будут очищены <code>topic_queue</code>, <code>pending_news</code> и сброшен "
+        "<code>last_message_id</code> для всех тем.\n"
+        f"История будет импортирована заново только с даты вайпа: <b>{WIPE_DATE}</b>.\n\n"
+        "Подтвердите действие:"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(
+                text=f"✅ Подтвердить переимпорт с {WIPE_DATE}",
+                callback_data="admin:reimport_history",
+            )],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="admin:close")],
+        ]
+    )
+    try:
+        await cb.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await cb.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    await cb.answer()
+
+
 @router.callback_query(F.data == "admin:reimport_history")
 async def admin_reimport_history(cb: CallbackQuery) -> None:
     """Кнопка админ-панели: переимпорт истории с даты вайпа (15 декабря)."""
@@ -443,6 +472,9 @@ async def admin_reimport_history(cb: CallbackQuery) -> None:
             "<b>✅ Переимпорт истории завершён</b>\n\n"
             f"<b>Очищено topic_queue:</b> {result.get('cleared_queue', 0)}\n"
             f"<b>Очищено pending_news:</b> {result.get('cleared_pending', 0)}\n"
+            f"<b>Новых:</b> {result.get('imported', 0)}\n"
+            f"<b>Пропущено (уже есть):</b> {result.get('duplicates', 0)}\n"
+            f"<b>Пропущено до вайпа:</b> {result.get('skipped', 0)}\n"
             f"<b>В pending_news после импорта:</b> {result.get('pending_after_import', result.get('pending_news', 'н/д'))}\n\n"
             f"<i>Дата вайпа: {WIPE_DATE}</i>\n"
             "Сообщения до этой даты не импортируются."

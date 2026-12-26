@@ -138,6 +138,14 @@ class CountryDB:
                 );
             """)
             await conn.execute("""
+                CREATE TABLE IF NOT EXISTS import_state (
+                    topic_id INTEGER PRIMARY KEY,
+                    last_message_id INTEGER NOT NULL DEFAULT 0,
+                    last_message_date TEXT,
+                    updated_at TEXT NOT NULL
+                );
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS token_usage (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     model TEXT NOT NULL,

@@ -47,6 +47,7 @@ from .db import (
     get_active_countries,
     clear_topic_queue,
     clear_pending_news,
+    reset_import_state,
     _now_iso,
 )
 from .news import process_pending_news, _parse_json_safe, _find_countries_in_text
@@ -1319,17 +1320,20 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
 
 
 async def reimport_history_after_wipe() -> dict[str, int | str]:
-    """Очищает topic_queue и pending_news, затем переимпортирует историю тем
-    только с даты вайпа (WIPE_DATE). Возвращает статистику импорта."""
+    """Сбрасывает прогресс импорта (last_message_id) и переимпортирует историю
+    тем только с даты вайпа (WIPE_DATE). Вызывается только после явного
+    подтверждения администратора."""
     from .db import count_topic_queue, count_pending_news
 
-    # Очищаем старые записи (до вайпа)
+    # Очищаем старые записи (до вайпа) и сбрасываем прогресс импорта
     cleared_queue = clear_topic_queue()
     cleared_pending = clear_pending_news()
+    cleared_state = reset_import_state()
     log.info(
-        "Переимпорт после вайпа: очищено topic_queue=%s, pending_news=%s",
+        "Переимпорт после вайпа: очищено topic_queue=%s, pending_news=%s, import_state=%s",
         cleared_queue,
         cleared_pending,
+        cleared_state,
     )
 
     # Запускаем импорт через userbot (он уже фильтрует по WIPE_DATE)
@@ -1340,30 +1344,49 @@ async def reimport_history_after_wipe() -> dict[str, int | str]:
             "success": False,
             "pending_after_import": pending_count,
             "imported": 0,
+            "duplicates": 0,
             "skipped": 0,
+            "cleared_queue": cleared_queue,
+            "cleared_pending": cleared_pending,
+            "cleared_state": cleared_state,
             "reason": "userbot not configured",
         }
 
     # Импортируем историю для каждой темы
     total_imported = 0
+    total_duplicates = 0
     total_skipped = 0
     for topic_id, topic_name in USERBOT_TOPICS.items():
         if not topic_id:
             continue
         try:
-            await userbot._import_topic_history(topic_id, topic_name)
+            stats = await userbot._import_topic_history(topic_id, topic_name)
+            total_imported += int(stats.get("imported", 0) or 0)
+            total_duplicates += int(stats.get("duplicates", 0) or 0)
+            total_skipped += int(stats.get("skipped", 0) or 0)
         except Exception as e:  # noqa: BLE001
             log.exception("Ошибка переимпорта темы %s: %s", topic_name, e)
 
     # Считаем, сколько всего в pending_news после импорта
     pending_count = count_pending_news()
-    log.info("Переимпорт после вайпа завершён: pending_news=%s", pending_count)
+    log.info(
+        "Переимпорт после вайпа завершён: новых=%s, пропущено (уже есть)=%s, "
+        "до вайпа=%s, pending_news=%s",
+        total_imported,
+        total_duplicates,
+        total_skipped,
+        pending_count,
+    )
 
     return {
         "success": True,
         "pending_after_import": pending_count,
         "imported": total_imported,
+        "duplicates": total_duplicates,
         "skipped": total_skipped,
+        "cleared_queue": cleared_queue,
+        "cleared_pending": cleared_pending,
+        "cleared_state": cleared_state,
         "reason": None,
     }
 

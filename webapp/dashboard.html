@@ -259,6 +259,12 @@
             font-size: 0.75rem;
         }
         .tops-table tr:hover { background: rgba(255,255,255,0.02); }
+        .table-wrap {
+            width: 100%;
+            max-width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
         .top-rank {
             font-weight: 800;
             color: #fbbf24;
@@ -280,6 +286,16 @@
             height:1px;
             background: linear-gradient(90deg,transparent,rgba(255,255,255,0.05),transparent);
             margin-bottom:14px;
+        }
+        @media (max-width: 768px) {
+            .top-card { padding: 14px; }
+            .ptitle { font-size: 1.35rem; }
+            .tabs { -webkit-overflow-scrolling: touch; }
+            .table-wrap {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            .table-wrap .tops-table { min-width: 640px; }
         }
         @media (max-width: 480px) {
             .container { padding: 14px; }
@@ -459,11 +475,11 @@
             try {
                 var data=await api("/api/countries","GET");
                 var countries=data.countries||[];
-                var html='<table class="tops-table"><thead><tr><th>#</th><th>Флаг</th><th>Страна</th><th>Население</th><th>Бюджет</th><th>Армия</th><th>Статус</th></tr></thead><tbody>';
+                var html='<div class="table-wrap"><table class="tops-table"><thead><tr><th>#</th><th>Флаг</th><th>Страна</th><th>Население</th><th>Бюджет</th><th>Армия</th><th>Статус</th></tr></thead><tbody>';
                 countries.forEach(function(c,i){
                     html+='<tr><td class="top-rank">'+(i+1)+'</td><td>'+(c.flag_file_id?'🏁':'🏳️')+'</td><td><strong>'+esc(c.name)+'</strong></td><td>'+(c.population||0).toLocaleString()+'</td><td>'+(c.budget||0).toLocaleString()+' ₽</td><td>'+(c.army_infantry||0).toLocaleString()+'</td><td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:0.75rem;color:#4ade80">'+c.status+'</span></td></tr>';
                 });
-                html+='</tbody></table>';
+                html+='</tbody></table></div>';
                 document.getElementById('all-countries-list').innerHTML=html;
             } catch(err){
                 console.error('Ошибка загрузки стран:',err);
@@ -473,12 +489,12 @@
         async function loadTops(){
             try {
                 var tops=await api("/api/tops","GET");
-                var html='<table class="tops-table"><thead><tr><th>#</th><th>Топ</th><th>1-е место</th><th>2-е место</th><th>3-е место</th></tr></thead><tbody>';
+                var html='<div class="table-wrap"><table class="tops-table"><thead><tr><th>#</th><th>Топ</th><th>1-е место</th><th>2-е место</th><th>3-е место</th></tr></thead><tbody>';
                 tops.forEach(function(top,i){
                     var items=top.items||[];
                     html+='<tr><td class="top-rank">'+(i+1)+'</td><td><strong>'+esc(top.name)+'</strong></td><td>'+(items[0]?esc(items[0].name||items[0].country_name):'—')+'</td><td>'+(items[1]?esc(items[1].name||items[1].country_name):'—')+'</td><td>'+(items[2]?esc(items[2].name||items[2].country_name):'—')+'</td></tr>';
                 });
-                html+='</tbody></table>';
+                html+='</tbody></table></div>';
                 document.getElementById('tops-list').innerHTML=html;
             } catch(err){
                 console.error('Ошибка загрузки топов:',err);
