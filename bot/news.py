@@ -9,6 +9,7 @@ LLM извлекает событие, Python применяет изменен�
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -33,6 +34,9 @@ from .config import (
     CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN,
     CLOUDFLARE_MODEL,
+    GROQ_API_KEY,
+    GROQ_BASE_URL,
+    GROQ_MODEL,
     ADMIN_ID,
     log,
 )
@@ -473,6 +477,52 @@ async def _llm_complete_cloudflare(messages: list[dict[str, str]], max_tokens: i
     raise RuntimeError("пустой ответ")
 
 
+async def _llm_complete_groq(messages: list[dict[str, str]], max_tokens: int) -> str:
+    """Запрос к Groq (OpenAI-совместимый /chat/completions, резервный провайдер)."""
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": GROQ_MODEL,
+        "messages": messages,
+        "temperature": 0.1,
+        "max_tokens": max_tokens,
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"{GROQ_BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            data = await resp.json()
+            return data["choices"][0]["message"]["content"]
+
+
+_TIMEOUT_ERRORS = (TimeoutError, asyncio.TimeoutError)
+
+
+async def _llm_complete_with_timeout_retry(
+    name: str,
+    complete: Any,
+    messages: list[dict[str, str]],
+    max_tokens: int,
+) -> str:
+    """1 повтор при TimeoutError провайдера; при повторном таймауте — пробрасываем."""
+    for attempt in range(2):
+        try:
+            return await complete(messages, max_tokens)
+        except _TIMEOUT_ERRORS:
+            if attempt == 0:
+                log.warning("LLM-провайдер %s: TimeoutError — повтор 1/1", name)
+                continue
+            raise
+    raise RuntimeError("timeout retry exhausted")
+
+
 # ---------------------------------------------------------------------------
 # Краткий пересказ последних новостей страны для карточки
 # ---------------------------------------------------------------------------
@@ -605,7 +655,8 @@ async def summarize_country_news(country_name: str) -> str:
 
 async def extract_event_from_news(text: str) -> dict[str, Any]:
     """Отправляет текст новости в LLM и возвращает извлечённое событие (dict).
-    Провайдеры перебираются по очереди (DeepSeek, затем Cloudflare Workers AI).
+    Провайдеры перебираются по очереди: DeepSeek → Groq (если задан) → Cloudflare.
+    При TimeoutError провайдера — 1 повтор, затем переход к следующему.
     При сбое всех провайдеров возвращает other — вызывающий код применит fallback."""
     global _llm_fail_count, _llm_skip_until
 
@@ -615,6 +666,8 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
     providers: list[tuple[str, Any]] = []
     if DEEPSEEK_API_KEY:
         providers.append(("deepseek", _llm_complete_deepseek))
+    if GROQ_API_KEY:
+        providers.append(("groq", _llm_complete_groq))
     if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
         providers.append(("cloudflare", _llm_complete_cloudflare))
     if not providers:
@@ -630,18 +683,20 @@ async def extract_event_from_news(text: str) -> dict[str, Any]:
         if time.monotonic() < _provider_down_until.get(name, 0.0):
             continue
         try:
-            raw = (await complete(messages, 500)).strip()
-        except (TimeoutError, aiohttp.ClientError) as e:
+            raw = (
+                await _llm_complete_with_timeout_retry(name, complete, messages, 500)
+            ).strip()
+        except (TimeoutError, asyncio.TimeoutError, aiohttp.ClientError) as e:
             _provider_down_until[name] = time.monotonic() + _PROVIDER_RETRY_SECONDS
             reason = f"{name}:{type(e).__name__}"
             errors.append(reason)
-            log.info("LLM-провайдер %s недоступен (%s)", name, type(e).__name__)
+            log.warning("LLM-провайдер %s недоступен (%s)", name, type(e).__name__)
             continue
         except Exception as e:
             _provider_down_until[name] = time.monotonic() + _PROVIDER_RETRY_SECONDS
             reason = f"{name}:{e}"
             errors.append(reason)
-            log.info("LLM-провайдер %s недоступен (%s)", name, e)
+            log.warning("LLM-провайдер %s недоступен (%s)", name, e)
             continue
 
         # Убираем возможные markdown-обёртки

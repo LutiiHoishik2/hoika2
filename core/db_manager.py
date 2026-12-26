@@ -170,6 +170,25 @@ class CountryDB:
                 "ALTER TABLE countries ADD COLUMN pop_accumulator REAL DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN created_at TEXT",
                 "ALTER TABLE countries ADD COLUMN updated_at TEXT",
+                # Экономика/население/технологии: старые БД могли не иметь этих колонок
+                "ALTER TABLE countries ADD COLUMN tech_stock INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN num_factories INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN num_military_factories INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN num_ports INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN num_schools INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN num_trade_deals INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN light_tech INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN heavy_tech INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN r_sm INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN r_md INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN r_hi INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN r_vh INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN negative_budget_days INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN afk_budget_start INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN afk_income_daily INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN build_slots_used INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN np_slots_used INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN res_slots_used INTEGER DEFAULT 0",
                 "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
             ):
                 try:
@@ -177,6 +196,23 @@ class CountryDB:
                     await conn.commit()
                 except Exception:
                     pass  # Колонка уже существует
+
+            # tech_stock — сумма технологий/вооружения; заполняем для старых стран
+            await conn.execute(
+                """
+                UPDATE countries SET tech_stock =
+                    COALESCE(light_tech, 0) + COALESCE(heavy_tech, 0)
+                    + COALESCE(r_sm, 0) + COALESCE(r_md, 0)
+                    + COALESCE(r_hi, 0) + COALESCE(r_vh, 0)
+                WHERE COALESCE(tech_stock, 0) = 0
+                  AND (
+                    COALESCE(light_tech, 0) + COALESCE(heavy_tech, 0)
+                    + COALESCE(r_sm, 0) + COALESCE(r_md, 0)
+                    + COALESCE(r_hi, 0) + COALESCE(r_vh, 0)
+                  ) > 0
+                """
+            )
+            await conn.commit()
 
             now = self._now_iso()
             await conn.execute(

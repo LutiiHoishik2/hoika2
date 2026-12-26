@@ -39,6 +39,23 @@ _NEWS_MAX_BATCHES_PER_TICK = 5
 _NEWS_MIN_SLEEP_SECONDS = 2
 
 
+def _value_changed(old, new) -> bool:
+    try:
+        return abs(float(old or 0) - float(new or 0)) > 1e-9
+    except (TypeError, ValueError):
+        return str(old) != str(new)
+
+
+def _fmt_change_value(value) -> str:
+    try:
+        num = float(value)
+        if num.is_integer():
+            return str(int(num))
+        return f"{num:.4f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return str(value)
+
+
 class Scheduler:
     def __init__(self, bot) -> None:
         self.bot = bot
@@ -144,6 +161,21 @@ class Scheduler:
             name = row["name"] or "?"
 
             data = dict(row)
+            old_state = {
+                "budget": row.get("budget") if row.get("budget") is not None else 0,
+                "income_daily": row.get("income_daily") if row.get("income_daily") is not None else 0,
+                "expenses_daily": row.get("expenses_daily") if row.get("expenses_daily") is not None else 0,
+                "income_accumulator": row.get("income_accumulator") if row.get("income_accumulator") is not None else 0.0,
+                "expense_accumulator": row.get("expense_accumulator") if row.get("expense_accumulator") is not None else 0.0,
+                "negative_budget_days": row.get("negative_budget_days") if row.get("negative_budget_days") is not None else 0,
+                "population": row.get("population") if row.get("population") is not None else 0,
+                "population_capacity": row.get("population_capacity") if row.get("population_capacity") is not None else 0,
+                "pop_accumulator": row.get("pop_accumulator") if row.get("pop_accumulator") is not None else 0.0,
+                "army_infantry": row.get("army_infantry") if row.get("army_infantry") is not None else 0,
+                "army_accumulator": row.get("army_accumulator") if row.get("army_accumulator") is not None else 0.0,
+                "mob_accumulator": row.get("mob_accumulator") if row.get("mob_accumulator") is not None else 0.0,
+                "stability": row.get("stability") if row.get("stability") is not None else 70,
+            }
             # Алиасы полей, которые ожидают формулы ядра (soldiers/support_*)
             data["soldiers"] = data.get("army_infantry", 0) or 0
             data["support_war"] = data.get("war_support", 50)
@@ -237,6 +269,41 @@ class Scheduler:
             # Сохраняем в БД
             await self.db.save_country(cid, data)
             updated += 1
+
+            # Логируем каждое изменённое формулами поле с причиной economy/population
+            for field in (
+                "budget",
+                "income_daily",
+                "expenses_daily",
+                "income_accumulator",
+                "expense_accumulator",
+                "negative_budget_days",
+            ):
+                old_val = old_state[field]
+                new_val = data.get(field, 0)
+                if _value_changed(old_val, new_val):
+                    await self.db.save_change_log(
+                        name,
+                        f"{field}: {_fmt_change_value(old_val)} → {_fmt_change_value(new_val)} (reason=economy)",
+                        "economy",
+                    )
+            for field in (
+                "population",
+                "population_capacity",
+                "pop_accumulator",
+                "army_infantry",
+                "army_accumulator",
+                "mob_accumulator",
+                "stability",
+            ):
+                old_val = old_state[field]
+                new_val = data.get(field, 0)
+                if _value_changed(old_val, new_val):
+                    await self.db.save_change_log(
+                        name,
+                        f"{field}: {_fmt_change_value(old_val)} → {_fmt_change_value(new_val)} (reason=population)",
+                        "population",
+                    )
 
             # Предупреждение о стагнации населения
             cap = cap_total

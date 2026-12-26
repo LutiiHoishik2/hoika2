@@ -80,6 +80,11 @@ CLOUDFLARE_API_TOKEN: str = os.getenv("CLOUDFLARE_API_TOKEN", "")
 CLOUDFLARE_MODEL: str = os.getenv(
     "CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 )
+# Резервный LLM-провайдер (Groq) — используется при сбоях/таймаутах DeepSeek
+GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL_FAST: str = os.getenv("GROQ_MODEL_FAST", "llama-3.1-8b-instant")
 # Экономия токенов: лимиты на ответ (в токенах)
 LLM_MAX_TOKENS_FAST: int = int(os.getenv("LLM_MAX_TOKENS_FAST", "300"))
 LLM_MAX_TOKENS_NEWS: int = int(os.getenv("LLM_MAX_TOKENS_NEWS", "200"))

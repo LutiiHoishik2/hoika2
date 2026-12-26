@@ -200,6 +200,27 @@ def init_db() -> None:
             "ruler_user_id": "INTEGER",
             "army_accumulator": "REAL DEFAULT 0",
             "mob_accumulator": "REAL DEFAULT 0",
+            "income_accumulator": "REAL DEFAULT 0",
+            "expense_accumulator": "REAL DEFAULT 0",
+            "pop_accumulator": "REAL DEFAULT 0",
+            "tech_stock": "INTEGER DEFAULT 0",
+            "num_factories": "INTEGER DEFAULT 0",
+            "num_military_factories": "INTEGER DEFAULT 0",
+            "num_ports": "INTEGER DEFAULT 0",
+            "num_schools": "INTEGER DEFAULT 0",
+            "num_trade_deals": "INTEGER DEFAULT 0",
+            "light_tech": "INTEGER DEFAULT 0",
+            "heavy_tech": "INTEGER DEFAULT 0",
+            "r_sm": "INTEGER DEFAULT 0",
+            "r_md": "INTEGER DEFAULT 0",
+            "r_hi": "INTEGER DEFAULT 0",
+            "r_vh": "INTEGER DEFAULT 0",
+            "negative_budget_days": "INTEGER DEFAULT 0",
+            "afk_budget_start": "INTEGER DEFAULT 0",
+            "afk_income_daily": "INTEGER DEFAULT 0",
+            "build_slots_used": "INTEGER DEFAULT 0",
+            "np_slots_used": "INTEGER DEFAULT 0",
+            "res_slots_used": "INTEGER DEFAULT 0",
             "created_at": "TEXT",
             "updated_at": "TEXT",
         }
@@ -210,6 +231,21 @@ def init_db() -> None:
                     cur.execute(f"ALTER TABLE countries ADD COLUMN {col} {ddl}")
                 except sqlite3.OperationalError:
                     pass
+
+        cur.execute(
+            """
+            UPDATE countries SET tech_stock =
+                COALESCE(light_tech, 0) + COALESCE(heavy_tech, 0)
+                + COALESCE(r_sm, 0) + COALESCE(r_md, 0)
+                + COALESCE(r_hi, 0) + COALESCE(r_vh, 0)
+            WHERE COALESCE(tech_stock, 0) = 0
+              AND (
+                COALESCE(light_tech, 0) + COALESCE(heavy_tech, 0)
+                + COALESCE(r_sm, 0) + COALESCE(r_md, 0)
+                + COALESCE(r_hi, 0) + COALESCE(r_vh, 0)
+              ) > 0
+            """
+        )
 
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         cur.execute(
