@@ -9,7 +9,7 @@ import aiosqlite
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional
 
-from .military import clamp_army
+from .military import clamp_army, mobilization_limit_percent
 
 
 class CountryDB:
@@ -232,6 +232,59 @@ class CountryDB:
                 """
             )
             await conn.commit()
+
+            # Разовая починка: вернуть стартовую армию (50), урезанную прежним
+            # багом percent_mob. Признак: армия < 50, не выше мобилизационного
+            # лимита и в changes_log есть запись army_clamp по этой стране.
+            try:
+                async with conn.execute(
+                    "SELECT name, population, army_infantry, war_support, happiness "
+                    "FROM countries "
+                    "WHERE COALESCE(army_infantry, 0) > 0 AND COALESCE(army_infantry, 0) < 50"
+                ) as cur:
+                    suspects = await cur.fetchall()
+                restored_count = 0
+                for row in suspects:
+                    country_name = row["name"]
+                    population = max(0, int(row["population"] or 0))
+                    army = int(row["army_infantry"] or 0)
+                    target = min(50, max(0, population - 1))
+                    if target <= army:
+                        continue
+                    percent_mob = mobilization_limit_percent(
+                        row["war_support"], row["happiness"]
+                    )
+                    if percent_mob <= 0 or army > int(population * percent_mob):
+                        continue
+                    async with conn.execute(
+                        "SELECT 1 FROM changes_log "
+                        "WHERE country_name = ? AND content LIKE '%army_infantry:%' "
+                        "AND content LIKE '%reason=army_clamp%' LIMIT 1",
+                        (country_name,),
+                    ) as cur_log:
+                        clamp_logged = await cur_log.fetchone()
+                    if not clamp_logged:
+                        continue
+                    now_iso = self._now_iso()
+                    await conn.execute(
+                        "UPDATE countries SET army_infantry = ?, updated_at = ? WHERE name = ?",
+                        (target, now_iso, country_name),
+                    )
+                    await conn.execute(
+                        "INSERT INTO changes_log (country_name, content, event_type, created_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (
+                            country_name,
+                            f"army_infantry: {army} → {target} (reason=army_restore)",
+                            "population",
+                            now_iso,
+                        ),
+                    )
+                    restored_count += 1
+                if restored_count:
+                    await conn.commit()
+            except Exception:
+                pass  # старая схема changes_log / нет данных — починку пропускаем
 
             now = self._now_iso()
             await conn.execute(
