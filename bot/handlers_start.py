@@ -229,6 +229,8 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
             )
             return
 
+        from .news import summarize_country_news
+
         published = 0
         errors = 0
         for c in countries:
@@ -237,7 +239,8 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
             if not name:
                 continue
             try:
-                card_text = build_country_card(c)
+                summary = await summarize_country_news(name)
+                card_text = build_country_card(c, summary=summary)
                 card = get_card_message(name)
                 updated = False
                 if card:

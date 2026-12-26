@@ -9,6 +9,7 @@ LLM извлекает событие, Python применяет изменен�
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -28,6 +29,7 @@ from .config import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
+    DEEPSEEK_MODEL_FAST,
     CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN,
     CLOUDFLARE_MODEL,
@@ -37,8 +39,10 @@ from .config import (
 from .db import (
     save_pending_news,
     get_pending_news,
+    get_recent_country_news,
     mark_news_processed,
     save_change_log,
+    save_token_usage,
     get_country_by_name,
     update_country_field_by_id,
     get_country_by_id,
@@ -467,6 +471,136 @@ async def _llm_complete_cloudflare(messages: list[dict[str, str]], max_tokens: i
             if isinstance(content, str) and content.strip():
                 return content
     raise RuntimeError("пустой ответ")
+
+
+# ---------------------------------------------------------------------------
+# Краткий пересказ последних новостей страны для карточки
+# ---------------------------------------------------------------------------
+
+_SUMMARY_CACHE_TTL_SECONDS = 3600
+_SUMMARY_MAX_NEWS = 5
+_SUMMARY_MAX_TOKENS = 140
+_summary_cache: dict[str, tuple[float, str]] = {}
+
+
+def _summary_cache_key(country_name: str, texts: list[str]) -> str:
+    raw = country_name + "\n" + "\n".join(texts)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _summary_cache_get(key: str) -> str | None:
+    entry = _summary_cache.get(key)
+    if not entry:
+        return None
+    ts, value = entry
+    if time.time() - ts > _SUMMARY_CACHE_TTL_SECONDS:
+        _summary_cache.pop(key, None)
+        return None
+    return value
+
+
+async def _llm_complete_summary(
+    messages: list[dict[str, str]],
+) -> tuple[str, int, int]:
+    """Короткий запрос к FAST-модели с отключённым reasoning для пересказа новостей."""
+    if not DEEPSEEK_API_KEY:
+        raise RuntimeError("DEEPSEEK_API_KEY не задан")
+    model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
+    headers = {
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.1,
+        "max_tokens": _SUMMARY_MAX_TOKENS,
+        "reasoning": {"enabled": False},
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"{DEEPSEEK_BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
+        ) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            data = await resp.json()
+    choices = data.get("choices") or []
+    content = ""
+    if choices:
+        content = str((choices[0].get("message") or {}).get("content") or "")
+    usage = data.get("usage") or {}
+    input_tokens = int(usage.get("prompt_tokens") or 0)
+    output_tokens = int(usage.get("completion_tokens") or 0)
+    return content.strip(), input_tokens, output_tokens
+
+
+async def summarize_country_news(country_name: str) -> str:
+    """Краткий пересказ (1–3 предложения) последних новостей страны.
+    Кэш по sha256(имя + тексты новостей) на 1 час; без новостей LLM не вызывается."""
+    no_news = "нет новых новостей"
+    model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
+    items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
+    texts = [str(item.get("content") or "").strip() for item in items]
+    texts = [t for t in texts if t]
+    if not texts:
+        save_token_usage(
+            model=model, input_tokens=0, output_tokens=0, cached=1, route="summary"
+        )
+        return no_news
+
+    key = _summary_cache_key(country_name, texts)
+    cached = _summary_cache_get(key)
+    if cached is not None:
+        save_token_usage(
+            model=model,
+            input_tokens=sum(len(t) for t in texts) // 4,
+            output_tokens=max(1, len(cached) // 4),
+            cached=1,
+            route="summary",
+        )
+        return cached
+
+    news_block = "\n".join(f"- {t[:600]}" for t in texts)
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Ты кратко пересказываешь новости Warlord RP. "
+                "Только факты из текста, без выдумок. 1–3 предложения."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Страна: {country_name}\nНовости:\n{news_block}\n\n"
+                "Сделай краткий пересказ 1–3 предложения, только факты, без выдумок."
+            ),
+        },
+    ]
+    try:
+        raw, input_tokens, output_tokens = await _llm_complete_summary(messages)
+        text = " ".join(raw.split())
+        if not text:
+            raise RuntimeError("пустой ответ")
+        text = text[:600]
+        save_token_usage(
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached=0,
+            route="summary",
+        )
+        _summary_cache[key] = (time.time(), text)
+        return text
+    except Exception as e:  # noqa: BLE001
+        log.warning("Не удалось получить пересказ новостей для %s: %s", country_name, e)
+        save_token_usage(
+            model=model, input_tokens=0, output_tokens=0, cached=0, route="summary"
+        )
+        return "Сводка временно недоступна"
 
 
 async def extract_event_from_news(text: str) -> dict[str, Any]:
@@ -1101,7 +1235,8 @@ async def _publish_country_card_update(bot: Bot, country_name: str) -> bool:
     country = get_country_by_name(country_name)
     if not country:
         return False
-    card_text = build_country_card(country)
+    summary = await summarize_country_news(country_name)
+    card_text = build_country_card(country, summary=summary)
     card = get_card_message(country_name)
     try:
         updated = False

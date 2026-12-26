@@ -28,7 +28,7 @@ from bot.config import (
     TOPIC_CARDS_COUNTRIES,
     TOPIC_CARDS_FACTIONS,
 )
-from bot.news import process_pending_news
+from bot.news import process_pending_news, summarize_country_news
 from bot.cards import build_country_card
 
 log = logging.getLogger(__name__)
@@ -282,7 +282,8 @@ class Scheduler:
             if not name:
                 continue
             try:
-                card_text = build_country_card(row)
+                summary = await summarize_country_news(name)
+                card_text = build_country_card(row, summary=summary)
                 card = await self.db.get_card_message(name)
                 updated = False
                 if card:

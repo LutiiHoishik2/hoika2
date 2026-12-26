@@ -381,6 +381,37 @@ def get_pending_news(limit: int = 10, thread_id: int | None = None) -> list[dict
         conn.close()
 
 
+def get_recent_country_news(
+    country_name: str,
+    limit: int = 5,
+    thread_id: int | None = None,
+) -> list[dict]:
+    """Последние новости страны из pending_news (для краткого пересказа в карточке)."""
+    if not country_name:
+        return []
+    if thread_id is None:
+        from bot.config import NEWS_TOPIC_ID
+
+        thread_id = NEWS_TOPIC_ID
+    conn = _connect()
+    try:
+        if thread_id:
+            cur = conn.execute(
+                "SELECT id, country_name, content, created_at, processed FROM pending_news "
+                "WHERE country_name = ? AND thread_id = ? ORDER BY id DESC LIMIT ?",
+                (country_name, thread_id, limit),
+            )
+        else:
+            cur = conn.execute(
+                "SELECT id, country_name, content, created_at, processed FROM pending_news "
+                "WHERE country_name = ? ORDER BY id DESC LIMIT ?",
+                (country_name, limit),
+            )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
 def mark_news_processed(news_id: int) -> None:
     """Пометить новость (и её дубликаты по message_id+thread_id) как обработанную."""
     conn = _connect()

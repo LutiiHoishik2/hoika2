@@ -44,21 +44,32 @@ def _fmt_pct(value: Any) -> str:
         return "0.0"
 
 
+def _delta_num(value: float) -> str:
+    """Короткое число без лишних нулей: 1, 2.5, 5000."""
+    if abs(value - round(value)) < 1e-9:
+        return str(int(round(value)))
+    return f"{value:g}"
+
+
 def _delta_label(old: Any, new: Any) -> str:
-    """Динамика: (+7), (-150), (+2%). Нет предыдущих данных — пустая строка."""
+    """Динамика в формате (+1/+1%), (-2/-3%). Нет previous или изменение 0% — пустая строка."""
     if old is None or new is None:
         return ""
     try:
-        old_f = float(old or 0)
-        new_f = float(new or 0)
+        old_f = float(old)
+        new_f = float(new)
     except (TypeError, ValueError):
         return ""
     diff = new_f - old_f
     if abs(diff) < 0.001:
         return ""
-    if diff > 0:
-        return f" (+{diff:g})"
-    return f" ({diff:g})"
+    if old_f == 0:
+        return ""
+    pct = int(round(diff / abs(old_f) * 100))
+    if pct == 0:
+        return ""
+    sign = "+" if diff > 0 else "-"
+    return f" ({sign}{_delta_num(abs(diff))}/{sign}{abs(pct)}%)"
 
 
 def _status_banner(status: str | None) -> str:
@@ -78,10 +89,15 @@ def _status_banner(status: str | None) -> str:
     return banners.get(status, f"⚠️ Статус: {status}")
 
 
-def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
+def build_country_card(
+    country: dict[str, Any],
+    prev: dict[str, Any] | None = None,
+    summary: str | None = None,
+) -> str:
     """
     Собрать полную карточку страны с разделами.
-    prev — предыдущие значения для расчёта динамики (из prev_* колонок).
+    prev — предыдущие значения для расчёта динамики.
+    summary — краткий пересказ последних новостей (если не передан, берётся из country["summary"]).
     """
     name = _esc(safe_get(country, "name") or "?")
     ruler = _esc(safe_get(country, "ruler") or "—")
@@ -119,11 +135,10 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
     war_support_prev = float(safe_get(prev, "war_support") or 50) if prev else None
     war_support_dyn = _delta_label(war_support_prev, war_support)
 
-    # Итоги за 2 часа
-    summary = _esc(safe_get(country, "summary") or "")
-    summary_block = ""
-    if summary:
-        summary_block = f"\n<b>📝 Итоги:</b> {summary}"
+    # Итоги за 2 часа (краткий пересказ последних новостей)
+    summary_value = summary if summary is not None else safe_get(country, "summary")
+    summary_text = _esc(str(summary_value).strip() if summary_value else "нет новых новостей")
+    summary_block = f"\n<b>📝 Итоги:</b> {summary_text}"
 
     lines = [
         f"<b>🏴 {name}</b>",
@@ -138,9 +153,8 @@ def build_country_card(country: dict[str, Any], prev: dict[str, Any] | None = No
         f"⚔️ Поддержка войны: <b>{_fmt_pct(war_support)}%{war_support_dyn}</b>"
         "</blockquote>",
         f"<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
+        summary_block,
     ]
-    if summary_block:
-        lines.append(summary_block)
 
     return "\n".join(lines)
 
