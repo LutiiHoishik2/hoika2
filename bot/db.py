@@ -419,30 +419,63 @@ def get_recent_country_news(
     limit: int = 5,
     thread_id: int | None = None,
 ) -> list[dict]:
-    """Последние новости страны из pending_news (для краткого пересказа в карточке)."""
-    if not country_name:
+    """Последние новости страны из pending_news (для краткого пересказа в карточке).
+
+    Учитывает записи, где country_name не заполнен (импорт userbot), но страна
+    упоминается в тексте новости (с падежами/алиасами).
+    """
+    if not country_name or not str(country_name).strip():
         return []
     if thread_id is None:
         from bot.config import NEWS_TOPIC_ID
 
         thread_id = NEWS_TOPIC_ID
+    scan_limit = max(limit * 50, 500)
     conn = _connect()
     try:
         if thread_id:
             cur = conn.execute(
                 "SELECT id, country_name, content, created_at, processed FROM pending_news "
-                "WHERE country_name = ? AND thread_id = ? ORDER BY id DESC LIMIT ?",
-                (country_name, thread_id, limit),
+                "WHERE thread_id = ? AND content IS NOT NULL AND TRIM(content) != '' "
+                "ORDER BY id DESC LIMIT ?",
+                (thread_id, scan_limit),
             )
         else:
             cur = conn.execute(
                 "SELECT id, country_name, content, created_at, processed FROM pending_news "
-                "WHERE country_name = ? ORDER BY id DESC LIMIT ?",
-                (country_name, limit),
+                "WHERE content IS NOT NULL AND TRIM(content) != '' "
+                "ORDER BY id DESC LIMIT ?",
+                (scan_limit,),
             )
-        return [dict(r) for r in cur.fetchall()]
+        rows = cur.fetchall()
     finally:
         conn.close()
+
+    from .news import _find_countries_in_text
+
+    target = str(country_name).strip()
+    target_cf = target.casefold()
+    countries = get_active_countries()
+    result: list[dict] = []
+    for row in rows:
+        item = dict(row)
+        assigned = str(item.get("country_name") or "").strip()
+        if assigned:
+            matched = assigned == target or assigned.casefold() == target_cf
+        else:
+            content = str(item.get("content") or "")
+            try:
+                mentioned = target in _find_countries_in_text(content, countries)
+            except Exception:  # noqa: BLE001
+                mentioned = False
+            if not mentioned:
+                mentioned = target_cf in content.casefold()
+            matched = mentioned
+        if matched:
+            result.append(item)
+            if len(result) >= limit:
+                break
+    return result
 
 
 def mark_news_processed(news_id: int) -> None:

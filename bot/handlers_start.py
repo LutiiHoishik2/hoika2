@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import asyncio
+
 import aiohttp
 from aiogram import Router, F
 from aiogram.filters import Command
@@ -16,7 +18,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 from .config import (
     ADMIN_ID,
@@ -38,7 +40,11 @@ from .db import (
     safe_get,
     _connect,
 )
-from .cards import build_country_card
+from .cards import (
+    build_country_card,
+    remember_country_stats,
+    get_previous_country_stats,
+)
 from .assistant import router as assistant_router
 from .topics import process_all_topics, reimport_history_after_wipe, router as topics_router
 from api.auth import get_registration_requests, approve_registration, reject_request
@@ -240,28 +246,47 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
                 continue
             try:
                 summary = await summarize_country_news(name)
-                card_text = build_country_card(c, summary=summary)
+                prev = get_previous_country_stats(name)
+                card_text = build_country_card(c, prev=prev, summary=summary)
                 card = get_card_message(name)
                 updated = False
                 if card:
-                    try:
-                        await bot.edit_message_text(
-                            chat_id=TARGET_CHAT_ID,
-                            message_id=card["message_id"],
-                            text=card_text,
-                            parse_mode=ParseMode.HTML,
-                        )
-                        updated = True
-                    except TelegramBadRequest as edit_err:
-                        if "message is not modified" in str(edit_err).lower():
-                            updated = True
-                        else:
-                            log.warning(
-                                "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
-                                name,
-                                card["message_id"],
-                                edit_err,
+                    for attempt in range(2):
+                        try:
+                            await bot.edit_message_text(
+                                chat_id=TARGET_CHAT_ID,
+                                message_id=card["message_id"],
+                                text=card_text,
+                                parse_mode=ParseMode.HTML,
                             )
+                            updated = True
+                            break
+                        except TelegramRetryAfter as retry_err:
+                            if attempt == 0:
+                                wait = float(getattr(retry_err, "retry_after", 3)) + 0.5
+                                log.warning(
+                                    "Flood control при обновлении карточки страны %s — повтор через %.1f с",
+                                    name,
+                                    wait,
+                                )
+                                await asyncio.sleep(wait)
+                                continue
+                            log.warning(
+                                "Не удалось обновить карточку страны %s (flood control): %s",
+                                name,
+                                retry_err,
+                            )
+                        except TelegramBadRequest as edit_err:
+                            if "message is not modified" in str(edit_err).lower():
+                                updated = True
+                            else:
+                                log.warning(
+                                    "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                                    name,
+                                    card["message_id"],
+                                    edit_err,
+                                )
+                            break
                 if not updated:
                     msg = await bot.send_message(
                         TARGET_CHAT_ID,
@@ -275,7 +300,9 @@ async def admin_publish_cards(cb: CallbackQuery) -> None:
                         chat_id=TARGET_CHAT_ID,
                         thread_id=TOPIC_CARDS_COUNTRIES,
                     )
+                remember_country_stats(c)
                 published += 1
+                await asyncio.sleep(1.05)
             except Exception as e:  # noqa: BLE001
                 log.exception("Не удалось опубликовать карточку страны %s: %s", name, e)
                 errors += 1

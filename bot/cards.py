@@ -51,8 +51,53 @@ def _delta_num(value: float) -> str:
     return f"{value:g}"
 
 
+_DELTA_FIELDS = (
+    "population",
+    "budget",
+    "army_infantry",
+    "stability",
+    "happiness",
+    "war_support",
+)
+_previous_country_stats: dict[str, dict[str, Any]] = {}
+
+
+def _country_stats_key(country_or_name: Any) -> str:
+    if isinstance(country_or_name, str):
+        name = country_or_name
+    else:
+        name = safe_get(country_or_name, "name")
+    return str(name or "").strip().casefold()
+
+
+def _stats_snapshot(country: dict[str, Any]) -> dict[str, Any]:
+    return {field: safe_get(country, field) for field in _DELTA_FIELDS}
+
+
+def remember_country_stats(country: dict[str, Any]) -> None:
+    """Запомнить показатели, опубликованные в последней карточке страны."""
+    key = _country_stats_key(country)
+    if key:
+        _previous_country_stats[key] = _stats_snapshot(country)
+
+
+def seed_previous_country_stats(country: dict[str, Any]) -> None:
+    """Зафиксировать стартовые показатели для первой карточки после рестарта."""
+    key = _country_stats_key(country)
+    if key and key not in _previous_country_stats:
+        _previous_country_stats[key] = _stats_snapshot(country)
+
+
+def get_previous_country_stats(country_or_name: Any) -> dict[str, Any] | None:
+    key = _country_stats_key(country_or_name)
+    if not key:
+        return None
+    snapshot = _previous_country_stats.get(key)
+    return dict(snapshot) if snapshot else None
+
+
 def _delta_label(old: Any, new: Any) -> str:
-    """Динамика в формате (+1/+1%), (-2/-3%). Нет previous или изменение 0% — пустая строка."""
+    """Динамика в формате (+1/+1%), (-2/-3%). Нет previous — пустая строка."""
     if old is None or new is None:
         return ""
     try:
@@ -65,11 +110,15 @@ def _delta_label(old: Any, new: Any) -> str:
         return ""
     if old_f == 0:
         return ""
-    pct = int(round(diff / abs(old_f) * 100))
-    if pct == 0:
-        return ""
+    pct_exact = diff / abs(old_f) * 100
+    pct_int = int(round(pct_exact))
+    if pct_int == 0:
+        pct_abs = abs(pct_exact)
+        pct_text = "<0.1" if pct_abs < 0.05 else f"{pct_abs:.1f}"
+    else:
+        pct_text = str(abs(pct_int))
     sign = "+" if diff > 0 else "-"
-    return f" ({sign}{_delta_num(abs(diff))}/{sign}{abs(pct)}%)"
+    return f" ({sign}{_delta_num(abs(diff))}/{sign}{pct_text}%)"
 
 
 def _status_banner(status: str | None) -> str:

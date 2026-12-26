@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timezone
 
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 from core.db_manager import CountryDB
 from core.economy import apply_economy_tick, apply_bankruptcy
@@ -29,7 +29,12 @@ from bot.config import (
     TOPIC_CARDS_FACTIONS,
 )
 from bot.news import process_pending_news, summarize_country_news
-from bot.cards import build_country_card
+from bot.cards import (
+    build_country_card,
+    remember_country_stats,
+    seed_previous_country_stats,
+    get_previous_country_stats,
+)
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +166,7 @@ class Scheduler:
             name = row["name"] or "?"
 
             data = dict(row)
+            seed_previous_country_stats(row)
             old_state = {
                 "budget": row.get("budget") if row.get("budget") is not None else 0,
                 "income_daily": row.get("income_daily") if row.get("income_daily") is not None else 0,
@@ -350,28 +356,47 @@ class Scheduler:
                 continue
             try:
                 summary = await summarize_country_news(name)
-                card_text = build_country_card(row, summary=summary)
+                prev = get_previous_country_stats(name)
+                card_text = build_country_card(row, prev=prev, summary=summary)
                 card = await self.db.get_card_message(name)
                 updated = False
                 if card:
-                    try:
-                        await self.bot.edit_message_text(
-                            chat_id=TARGET_CHAT_ID,
-                            message_id=card["message_id"],
-                            text=card_text,
-                            parse_mode=ParseMode.HTML,
-                        )
-                        updated = True
-                    except TelegramBadRequest as edit_err:
-                        if "message is not modified" in str(edit_err).lower():
-                            updated = True
-                        else:
-                            log.warning(
-                                "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
-                                name,
-                                card["message_id"],
-                                edit_err,
+                    for attempt in range(2):
+                        try:
+                            await self.bot.edit_message_text(
+                                chat_id=TARGET_CHAT_ID,
+                                message_id=card["message_id"],
+                                text=card_text,
+                                parse_mode=ParseMode.HTML,
                             )
+                            updated = True
+                            break
+                        except TelegramRetryAfter as retry_err:
+                            if attempt == 0:
+                                wait = float(getattr(retry_err, "retry_after", 3)) + 0.5
+                                log.warning(
+                                    "Flood control при обновлении карточки страны %s — повтор через %.1f с",
+                                    name,
+                                    wait,
+                                )
+                                await asyncio.sleep(wait)
+                                continue
+                            log.warning(
+                                "Не удалось обновить карточку страны %s (flood control): %s",
+                                name,
+                                retry_err,
+                            )
+                        except TelegramBadRequest as edit_err:
+                            if "message is not modified" in str(edit_err).lower():
+                                updated = True
+                            else:
+                                log.warning(
+                                    "Не удалось обновить карточку страны %s (message_id=%s), публикую новую: %s",
+                                    name,
+                                    card["message_id"],
+                                    edit_err,
+                                )
+                            break
                 if not updated:
                     msg = await self.bot.send_message(
                         TARGET_CHAT_ID,
@@ -385,7 +410,9 @@ class Scheduler:
                         chat_id=TARGET_CHAT_ID,
                         thread_id=TOPIC_CARDS_COUNTRIES,
                     )
+                remember_country_stats(row)
                 published += 1
+                await asyncio.sleep(1.05)
             except Exception as e:  # noqa: BLE001
                 log.exception("Не удалось опубликовать карточку страны %s: %s", name, e)
                 errors += 1

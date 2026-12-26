@@ -55,7 +55,12 @@ from .db import (
     safe_get,
     _now_iso,
 )
-from .cards import build_country_card
+from .cards import (
+    build_country_card,
+    get_previous_country_stats,
+    remember_country_stats,
+    seed_previous_country_stats,
+)
 from core.military import apply_stability_change
 
 router = Router(name="warlord_news")
@@ -1291,7 +1296,8 @@ async def _publish_country_card_update(bot: Bot, country_name: str) -> bool:
     if not country:
         return False
     summary = await summarize_country_news(country_name)
-    card_text = build_country_card(country, summary=summary)
+    prev = get_previous_country_stats(country_name)
+    card_text = build_country_card(country, prev=prev, summary=summary)
     card = get_card_message(country_name)
     try:
         updated = False
@@ -1327,6 +1333,7 @@ async def _publish_country_card_update(bot: Bot, country_name: str) -> bool:
                 chat_id=TARGET_CHAT_ID,
                 thread_id=TOPIC_CARDS_COUNTRIES,
             )
+        remember_country_stats(country)
         return True
     except Exception as e:  # noqa: BLE001
         log.exception("Не удалось опубликовать карточку страны %s: %s", country_name, e)
@@ -1447,6 +1454,13 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
                         event["country_name"] = found
 
             country_updated = await apply_extracted_event(event, bot)
+            if country_updated:
+                cname_hint = event.get("country_name")
+                if isinstance(cname_hint, str) and cname_hint.strip():
+                    old_row = get_country_by_name(cname_hint)
+                    if old_row:
+                        # Для первой карточки после рестарта — зафиксировать состояние до события
+                        seed_previous_country_stats(old_row)
             mark_news_processed(news_id)
             processed += 1
             if country_updated:
