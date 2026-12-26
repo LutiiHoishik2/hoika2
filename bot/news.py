@@ -61,6 +61,7 @@ from .cards import (
     remember_country_stats,
     seed_previous_country_stats,
 )
+from .ai import DeepSeekHTTPError, deepseek_chat_completion, deepseek_chat_url
 from core.military import apply_stability_change
 
 router = Router(name="warlord_news")
@@ -535,7 +536,11 @@ async def _llm_complete_with_timeout_retry(
 _SUMMARY_CACHE_TTL_SECONDS = 3600
 _SUMMARY_MAX_NEWS = 5
 _SUMMARY_MAX_TOKENS = 140
+_SUMMARY_FALLBACK_TEXT = "пересказ недоступен"
+_SUMMARY_FAIL_COOLDOWN_SECONDS = 300
 _summary_cache: dict[str, tuple[float, str]] = {}
+_summary_fail_until = 0.0
+_summary_endpoint_logged = False
 
 
 def _summary_cache_key(country_name: str, texts: list[str]) -> str:
@@ -554,47 +559,75 @@ def _summary_cache_get(key: str) -> str | None:
     return value
 
 
+def _summary_model_candidates() -> list[str]:
+    primary = (DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL or "").strip()
+    main = (DEEPSEEK_MODEL or "").strip()
+    candidates: list[str] = []
+    for model in (primary, main):
+        if not model:
+            continue
+        for name in (model, f"standard/{model}" if "/" not in model else ""):
+            if name and name not in candidates:
+                candidates.append(name)
+    return candidates
+
+
+def _log_summary_endpoint_once() -> None:
+    global _summary_endpoint_logged
+    if _summary_endpoint_logged:
+        return
+    _summary_endpoint_logged = True
+    candidates = _summary_model_candidates()
+    log.info(
+        "Пересказ новостей: endpoint=%s, FAST-модель=%s (варианты: %s)",
+        deepseek_chat_url(),
+        candidates[0] if candidates else "—",
+        ", ".join(candidates) or "—",
+    )
+
+
 async def _llm_complete_summary(
     messages: list[dict[str, str]],
 ) -> tuple[str, int, int]:
     """Короткий запрос к FAST-модели с отключённым reasoning для пересказа новостей."""
     if not DEEPSEEK_API_KEY:
         raise RuntimeError("DEEPSEEK_API_KEY не задан")
-    model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
-    headers = {
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.1,
-        "max_tokens": _SUMMARY_MAX_TOKENS,
-        "reasoning": {"enabled": False},
-    }
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            f"{DEEPSEEK_BASE_URL}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=_LLM_TIMEOUT_SECONDS),
-        ) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"HTTP {resp.status}")
-            data = await resp.json()
-    choices = data.get("choices") or []
-    content = ""
-    if choices:
-        content = str((choices[0].get("message") or {}).get("content") or "")
-    usage = data.get("usage") or {}
-    input_tokens = int(usage.get("prompt_tokens") or 0)
-    output_tokens = int(usage.get("completion_tokens") or 0)
-    return content.strip(), input_tokens, output_tokens
+    candidates = _summary_model_candidates()
+    if not candidates:
+        raise RuntimeError("DEEPSEEK_MODEL_FAST/DEEPSEEK_MODEL не задан")
+    last_error: Exception | None = None
+    for idx, model in enumerate(candidates):
+        try:
+            content, usage = await deepseek_chat_completion(
+                messages=messages,
+                model=model,
+                max_tokens=_SUMMARY_MAX_TOKENS,
+                timeout=_LLM_TIMEOUT_SECONDS,
+                reasoning=False,
+            )
+            input_tokens = int(usage.get("prompt_tokens") or 0)
+            output_tokens = int(usage.get("completion_tokens") or 0)
+            return content.strip(), input_tokens, output_tokens
+        except DeepSeekHTTPError as e:
+            last_error = e
+            if e.status in (400, 404) and idx < len(candidates) - 1:
+                log.info(
+                    "Пересказ: модель %s вернула HTTP %s — пробую %s",
+                    model,
+                    e.status,
+                    candidates[idx + 1],
+                )
+                continue
+            raise
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("не удалось получить пересказ")
 
 
 async def summarize_country_news(country_name: str) -> str:
     """Краткий пересказ (1–3 предложения) последних новостей страны.
     Кэш по sha256(имя + тексты новостей) на 1 час; без новостей LLM не вызывается."""
+    global _summary_fail_until
     no_news = "нет новых новостей"
     model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
     items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
@@ -618,6 +651,13 @@ async def summarize_country_news(country_name: str) -> str:
         )
         return cached
 
+    if time.monotonic() < _summary_fail_until:
+        save_token_usage(
+            model=model, input_tokens=0, output_tokens=0, cached=0, route="summary"
+        )
+        return _SUMMARY_FALLBACK_TEXT
+
+    _log_summary_endpoint_once()
     news_block = "\n".join(f"- {t[:600]}" for t in texts)
     messages = [
         {
@@ -649,13 +689,24 @@ async def summarize_country_news(country_name: str) -> str:
             route="summary",
         )
         _summary_cache[key] = (time.time(), text)
+        _summary_fail_until = 0.0
         return text
     except Exception as e:  # noqa: BLE001
-        log.warning("Не удалось получить пересказ новостей для %s: %s", country_name, e)
+        if time.monotonic() >= _summary_fail_until:
+            _summary_fail_until = time.monotonic() + _SUMMARY_FAIL_COOLDOWN_SECONDS
+            log.warning(
+                "Не удалось получить пересказ новостей (endpoint=%s, model=%s): %s — "
+                "fallback «%s» на %d мин",
+                deepseek_chat_url(),
+                DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL,
+                e,
+                _SUMMARY_FALLBACK_TEXT,
+                _SUMMARY_FAIL_COOLDOWN_SECONDS // 60,
+            )
         save_token_usage(
             model=model, input_tokens=0, output_tokens=0, cached=0, route="summary"
         )
-        return "Сводка временно недоступна"
+        return _SUMMARY_FALLBACK_TEXT
 
 
 async def extract_event_from_news(text: str) -> dict[str, Any]:

@@ -53,6 +53,69 @@ def _cache_set(key: str, value: str) -> None:
     _cache[key] = (time.time(), value)
 
 
+def deepseek_chat_url() -> str:
+    """Единый URL /chat/completions для DeepSeek-совместимого API (/ai и пересказ)."""
+    base = (DEEPSEEK_BASE_URL or "").strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    if base and "://" in base:
+        host_path = base.split("://", 1)[1]
+        if "/" not in host_path:
+            base = f"{base}/v1"
+    return f"{base}/chat/completions"
+
+
+class DeepSeekHTTPError(RuntimeError):
+    def __init__(self, status: int, detail: str = "") -> None:
+        self.status = status
+        self.detail = detail[:200]
+        message = f"HTTP {status}"
+        if self.detail:
+            message = f"{message}: {self.detail}"
+        super().__init__(message)
+
+
+async def deepseek_chat_completion(
+    messages: list[dict[str, str]],
+    model: str,
+    max_tokens: int,
+    timeout: float = 30,
+    reasoning: bool | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Единый HTTP-клиент DeepSeek /chat/completions (/ai, пересказ новостей)."""
+    if not DEEPSEEK_API_KEY:
+        raise RuntimeError("DEEPSEEK_API_KEY не задан")
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.1,
+        "max_tokens": max_tokens,
+    }
+    if reasoning is False:
+        payload["reasoning"] = {"enabled": False}
+    headers = {
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            deepseek_chat_url(),
+            headers=headers,
+            json=payload,
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            if resp.status != 200:
+                detail = (await resp.text())[:200]
+                raise DeepSeekHTTPError(resp.status, detail)
+            data = await resp.json()
+    choices = data.get("choices") or []
+    content = ""
+    if choices:
+        content = str((choices[0].get("message") or {}).get("content") or "")
+    usage = data.get("usage") or {}
+    return content.strip(), usage
+
+
 async def ask_llm_cached(
     prompt: str,
     model: str = DEEPSEEK_MODEL_FAST,
@@ -90,28 +153,13 @@ async def ask_llm_cached(
 
     if DEEPSEEK_API_KEY:
         try:
-            headers = {
-                "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-                "Content-Type": "application/json",
-            }
-            payload = {
-                "model": model,
-                "messages": messages,
-                "temperature": 0.1,
-                "max_tokens": max_tokens_value,
-            }
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    f"{DEEPSEEK_BASE_URL}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    timeout=aiohttp.ClientTimeout(total=30),
-                ) as resp:
-                    if resp.status != 200:
-                        raise RuntimeError(f"HTTP {resp.status}")
-                    data = await resp.json()
-                    result = data["choices"][0]["message"]["content"].strip()
-                    usage = data.get("usage", {}) or {}
+            raw, usage = await deepseek_chat_completion(
+                messages=messages,
+                model=model,
+                max_tokens=max_tokens_value,
+                timeout=30,
+            )
+            result = raw.strip()
         except Exception as e:
             errors.append(f"deepseek:{type(e).__name__}:{e}" if not isinstance(e, RuntimeError) else f"deepseek:{e}")
 
