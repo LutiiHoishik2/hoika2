@@ -3,24 +3,99 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warlord RP — Кабинет страны</title>
+    <title data-i18n="page_title_dashboard">Warlord RP — Кабинет страны</title>
+    <script src="ui.js"></script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="app.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
     <style>
+        :root,
+        :root[data-theme="dark"] {
+            --bg: #0b1020;
+            --bg-elev: #111827;
+            --card: #1e293b;
+            --card-strong: #1a2332;
+            --card-soft: rgba(30, 41, 59, 0.72);
+            --text: #e2e8f0;
+            --text-strong: #ffffff;
+            --muted: #94a3b8;
+            --muted-2: #64748b;
+            --accent: #3b82f6;
+            --accent-2: #7c3aed;
+            --accent-3: #ec4899;
+            --border: #334155;
+            --border-strong: #475569;
+            --input-bg: rgba(15, 23, 42, 0.65);
+            --input-bg-focus: rgba(15, 23, 42, 0.9);
+            --hover: rgba(148, 163, 184, 0.10);
+            --shadow: rgba(0, 0, 0, 0.55);
+            --overlay: rgba(2, 6, 23, 0.72);
+            --header-bg: rgba(11, 16, 32, 0.86);
+            --danger: #f87171;
+            --bad: #ef4444;
+            --success: #22c55e;
+            --good: #22c55e;
+            --warning: #fbbf24;
+            --warn: #f59e0b;
+            --title-grad-1: #ffffff;
+            --title-grad-2: #94a3b8;
+            --radius-sm: 12px;
+            --radius: 14px;
+            --radius-lg: 16px;
+            --space-1: 8px;
+            --space-2: 16px;
+            --space-3: 24px;
+            --space-4: 32px;
+            --shadow-soft: 0 10px 30px -12px rgba(0, 0, 0, 0.55);
+        }
+        :root[data-theme="light"] {
+            --bg: #f8fafc;
+            --bg-elev: #eef2f7;
+            --card: #ffffff;
+            --card-strong: #ffffff;
+            --card-soft: rgba(255, 255, 255, 0.92);
+            --text: #0f172a;
+            --text-strong: #0b1220;
+            --muted: #64748b;
+            --muted-2: #64748b;
+            --accent: #2563eb;
+            --accent-2: #7c3aed;
+            --accent-3: #db2777;
+            --border: #e2e8f0;
+            --border-strong: #cbd5e1;
+            --input-bg: #ffffff;
+            --input-bg-focus: #ffffff;
+            --hover: rgba(15, 23, 42, 0.05);
+            --shadow: rgba(15, 23, 42, 0.16);
+            --overlay: rgba(15, 23, 42, 0.45);
+            --header-bg: rgba(248, 250, 252, 0.92);
+            --danger: #dc2626;
+            --bad: #dc2626;
+            --success: #16a34a;
+            --good: #16a34a;
+            --warning: #d97706;
+            --warn: #d97706;
+            --title-grad-1: #0f172a;
+            --title-grad-2: #475569;
+        }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         html { -webkit-font-smoothing: antialiased; }
         body {
-            height: 100%;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #0a0a0f;
-            color: #e2e8f0;
+            min-height: 100%;
+            font-family: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 15px;
+            line-height: 1.5;
+            background: var(--bg);
+            color: var(--text);
             overflow-x: hidden;
         }
         .bg {
             position: fixed;
             inset: 0;
             z-index: -1;
-            background: #050508;
+            background: var(--bg);
         }
         .glow {
             position: fixed;
@@ -33,114 +108,142 @@
         .g2 { bottom: -10%; right: -10%; width: 500px; height: 500px; background: #8b5cf6; }
         .g3 { top: 40%; left: 40%; width: 300px; height: 300px; background: #ec4899; }
         .header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 16px 24px;
-            background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0));
-            border-bottom: 2px solid rgba(59,130,246,0.3);
             position: sticky;
             top: 0;
             z-index: 100;
+            padding: 12px var(--space-3);
+            background: var(--header-bg);
+            border-bottom: 1px solid var(--border);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+        }
+        .header-inner {
+            max-width: 1100px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: var(--space-3);
         }
         .logo {
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            font-size: 1.7rem;
-            font-weight: 900;
-            letter-spacing: -0.5px;
-            background: linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899);
+            font-size: 1.45rem;
+            font-weight: 800;
+            letter-spacing: -0.4px;
+            background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent-3));
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
             background-clip: text;
-            filter: drop-shadow(0 0 15px rgba(59,130,246,0.35));
+            filter: drop-shadow(0 0 14px rgba(59,130,246,0.28));
+            white-space: nowrap;
         }
         .logo-icon { font-size: 2rem; filter: drop-shadow(0 0 12px rgba(59,130,246,0.4)); }
         .btn-logout {
-            padding: 10px 20px;
-            border-radius: 10px;
-            border: 1px solid #f87171;
-            background: rgba(239,68,68,0.15);
-            color: #f87171;
+            min-height: 44px;
+            padding: 10px 18px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--bad);
+            background: rgba(239,68,68,0.14);
+            color: var(--bad);
+            font-family: inherit;
             font-size: 0.9rem;
             font-weight: 700;
             cursor: pointer;
-            transition: all 0.1s;
+            transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
         }
-        .btn-logout:hover { background: rgba(239,68,68,0.25); color: #fca5a5; border-color: #fca5a5; }
-        .container { max-width: 100%; padding: 18px; }
+        .btn-logout:hover { background: rgba(239,68,68,0.24); color: #fca5a5; border-color: #fca5a5; }
+        .btn-logout:active { transform: scale(0.98); }
+        .btn-logout:disabled { opacity: 0.55; cursor: not-allowed; }
+        .container { width: 100%; max-width: 1100px; margin: 0 auto; padding: var(--space-3); }
         .ptitle {
-            font-size: 1.7rem;
-            font-weight: 900;
-            margin-bottom: 20px;
-            background: linear-gradient(90deg, #fff, #94a3b8);
+            font-size: clamp(1.75rem, 3vw, 2rem);
+            line-height: 1.2;
+            font-weight: 800;
+            margin-bottom: var(--space-2);
+            background: linear-gradient(90deg, var(--title-grad-1), var(--title-grad-2));
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
+            background-clip: text;
         }
         .tabs {
             display: flex;
-            gap: 8px;
-            margin-bottom: 20px;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-width: 0;
             overflow-x: auto;
             scrollbar-width: none;
+            -webkit-overflow-scrolling: touch;
         }
+        .tabs::-webkit-scrollbar { display: none; }
         .tab-btn {
             flex: 0 0 auto;
-            padding: 12px 20px;
-            border: none;
-            border-radius: 12px;
-            background: rgba(255,255,255,0.05);
-            color: #94a3b8;
-            font-size: 0.95rem;
-            font-weight: 700;
+            min-height: 44px;
+            padding: 10px 14px;
+            border: 1px solid transparent;
+            border-radius: var(--radius-sm);
+            background: transparent;
+            color: var(--muted);
+            font-family: inherit;
+            font-size: 0.9rem;
+            font-weight: 600;
             cursor: pointer;
-            transition: all 0.2s;
+            transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
             white-space: nowrap;
         }
-        .tab-btn:hover { background: rgba(255,255,255,0.1); color: #cbd5e1; }
-        .tab-btn.active { background: linear-gradient(135deg, #3b82f6, #8b5cf6); color: #fff; box-shadow: 0 6px 20px -6px rgba(59,130,246,0.5); }
+        .tab-btn:hover { background: var(--hover); color: var(--text-strong); }
+        .tab-btn.active {
+            background: rgba(59, 130, 246, 0.14);
+            border-color: rgba(59, 130, 246, 0.35);
+            color: var(--text-strong);
+            box-shadow: inset 0 -2px 0 var(--accent), 0 6px 18px -10px rgba(59, 130, 246, 0.55);
+        }
         .tab-panel { display: none; }
         .tab-panel.active { display: block; animation: fadeIn 0.4s ease; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
         .country-card {
-            background: linear-gradient(180deg, rgba(30,41,59,0.9), rgba(15,23,42,0.95));
-            border: 1px solid rgba(255,255,255,0.08);
-            border-radius: 20px;
-            padding: 24px;
-            margin-bottom: 20px;
-            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7);
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-3);
+            margin-bottom: var(--space-3);
+            box-shadow: var(--shadow-soft);
         }
-        .country-header {
-            display: flex;
-            align-items: center;
-            gap: 14px;
-            margin-bottom: 18px;
+        .country-header { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+        .country-hero {
+            padding-bottom: var(--space-2);
+            border-bottom: 1px solid var(--border);
+            margin-bottom: var(--space-2);
         }
         .flag-circle {
-            width: 44px;
-            height: 44px;
-            border-radius: 12px;
-            background: rgba(59,130,246,0.2);
-            border: 1px solid rgba(59,130,246,0.3);
+            width: 56px;
+            height: 56px;
+            flex: 0 0 auto;
+            border-radius: var(--radius);
+            background: rgba(59, 130, 246, 0.14);
+            border: 1px solid rgba(59, 130, 246, 0.28);
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.5rem;
-            color: #fff;
+            font-size: 1.7rem;
+            color: var(--text-strong);
         }
         .country-info h2 {
-            font-size: 1.4rem;
+            font-size: clamp(1.5rem, 3vw, 1.9rem);
+            line-height: 1.18;
             font-weight: 800;
-            color: #fff;
-            margin-bottom: 4px;
-            background: linear-gradient(90deg, #fff, #94a3b8);
+            color: var(--text-strong);
+            margin-bottom: 6px;
+            background: linear-gradient(90deg, var(--title-grad-1), var(--title-grad-2));
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
+            background-clip: text;
         }
         .country-info .sub {
-            font-size: 0.88rem;
-            color: #cbd5e1;
+            font-size: 0.9rem;
+            color: var(--muted);
             margin-bottom: 2px;
         }
         .country-status {
@@ -150,45 +253,87 @@
         }
         .stats-row {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 12px;
-            margin-bottom: 18px;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: var(--space-2);
+            margin-bottom: var(--space-2);
         }
         .stat-card {
-            background: rgba(15,23,42,0.6);
-            border: 1px solid rgba(255,255,255,0.06);
-            border-radius: 12px;
-            padding: 14px;
-            transition: transform 0.2s;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-height: 132px;
+            background: var(--card-soft);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: var(--space-2);
+            transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
         }
-        .stat-card:hover { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.15); transform: translateY(-2px); }
+        .stat-card:hover { background: var(--hover); border-color: var(--border-strong); transform: translateY(-2px); box-shadow: var(--shadow-soft); }
+        .stat-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+        .stat-icon {
+            width: 28px;
+            height: 28px;
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 9px;
+            background: rgba(59, 130, 246, 0.12);
+            border: 1px solid rgba(59, 130, 246, 0.22);
+            font-size: 0.95rem;
+        }
         .stat-label {
             font-size: 0.75rem;
             font-weight: 600;
-            color: #94a3b8;
-            margin-bottom: 6px;
+            color: var(--muted);
+            margin-bottom: 0;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
+            letter-spacing: 0.04em;
+            line-height: 1.25;
         }
         .stat-value {
-            font-size: 1.7rem;
+            font-size: clamp(1.35rem, 2.4vw, 1.75rem);
+            line-height: 1.15;
             font-weight: 800;
-            color: #e2e8f0;
-            margin-bottom: 2px;
+            color: var(--text-strong);
+            margin-bottom: 0;
+            overflow-wrap: anywhere;
         }
+        .stat-meta { min-height: 20px; display: flex; align-items: center; gap: 6px; }
+        .delta-badge {
+            display: none;
+            align-items: center;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            line-height: 1.35;
+            border: 1px solid transparent;
+            white-space: nowrap;
+        }
+        .delta-good { color: #4ade80; background: rgba(34, 197, 94, 0.12); border-color: rgba(34, 197, 94, 0.28); }
+        .delta-bad { color: #f87171; background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.28); }
+        .delta-neutral { color: var(--muted); background: rgba(148, 163, 184, 0.12); border-color: var(--border); }
         .stat-bar {
             height: 6px;
-            border-radius: 3px;
-            background: rgba(255,255,255,0.08);
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.16);
             overflow: hidden;
-            margin-top: 4px;
+            margin-top: auto;
+            position: relative;
         }
         .stat-bar .bar-fill {
             height: 100%;
-            background: linear-gradient(90deg, #3b82f6, #8b5cf6);
-            border-radius: 3px;
-            box-shadow: 0 0 15px rgba(59,130,246,0.5);
+            background: linear-gradient(90deg, var(--accent), var(--accent-2));
+            border-radius: inherit;
+            transition: width 0.35s ease;
         }
+        .stat-bar.bar-zones {
+            overflow: hidden;
+            background: linear-gradient(90deg, rgba(239, 68, 68, 0.22) 0 25%, rgba(245, 158, 11, 0.20) 25% 50%, rgba(59, 130, 246, 0.18) 50% 80%, rgba(34, 197, 94, 0.20) 80% 100%);
+        }
+        .zone-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.55); z-index: 2; }
         .army-section {
             background: rgba(15,23,42,0.55);
             border: 1px solid rgba(255,255,255,0.06);
@@ -210,7 +355,7 @@
         .army-unit {
             background: rgba(15,23,42,0.4);
             border: 1px solid rgba(255,255,255,0.05);
-            border-radius: 10px;
+            border-radius: var(--radius-sm);
             padding: 10px;
             text-align: center;
             transition: transform 0.2s;
@@ -229,17 +374,70 @@
         }
         .updated-at {
             font-size: 0.8rem;
-            color: #64748b;
+            color: var(--muted-2);
             text-align: center;
             margin-top: 12px;
         }
+        .summary-block {
+            background: var(--card-soft);
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--accent);
+            border-radius: var(--radius);
+            padding: var(--space-2);
+            margin-bottom: var(--space-2);
+        }
+        .summary-block h3,
+        .faction-section h3 {
+            font-size: 0.95rem;
+            font-weight: 800;
+            color: var(--text-strong);
+            margin-bottom: 8px;
+        }
+        .summary-text {
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: var(--text);
+            font-size: 0.92rem;
+            line-height: 1.5;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .faction-section {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-3);
+            margin-bottom: var(--space-3);
+            box-shadow: var(--shadow-soft);
+        }
+        .faction-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 10px;
+        }
+        .faction-item {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 12px 14px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border);
+            background: var(--card-soft);
+        }
+        .faction-item strong { font-size: 0.95rem; color: var(--text-strong); }
+        .faction-item span { font-size: 0.82rem; color: var(--muted); }
+        .faction-item .faction-meta { color: var(--accent); font-weight: 600; }
         .top-card {
-            background: rgba(30,41,59,0.85);
-            border: 1px solid rgba(255,255,255,0.08);
-            border-radius: 16px;
-            padding: 24px;
-            margin-bottom: 20px;
-            box-shadow: 0 20px 40px -10px rgba(0,0,0,0.55);
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-3);
+            margin-bottom: var(--space-3);
+            box-shadow: var(--shadow-soft);
         }
         .tops-table {
             width: 100%;
@@ -252,29 +450,126 @@
             border-bottom: 1px solid rgba(255,255,255,0.04);
         }
         .tops-table th {
-            background: rgba(15,23,42,0.4);
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            background: var(--card-strong);
             font-weight: 600;
-            color: #94a3b8;
+            color: var(--muted);
             text-transform: uppercase;
-            font-size: 0.75rem;
+            font-size: 0.72rem;
+            letter-spacing: 0.04em;
         }
-        .tops-table tr:hover { background: rgba(255,255,255,0.02); }
+        .tops-table tbody tr:nth-child(even) { background: rgba(148, 163, 184, 0.045); }
+        .stats-table tr[data-name] { transition: background 0.15s ease; }
+        .stats-table tr[data-name]:hover { background: var(--hover); }
+        .tops-table tr:hover { background: var(--hover); }
         .table-wrap {
             width: 100%;
             max-width: 100%;
-            overflow-x: auto;
+            overflow: auto;
             -webkit-overflow-scrolling: touch;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--card-soft);
         }
         .top-rank {
             font-weight: 800;
-            color: #fbbf24;
+            color: var(--warn);
         }
+        .top-block {
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: var(--space-2);
+            background: var(--card-soft);
+            margin-bottom: var(--space-2);
+        }
+        .top-block:last-child { margin-bottom: 0; }
+        .top-block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+        .top-block-title { font-size: 1rem; font-weight: 800; color: var(--text-strong); }
+        .podium-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+        .podium-card {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 3px;
+            text-align: center;
+            padding: 14px 10px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--card);
+            transition: transform 0.18s ease, border-color 0.18s ease;
+        }
+        .podium-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
+        .podium-1 { border-color: rgba(251, 191, 36, 0.45); box-shadow: 0 10px 26px -18px rgba(251, 191, 36, 0.8); }
+        .podium-2 { border-color: rgba(203, 213, 225, 0.35); }
+        .podium-3 { border-color: rgba(217, 119, 6, 0.4); }
+        .podium-medal { font-size: 1.55rem; line-height: 1; }
+        .podium-rank { font-size: 0.7rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+        .podium-name { font-size: 0.9rem; font-weight: 700; color: var(--text-strong); overflow-wrap: anywhere; }
+        .podium-value { font-size: 0.82rem; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+        .top-rest-list { display: flex; flex-direction: column; gap: 6px; }
+        .top-rest-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: var(--radius-sm);
+            background: rgba(148, 163, 184, 0.06);
+            font-size: 0.86rem;
+        }
+        .top-rest-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+        .top-rest-item strong { color: var(--text-strong); }
         .empty-state {
             text-align: center;
-            color: #94a3b8;
-            padding: 40px;
+            color: var(--muted);
+            padding: 40px 20px;
             font-size: 0.95rem;
         }
+        .empty-state.compact { padding: 22px 14px; }
+        .empty-icon { font-size: 2rem; line-height: 1.2; margin-bottom: 8px; }
+        .empty-title { color: var(--text-strong); font-weight: 700; font-size: 0.95rem; }
+        .empty-sub { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+        .skeleton-stack { display: flex; flex-direction: column; gap: 10px; }
+        .skeleton {
+            position: relative;
+            overflow: hidden;
+            border-radius: var(--radius-sm);
+            background: rgba(148, 163, 184, 0.10);
+        }
+        .skeleton::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            transform: translateX(-100%);
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent);
+            animation: shimmer 1.5s ease-in-out infinite;
+        }
+        .skeleton-row { height: 42px; }
+        .skeleton-line { height: 14px; width: 62%; }
+        .skeleton-card { height: 96px; }
+        .skeleton-panel {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: var(--space-3);
+            margin-bottom: var(--space-3);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .skeleton-panel .skeleton-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+        #tab-my-country:not(.loading) #d-loading-skeleton { display: none; }
+        #tab-my-country.loading .country-card,
+        #tab-my-country.loading .faction-section { display: none; }
+        @keyframes shimmer { 100% { transform: translateX(100%); } }
+        @media (prefers-reduced-motion: reduce) { .skeleton::after { animation: none; } }
         .footer {
             text-align: center;
             padding: 28px;
@@ -287,10 +582,22 @@
             background: linear-gradient(90deg,transparent,rgba(255,255,255,0.05),transparent);
             margin-bottom:14px;
         }
+        @media (max-width: 900px) {
+            .stats-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
         @media (max-width: 768px) {
+            .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .header { padding: 10px 14px; }
+            .header-inner { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+            .header .tabs {
+                grid-column: 1 / -1;
+                grid-row: 2;
+                justify-content: flex-start;
+                padding-bottom: 2px;
+            }
+            .header-profile { display: none; }
             .top-card { padding: 14px; }
-            .ptitle { font-size: 1.35rem; }
-            .tabs { -webkit-overflow-scrolling: touch; }
+            .ptitle { font-size: 1.5rem; }
             .table-wrap {
                 overflow-x: auto;
                 -webkit-overflow-scrolling: touch;
@@ -303,6 +610,141 @@
             .army-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
             .stat-card { padding: 14px; }
         }
+        .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; justify-content: flex-end; }
+        .header-profile {
+            width: 36px; height: 36px; border-radius: 50%;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: var(--input-bg); border: 1px solid var(--border);
+            font-size: 0.95rem; color: var(--muted);
+        }
+        .ui-controls { display: inline-flex; align-items: center; gap: 8px; }
+        .ui-toggle {
+            min-width: 44px; min-height: 44px; padding: 8px 12px; border-radius: var(--radius-sm);
+            border: 1px solid var(--border-strong); background: var(--input-bg);
+            color: var(--text); font-family: inherit; font-size: 0.82rem; font-weight: 700;
+            cursor: pointer; line-height: 1.1; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+            transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+        }
+        .ui-toggle:hover { border-color: var(--accent); background: var(--hover); color: var(--text-strong); }
+        .ui-toggle:active { transform: scale(0.97); }
+        #theme-toggle { padding: 8px; font-size: 1rem; }
+        #lang-toggle { letter-spacing: 0.02em; }
+        .stat-card.clickable { cursor: pointer; }
+        .stat-card.clickable::after {
+            content: "ⓘ"; position: absolute; top: 10px; right: 10px;
+            font-size: 0.75rem; color: var(--muted); opacity: 0.7;
+        }
+        .stat-card.clickable:hover { border-color: var(--accent); }
+        .ui-modal-overlay {
+            display: none; position: fixed; inset: 0; background: var(--overlay);
+            z-index: 9999; align-items: center; justify-content: center; padding: 16px;
+            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+            overflow-y: auto;
+        }
+        .ui-modal-box {
+            width: 100%; max-width: min(560px, 95vw); max-height: 90vh;
+            overflow-y: auto; overscroll-behavior: contain;
+            background: var(--card); border: 1px solid var(--border-strong);
+            border-radius: var(--radius-lg); padding: 20px; color: var(--text);
+            box-shadow: 0 25px 60px -20px var(--shadow);
+        }
+        .ui-modal-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+        .ui-modal-header h3 { margin: 0; font-size: 1.15rem; font-weight: 800; color: var(--text-strong); }
+        .ui-modal-close {
+            background: transparent; border: 0; color: var(--muted);
+            min-width: 44px; min-height: 44px; border-radius: var(--radius-sm);
+            font-size: 1.3rem; cursor: pointer; padding: 4px 8px;
+            display: inline-flex; align-items: center; justify-content: center;
+            transition: color 0.18s ease, background 0.18s ease;
+        }
+        .ui-modal-close:hover { color: var(--danger); background: var(--hover); }
+        .ui-modal-body { font-size: 0.9rem; line-height: 1.55; }
+        .tab-btn:focus-visible,
+        .btn-logout:focus-visible,
+        .ui-modal-close:focus-visible,
+        .stat-card.clickable:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+        .breakdown-section { margin: 10px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-soft); }
+        .breakdown-section h4 { margin: 0 0 8px; font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+        .breakdown-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 0.88rem; }
+        .breakdown-row:last-child { border-bottom: 0; }
+        .breakdown-row span { color: var(--muted); }
+        .breakdown-row strong { text-align: right; }
+        .breakdown-total { margin-top: 6px; font-weight: 800; font-size: 0.95rem; }
+        .breakdown-note { margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--card-soft); border-radius: var(--radius-sm); font-size: 0.86rem; line-height: 1.45; }
+        .breakdown-note strong { display: block; margin-bottom: 4px; }
+        .threshold-row { display: grid; grid-template-columns: 86px 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 0.86rem; }
+        .threshold-row:last-child { border-bottom: 0; }
+        .status-pill { display: inline-block; padding: 2px 8px; border-radius: var(--radius-sm); font-size: 0.75rem; color: var(--success); background: rgba(74, 222, 128, 0.12); }
+        :root[data-theme="light"] .bg { background: var(--bg); }
+        :root[data-theme="light"] .glow { opacity: 0.12; }
+        :root[data-theme="light"] .header { background: var(--header-bg); border-bottom-color: var(--border); }
+        :root[data-theme="light"] .ptitle,
+        :root[data-theme="light"] .country-info h2 { background: linear-gradient(90deg, var(--title-grad-1), var(--title-grad-2)); -webkit-background-clip: text; background-clip: text; }
+        :root[data-theme="light"] .country-card,
+        :root[data-theme="light"] .top-card { background: var(--card); border-color: var(--border); box-shadow: 0 14px 30px -18px var(--shadow); }
+        :root[data-theme="light"] .stat-card,
+        :root[data-theme="light"] .army-section,
+        :root[data-theme="light"] .army-unit,
+        :root[data-theme="light"] .summary-block,
+        :root[data-theme="light"] .faction-section,
+        :root[data-theme="light"] .faction-item { background: var(--card-soft); border-color: var(--border); }
+        :root[data-theme="light"] .faction-section { background: var(--card); box-shadow: var(--shadow-soft); }
+        :root[data-theme="light"] .summary-text { color: var(--text); }
+        :root[data-theme="light"] .stat-card:hover,
+        :root[data-theme="light"] .army-unit:hover { background: var(--hover); border-color: var(--border-strong); }
+        :root[data-theme="light"] .stat-icon { background: rgba(37, 99, 235, 0.08); border-color: rgba(37, 99, 235, 0.18); }
+        :root[data-theme="light"] .delta-good { color: #15803d; background: rgba(22, 163, 74, 0.10); border-color: rgba(22, 163, 74, 0.25); }
+        :root[data-theme="light"] .delta-bad { color: #b91c1c; background: rgba(220, 38, 38, 0.08); border-color: rgba(220, 38, 38, 0.22); }
+        :root[data-theme="light"] .zone-tick { background: rgba(15, 23, 42, 0.35); }
+        :root[data-theme="light"] .stat-label,
+        :root[data-theme="light"] .army-name,
+        :root[data-theme="light"] .country-info .sub,
+        :root[data-theme="light"] .tops-table th,
+        :root[data-theme="light"] .empty-state,
+        :root[data-theme="light"] .updated-at,
+        :root[data-theme="light"] .footer { color: var(--muted); }
+        :root[data-theme="light"] .stat-value,
+        :root[data-theme="light"] .army-value,
+        :root[data-theme="light"] .army-section h3 { color: var(--text); }
+        :root[data-theme="light"] .tab-btn { background: transparent; color: var(--muted); border: 1px solid transparent; }
+        :root[data-theme="light"] .tab-btn:hover { background: var(--hover); color: var(--text); }
+        :root[data-theme="light"] .tab-btn.active { background: rgba(37, 99, 235, 0.10); color: var(--text-strong); border-color: rgba(37, 99, 235, 0.28); }
+        :root[data-theme="light"] .header-profile { background: var(--card); border-color: var(--border); color: var(--muted); }
+        :root[data-theme="light"] .tops-table th { background: var(--card-strong); color: var(--muted); }
+        :root[data-theme="light"] .tops-table th,
+        :root[data-theme="light"] .tops-table td { border-bottom-color: var(--border); }
+        :root[data-theme="light"] .tops-table tbody tr:nth-child(even) { background: rgba(15, 23, 42, 0.025); }
+        :root[data-theme="light"] .tops-table tr:hover { background: var(--hover); }
+        :root[data-theme="light"] .top-block,
+        :root[data-theme="light"] .podium-card,
+        :root[data-theme="light"] .table-wrap { background: var(--card); border-color: var(--border); }
+        :root[data-theme="light"] .top-rest-item { background: rgba(15, 23, 42, 0.035); }
+        :root[data-theme="light"] .skeleton { background: rgba(15, 23, 42, 0.07); }
+        :root[data-theme="light"] .skeleton::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent); }
+        :root[data-theme="light"] .skeleton-panel { background: var(--card); border-color: var(--border); }
+        :root[data-theme="light"] .podium-value { color: var(--accent); }
+        :root[data-theme="light"] .country-status { color: var(--success); }
+        :root[data-theme="light"] .flag-circle { background: rgba(37, 99, 235, 0.12); color: var(--text); }
+        :root[data-theme="light"] .stat-bar { background: rgba(15, 23, 42, 0.1); }
+        :root[data-theme="light"] .btn-logout { color: var(--danger); border-color: var(--danger); background: rgba(220, 38, 38, 0.08); }
+        :root[data-theme="light"] .ui-toggle { background: #fff; }
+        @media (max-width: 480px) {
+            .container { padding: 16px 12px 24px; }
+            .header { padding: 10px 12px; }
+            .logo { font-size: 1.15rem; }
+            .logo-icon { font-size: 1.5rem; }
+            .header-actions { gap: 6px; }
+            .ui-toggle { min-width: 44px; padding: 6px 9px; font-size: 0.76rem; }
+            #theme-toggle { padding: 6px; }
+            .btn-logout { padding: 8px 12px; font-size: 0.8rem; min-height: 44px; }
+            .tab-btn { padding: 8px 11px; font-size: 0.82rem; min-height: 44px; }
+            .ui-modal-overlay { padding: 10px; }
+            .ui-modal-box { padding: 14px; max-height: 90vh; }
+            .threshold-row { grid-template-columns: 72px 1fr; }
+        }
     </style>
 </head>
 <body onload="initDashboard()">
@@ -312,78 +754,247 @@
         <div class="glow g2"></div>
         <div class="glow g3"></div>
         <header class="header">
-            <div class="logo"><div class="logo-icon">⚔️</div><div class="logo-text">WARLORD<span>RP</span></div></div>
-            <button class="btn-logout" id="btn-logout" onclick="doLogout()">Выйти</button>
+            <div class="header-inner">
+                <div class="logo"><div class="logo-icon">⚔️</div><div class="logo-text">WARLORD<span>RP</span></div></div>
+                <nav class="tabs" role="tablist" aria-label="Разделы">
+                    <button class="tab-btn active" data-tab="my-country" data-i18n="tab_my_country" onclick="switchTab('my-country')">🏴 Моя страна / Группировка</button>
+                    <button class="tab-btn" data-tab="all-countries" data-i18n="tab_all_countries" onclick="switchTab('all-countries')">🌍 Общая статистика</button>
+                    <button class="tab-btn" data-tab="tops" data-i18n="tab_tops" onclick="switchTab('tops')">🏆 Топы</button>
+                </nav>
+                <div class="header-actions">
+                    <div class="ui-controls">
+                        <button class="ui-toggle" id="lang-toggle" type="button" onclick="WarlordUI.toggleLang()">RU / EN</button>
+                        <button class="ui-toggle" id="theme-toggle" type="button" onclick="WarlordUI.toggleTheme()">☀️</button>
+                    </div>
+                    <span class="header-profile" aria-hidden="true">👤</span>
+                    <button class="btn-logout" id="btn-logout" data-i18n="logout" onclick="doLogout()">Выйти</button>
+                </div>
+            </div>
         </header>
         <main class="container">
-            <div class="ptitle">🏴 Кабинет страны</div>
+            <div class="ptitle" data-i18n="dashboard_heading">🏴 Кабинет страны</div>
 
-            <div class="tabs">
-                <button class="tab-btn active" data-tab="my-country" onclick="switchTab('my-country')">🏴 Моя страна</button>
-                <button class="tab-btn" data-tab="all-countries" onclick="switchTab('all-countries')">🌍 Общая статистика</button>
-                <button class="tab-btn" data-tab="tops" onclick="switchTab('tops')">🏆 Топы</button>
-            </div>
-
-            <section id="tab-my-country" class="tab-panel active">
+            <section id="tab-my-country" class="tab-panel active loading">
+                <div id="d-loading-skeleton" class="skeleton-panel" aria-hidden="true">
+                    <div class="skeleton skeleton-line"></div>
+                    <div class="skeleton skeleton-line" style="width:42%;"></div>
+                    <div class="skeleton-grid">
+                        <div class="skeleton skeleton-card"></div>
+                        <div class="skeleton skeleton-card"></div>
+                        <div class="skeleton skeleton-card"></div>
+                        <div class="skeleton skeleton-card"></div>
+                    </div>
+                    <div class="skeleton skeleton-row"></div>
+                </div>
                 <div class="country-card">
-                    <div class="country-header">
+                    <div id="d-no-country" class="empty-state compact" style="display:none;">
+                        <div class="empty-icon">🏳️</div>
+                        <div class="empty-title" data-i18n="no_country_title">Страна не привязана</div>
+                        <div class="empty-sub" data-i18n="no_country_sub">Страна или группировка не привязана</div>
+                    </div>
+                    <div class="country-header country-hero">
                         <div class="flag-circle" id="d-flag">🏳️</div>
                         <div class="country-info">
-                            <h2 id="d-name">Загрузка...</h2>
-                            <div class="sub" id="d-ruler">Правитель: —</div>
-                            <div class="sub" id="d-party">Партия: — | Идеология: —</div>
-                            <div class="country-status" id="d-status">Статус: —</div>
+                            <h2 id="d-name" data-i18n="loading">Загрузка...</h2>
+                            <div class="sub" id="d-ruler" data-i18n="ruler_dash">Правитель: —</div>
+                            <div class="sub" id="d-party" data-i18n="no_party">Партия: — | Идеология: —</div>
+                            <div class="country-status" id="d-status" data-i18n="status_dash">Статус: —</div>
                         </div>
                     </div>
                     <div class="stats-row">
-                        <div class="stat-card"><div class="stat-label">Население</div><div class="stat-value" id="d-population">0</div></div>
-                        <div class="stat-card"><div class="stat-label">Казна</div><div class="stat-value" id="d-budget">0 ₽</div></div>
-                        <div class="stat-card"><div class="stat-label">Доход/день</div><div class="stat-value" id="d-income">+0 ₽</div></div>
-                        <div class="stat-card"><div class="stat-label">Расход/день</div><div class="stat-value" id="d-expenses">-0 ₽</div></div>
-                        <div class="stat-card"><div class="stat-label">Стабильность</div><div class="stat-value" id="d-stability">0%</div><div class="stat-bar"><div class="bar-fill" id="d-bar-stab"></div></div></div>
-                        <div class="stat-card"><div class="stat-label">Счастье</div><div class="stat-value" id="d-happiness">0%</div><div class="stat-bar"><div class="bar-fill" id="d-bar-hap"></div></div></div>
-                        <div class="stat-card"><div class="stat-label">Поддержка войны</div><div class="stat-value" id="d-war-support">0%</div><div class="stat-bar"><div class="bar-fill" id="d-bar-ws"></div></div></div>
-                        <div class="stat-card"><div class="stat-label">Армия</div><div class="stat-value" id="d-army">0</div></div>
-                    </div>
-                    <div class="army-section">
-                        <h3>⚔️ Армия</h3>
-                        <div class="army-grid">
-                            <div class="army-unit"><span class="army-name">Пехота</span><span class="army-value" id="d-army-infantry">0</span></div>
-                            <div class="army-unit"><span class="army-name">Лёгкая техника</span><span class="army-value" id="d-army-light">0</span></div>
-                            <div class="army-unit"><span class="army-name">Тяжёлая техника</span><span class="army-value" id="d-army-heavy">0</span></div>
-                            <div class="army-unit"><span class="army-name">Артиллерия</span><span class="army-value" id="d-army-artillery">0</span></div>
-                            <div class="army-unit"><span class="army-name">БПЛА</span><span class="army-value" id="d-army-drones">0</span></div>
-                            <div class="army-unit"><span class="army-name">Флот</span><span class="army-value" id="d-army-navy">0</span></div>
+                        <div class="stat-card clickable" data-metric="population" role="button" tabindex="0" onclick="openMetricBreakdown('population')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('population');}">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">👥</span><div class="stat-label" data-i18n="metric_population">Население</div></div>
+                            <div class="stat-value" id="d-population">0</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-population"></span></div>
+                            <div class="stat-bar"><div class="bar-fill" id="d-bar-population"></div></div>
+                        </div>
+                        <div class="stat-card clickable" data-metric="budget" role="button" tabindex="0" onclick="openMetricBreakdown('budget')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('budget');}">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">💰</span><div class="stat-label" data-i18n="metric_budget">Бюджет</div></div>
+                            <div class="stat-value" id="d-budget">0 ₽</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-budget"></span></div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">📈</span><div class="stat-label" data-i18n="income_daily">Доход/день</div></div>
+                            <div class="stat-value" id="d-income">+0 ₽</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-income"></span></div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">📉</span><div class="stat-label" data-i18n="expenses_daily">Расход/день</div></div>
+                            <div class="stat-value" id="d-expenses">-0 ₽</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-expenses"></span></div>
+                        </div>
+                        <div class="stat-card clickable" data-metric="stability" role="button" tabindex="0" onclick="openMetricBreakdown('stability')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('stability');}">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">⚖️</span><div class="stat-label" data-i18n="metric_stability">Стабильность</div></div>
+                            <div class="stat-value" id="d-stability">0%</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-stability"></span></div>
+                            <div class="stat-bar bar-zones"><div class="bar-fill" id="d-bar-stab"></div><span class="zone-tick" style="left:25%"></span><span class="zone-tick" style="left:50%"></span><span class="zone-tick" style="left:80%"></span></div>
+                        </div>
+                        <div class="stat-card clickable" data-metric="happiness" role="button" tabindex="0" onclick="openMetricBreakdown('happiness')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('happiness');}">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">😊</span><div class="stat-label" data-i18n="metric_happiness">Счастье</div></div>
+                            <div class="stat-value" id="d-happiness">0%</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-happiness"></span></div>
+                            <div class="stat-bar"><div class="bar-fill" id="d-bar-hap"></div></div>
+                        </div>
+                        <div class="stat-card clickable" data-metric="war_support" role="button" tabindex="0" onclick="openMetricBreakdown('war_support')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('war_support');}">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">🔥</span><div class="stat-label" data-i18n="metric_war_support">Поддержка войны</div></div>
+                            <div class="stat-value" id="d-war-support">0%</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-war_support"></span></div>
+                            <div class="stat-bar"><div class="bar-fill" id="d-bar-ws"></div></div>
+                        </div>
+                        <div class="stat-card clickable" data-metric="army" role="button" tabindex="0" onclick="openMetricBreakdown('army')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('army');}">
+                            <div class="stat-head"><span class="stat-icon" aria-hidden="true">⚔️</span><div class="stat-label" data-i18n="metric_army">Армия</div></div>
+                            <div class="stat-value" id="d-army">0</div>
+                            <div class="stat-meta"><span class="delta-badge" id="d-delta-army"></span></div>
                         </div>
                     </div>
-                    <div class="updated-at" id="d-updated">Обновлено: —</div>
+                    <div class="summary-block" id="d-summary-block">
+                        <h3 data-i18n="summary_heading">📝 Итоги</h3>
+                        <blockquote class="summary-text" id="d-summary">—</blockquote>
+                    </div>
+                    <div class="army-section">
+                        <h3 data-i18n="army_section">⚔️ Армия</h3>
+                        <div class="army-grid">
+                            <div class="army-unit"><span class="army-name" data-i18n="army_infantry">Пехота</span><span class="army-value" id="d-army-infantry">0</span></div>
+                            <div class="army-unit"><span class="army-name" data-i18n="army_light">Лёгкая техника</span><span class="army-value" id="d-army-light">0</span></div>
+                            <div class="army-unit"><span class="army-name" data-i18n="army_heavy">Тяжёлая техника</span><span class="army-value" id="d-army-heavy">0</span></div>
+                            <div class="army-unit"><span class="army-name" data-i18n="army_artillery">Артиллерия</span><span class="army-value" id="d-army-artillery">0</span></div>
+                            <div class="army-unit"><span class="army-name" data-i18n="army_drones">БПЛА</span><span class="army-value" id="d-army-drones">0</span></div>
+                            <div class="army-unit"><span class="army-name" data-i18n="army_navy">Флот</span><span class="army-value" id="d-army-navy">0</span></div>
+                        </div>
+                    </div>
+                    <div class="updated-at" id="d-updated" data-i18n="updated_dash">Обновлено: —</div>
+                </div>
+                <div class="faction-section" id="d-factions-block">
+                    <h3 data-i18n="factions_heading">🏛 Группировки</h3>
+                    <div id="d-factions-list" class="faction-list"></div>
                 </div>
             </section>
 
             <section id="tab-all-countries" class="tab-panel">
                 <div class="top-card">
-                    <div class="ptitle">🌍 Все страны</div>
+                    <div class="ptitle" data-i18n="all_countries_title">🌍 Все страны</div>
                     <div id="all-countries-list">
-                        <div class="empty-state">Загрузка...</div>
+                        <div class="skeleton-stack" aria-hidden="true"><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>
                     </div>
                 </div>
             </section>
 
             <section id="tab-tops" class="tab-panel">
                 <div class="top-card">
-                    <div class="ptitle">🏆 Топы стран</div>
+                    <div class="ptitle" data-i18n="tops_title">🏆 Топы стран</div>
                     <div id="tops-list">
-                        <div class="empty-state">Загрузка...</div>
+                        <div class="skeleton-stack" aria-hidden="true"><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>
                     </div>
                 </div>
             </section>
         </main>
-        <footer class="footer"><div class="footer-line"></div><div class="footer-text">WARLORD RP — Кабинет страны</div></footer>
+        <footer class="footer"><div class="footer-line"></div><div class="footer-text" data-i18n="footer_dashboard">WARLORD RP — Кабинет страны</div></footer>
+    </div>
+    <div id="country-modal" class="ui-modal-overlay" role="dialog" aria-modal="true" onclick="if(event.target===this)closeCountryModal()">
+        <div class="ui-modal-box">
+            <div class="ui-modal-header">
+                <h3 id="cm-title" data-i18n="country_modal_title">Страна</h3>
+                <button type="button" class="ui-modal-close" aria-label="Закрыть" data-i18n-aria-label="close" onclick="closeCountryModal()">✕</button>
+            </div>
+            <div id="cm-body" class="ui-modal-body" data-i18n="loading">Загрузка...</div>
+        </div>
+    </div>
+    <div id="breakdown-modal" class="ui-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="bm-title" onclick="if(event.target===this)closeBreakdownModal()">
+        <div class="ui-modal-box">
+            <div class="ui-modal-header">
+                <h3 id="bm-title" data-i18n="breakdown_heading">Пояснение</h3>
+                <button type="button" class="ui-modal-close" aria-label="Закрыть" data-i18n-aria-label="close" onclick="closeBreakdownModal()">✕</button>
+            </div>
+            <div id="bm-body" class="ui-modal-body"></div>
+        </div>
     </div>
     <script>
         var APP_BASE = window.location.origin;
+        var UI = window.WarlordUI || null;
+        function tr(key, params){ return UI ? UI.t(key, params) : key; }
+        function fmtNum(v){ return (Number(v)||0).toLocaleString(); }
+        function fmtSigned(v){ var n=Number(v)||0; return (n>=0?'+':'')+n.toLocaleString(); }
+        function fmtCompact(v){ var n=Math.round(Number(v)*10)/10; return Math.abs(n)>=1000 ? n.toLocaleString() : String(n); }
+        function setDelta(id, value, suffix, invert){
+            var el=document.getElementById(id); if(!el) return;
+            if(value===null || value===undefined || value==='' || isNaN(Number(value))){ el.style.display='none'; el.textContent=''; return; }
+            var n=Number(value);
+            if(Math.abs(n)<0.005){ el.style.display='none'; el.textContent=''; return; }
+            var good = invert ? n < 0 : n > 0;
+            el.className = 'delta-badge ' + (good ? 'delta-good' : 'delta-bad');
+            el.style.display='inline-flex';
+            el.textContent = (n>0?'+':'') + fmtCompact(n) + (suffix||'');
+        }
+        function clearDeltas(){
+            ['population','budget','income','expenses','stability','happiness','war_support','army'].forEach(function(k){
+                var el=document.getElementById('d-delta-'+k); if(el){ el.style.display='none'; el.textContent=''; }
+            });
+        }
+        function renderDeltas(c){
+            clearDeltas();
+            var b=c && c.breakdown; if(!b) return;
+            if(b.population) setDelta('d-delta-population', b.population.delta_pop, '');
+            if(b.budget) setDelta('d-delta-budget', b.budget.net_daily, ' ₽');
+            if(b.army) setDelta('d-delta-army', b.army.volunteers_per_day, '');
+        }
+        function renderSummary(text){
+            var el=document.getElementById('d-summary'); if(!el) return;
+            var val=text && String(text).trim() ? String(text).trim() : '—';
+            el.textContent=val;
+            el.title=val;
+        }
+        function buildClientSummary(c){
+            if(!c) return '';
+            var parts=[];
+            if(c.status) parts.push(tr("status")+": "+(UI ? UI.statusLabel(c.status,false) : c.status));
+            parts.push(tr("metric_population")+": "+fmtNum(c.population||0));
+            parts.push(tr("metric_budget")+": "+fmtNum(c.budget||0)+" ₽");
+            parts.push(tr("metric_stability")+": "+(Number(c.stability)||0).toFixed(1)+"%");
+            return parts.join(" · ");
+        }
+        function getCountrySummary(c){
+            return (c && (c.summary || c.news_summary || c.last_summary || c.itogi || c.card_summary)) || buildClientSummary(c);
+        }
+        function finishLoading(){
+            var section=document.getElementById('tab-my-country');
+            if(section) section.classList.remove('loading');
+            var sk=document.getElementById('d-loading-skeleton');
+            if(sk) sk.style.display='none';
+        }
+        function hideNoCountryBanner(){
+            var banner=document.getElementById('d-no-country');
+            if(banner) banner.style.display='none';
+        }
+        function skeletonRows(n){
+            var out='<div class="skeleton-stack" aria-hidden="true">';
+            for(var i=0;i<(n||4);i++) out+='<div class="skeleton skeleton-row"></div>';
+            return out+'</div>';
+        }
+        function emptyState(icon, title, sub){
+            return '<div class="empty-state compact"><div class="empty-icon">'+esc(icon||'📭')+'</div><div class="empty-title">'+esc(title||tr('no_data'))+'</div>'+(sub?'<div class="empty-sub">'+esc(sub)+'</div>':'')+'</div>';
+        }
+        function renderFactions(){
+            var wrap=document.getElementById('d-factions-list'); if(!wrap) return;
+            var list=LAST.factions||[];
+            if(!list.length){
+                wrap.innerHTML=emptyState('🏛', tr("no_factions"), '');
+                return;
+            }
+            wrap.innerHTML=list.map(function(f){
+                var status=UI ? UI.statusLabel(f.status,false) : (f.status||'—');
+                return '<div class="faction-item"><strong>'+esc(f.name||'—')+'</strong><span class="faction-meta">'+esc(status||'—')+'</span>'+(f.description?'<span>'+esc(f.description)+'</span>':'')+'</div>';
+            }).join('');
+        }
+        async function loadFactions(){
+            try {
+                var data=await api("/api/factions","GET");
+                LAST.factions=(data && data.factions) || (Array.isArray(data)?data:[]);
+            } catch(e){ LAST.factions=[]; }
+            renderFactions();
+        }
+        var LAST = { country:null, faction:null, list:null, tops:null, modalCountry:null, metric:null, noCountry:false, factions:null };
         console.log("DASHBOARD LOADED, APP_BASE=" + APP_BASE);
-        function esc(str){ return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+        function esc(str){ return String(str==null?'':str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
         function setToken(token){ var d=new Date(); d.setTime(d.getTime()+24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
         function doLogout(){
             try { fetch(APP_BASE+"/api/logout",{ method:"POST", credentials:"include" }); } catch(e){}
@@ -394,9 +1005,9 @@
             var opts={ method:method, headers:{ "Content-Type":"application/json" }, credentials:"include" };
             if(body) opts.body=JSON.stringify(body);
             var resp=await fetch(APP_BASE+path,opts);
-            if(resp.status===401){ if(window.__warlordHandle401) window.__warlordHandle401(); throw new Error("Сессия истекла. Войдите снова."); }
+            if(resp.status===401){ if(window.__warlordHandle401) window.__warlordHandle401(); throw new Error(tr("session_expired")); }
             var data=await resp.json().catch(()=>({}));
-            if(!resp.ok) throw new Error(data.detail||"Ошибка запроса");
+            if(!resp.ok) throw new Error(data.detail||tr("request_error"));
             return data;
         }
         async function switchTab(tab){
@@ -410,22 +1021,112 @@
         }
         async function loadMyCountry(){
             try {
-                var c=await api("/api/my_country","GET");
+                var c=await api("/api/my_country?include=breakdown","GET");
+                LAST.country=c; LAST.faction=null;
                 renderCountry(c);
+                return;
             } catch(err){
-                console.error('Ошибка загрузки страны:',err);
-                if(String(err.message||'').toLowerCase().indexOf('не привязана')!==-1){
-                    showNoCountry();
+                if(String(err.message||'').toLowerCase().indexOf('не привязана')===-1 && String(err.message||'').toLowerCase().indexOf('not linked')===-1){
+                    console.error('Ошибка загрузки страны:',err);
+                    document.getElementById('d-name').textContent=tr("error_load_prefix",{v:err.message});
+                    finishLoading();
                     return;
                 }
-                document.getElementById('d-name').textContent="Ошибка загрузки: "+err.message;
             }
+            try {
+                var f=await api("/api/my_faction","GET");
+                LAST.faction=f; LAST.country=null;
+                renderFaction(f);
+                return;
+            } catch(err2){
+                if(String(err2.message||'').toLowerCase().indexOf('не привязана')===-1 && String(err2.message||'').toLowerCase().indexOf('not linked')===-1){
+                    console.error('Ошибка загрузки группировки:',err2);
+                }
+            }
+            showNoCountry();
+        }
+        function clearArmy(){
+            ['d-army-infantry','d-army-light','d-army-heavy','d-army-artillery','d-army-drones','d-army-navy'].forEach(function(id){
+                document.getElementById(id).textContent="—";
+            });
+            ['d-bar-population','d-bar-stab','d-bar-hap','d-bar-ws'].forEach(function(id){
+                var el=document.getElementById(id); if(el) el.style.width="0%";
+            });
+        }
+        function renderFaction(f){
+            LAST.noCountry=false;
+            finishLoading(); hideNoCountryBanner();
+            document.getElementById('d-name').textContent=f.name||tr("unknown");
+            document.getElementById('d-ruler').textContent=tr("type_faction");
+            document.getElementById('d-party').textContent=tr("description_template",{v:(f.description||"—")});
+            document.getElementById('d-status').textContent=tr("status_template",{v:(f.status||"—")});
+            document.getElementById('d-flag').textContent="🏛";
+            document.getElementById('d-population').textContent="—";
+            document.getElementById('d-budget').textContent=(f.budget||0).toLocaleString()+" ₽";
+            document.getElementById('d-income').textContent="—";
+            document.getElementById('d-expenses').textContent="—";
+            document.getElementById('d-stability').textContent="—";
+            document.getElementById('d-happiness').textContent="—";
+            document.getElementById('d-war-support').textContent="—";
+            document.getElementById('d-army').textContent=(f.strength||0).toLocaleString();
+            clearDeltas();
+            clearArmy();
+            renderSummary(f.description || '—');
+            document.getElementById('d-army-infantry').textContent=(f.strength||0).toLocaleString();
+            document.getElementById('d-updated').textContent=tr("updated_template",{v:new Date().toLocaleTimeString(UI&&UI.getLang()==='en'?'en-US':'ru-RU')});
+        }
+        function openCountryModal(name){
+            var modal=document.getElementById('country-modal');
+            var body=document.getElementById('cm-body');
+            document.getElementById('cm-title').textContent=name;
+            body.textContent=tr("loading");
+            modal.style.display='flex';
+            api("/api/country/"+encodeURIComponent(name),"GET").then(function(c){
+                LAST.modalCountry=c;
+                renderCountryModal();
+            }).catch(function(err){
+                body.innerHTML='<div style="color:var(--danger);">'+esc(tr("error_modal_prefix",{v:err.message||tr("load_error")}))+'</div>';
+            });
+        }
+        function renderCountryModal(){
+            var c=LAST.modalCountry;
+            if(!c) return;
+            document.getElementById('cm-title').textContent=(c.flag_file_id?'🏁 ':'🏳️ ')+(c.name||'');
+            var rows=[
+                [tr("ruler"), c.ruler||'—'],
+                [tr("party"), c.party||'—'],
+                [tr("ideology"), c.ideology||'—'],
+                [tr("status"), UI ? UI.statusLabel(c.status,false) : (c.status||'—')],
+                [tr("metric_population"), (c.population||0).toLocaleString()],
+                [tr("metric_budget"), (c.budget||0).toLocaleString()+' ₽'],
+                [tr("income_modal"), '+'.concat((c.income_daily||0).toLocaleString(),' ₽')],
+                [tr("expenses_modal"), '-'.concat((c.expenses_daily||0).toLocaleString(),' ₽')],
+                [tr("metric_stability"), (c.stability||0).toFixed(1)+'%'],
+                [tr("metric_happiness"), (c.happiness||0).toFixed(1)+'%'],
+                [tr("metric_war_support"), (c.war_support||0).toFixed(1)+'%'],
+                [tr("army_infantry_modal"), (c.army_infantry||0).toLocaleString()],
+                [tr("light_tech"), (c.army_light_vehicles||0).toLocaleString()],
+                [tr("heavy_tech"), (c.army_heavy_wheeled||0).toLocaleString()],
+                [tr("artillery"), (c.army_artillery||0).toLocaleString()],
+                [tr("drones"), (c.army_drones||0).toLocaleString()],
+                [tr("navy"), (c.army_navy||0).toLocaleString()]
+            ];
+            document.getElementById('cm-body').innerHTML=rows.map(function(r){
+                return '<div class="breakdown-row"><span>'+esc(r[0])+'</span><strong>'+esc(r[1])+'</strong></div>';
+            }).join('');
+        }
+        function closeCountryModal(){
+            document.getElementById('country-modal').style.display='none';
         }
         function showNoCountry(){
-            document.getElementById('d-name').textContent="Страна не привязана";
-            document.getElementById('d-ruler').textContent="Правитель: —";
-            document.getElementById('d-party').textContent="Партия: — | Идеология: —";
-            document.getElementById('d-status').textContent="Статус: —";
+            LAST.country=null; LAST.faction=null; LAST.noCountry=true;
+            finishLoading();
+            var banner=document.getElementById('d-no-country');
+            if(banner) banner.style.display='block';
+            document.getElementById('d-name').textContent=tr("no_country");
+            document.getElementById('d-ruler').textContent=tr("no_country_sub");
+            document.getElementById('d-party').textContent=tr("no_party");
+            document.getElementById('d-status').textContent=tr("status_dash");
             document.getElementById('d-flag').textContent="🏳️";
             document.getElementById('d-population').textContent="—";
             document.getElementById('d-budget').textContent="—";
@@ -435,22 +1136,18 @@
             document.getElementById('d-happiness').textContent="—";
             document.getElementById('d-war-support').textContent="—";
             document.getElementById('d-army').textContent="—";
-            document.getElementById('d-army-infantry').textContent="—";
-            document.getElementById('d-army-light').textContent="—";
-            document.getElementById('d-army-heavy').textContent="—";
-            document.getElementById('d-army-artillery').textContent="—";
-            document.getElementById('d-army-drones').textContent="—";
-            document.getElementById('d-army-navy').textContent="—";
-            ['d-bar-stab','d-bar-hap','d-bar-ws'].forEach(function(id){
-                var el=document.getElementById(id); if(el) el.style.width="0%";
-            });
-            document.getElementById('d-updated').textContent="Обновлено: —";
+            clearDeltas();
+            clearArmy();
+            renderSummary('—');
+            document.getElementById('d-updated').textContent=tr("updated_dash");
         }
         function renderCountry(c){
-            document.getElementById('d-name').textContent=c.name||"Неизвестно";
-            document.getElementById('d-ruler').textContent="Правитель: "+(c.ruler||"—");
-            document.getElementById('d-party').textContent="Партия: "+(c.party||"—")+" | Идеология: "+(c.ideology||"—");
-            document.getElementById('d-status').textContent="Статус: "+(c.status||"—");
+            LAST.noCountry=false;
+            finishLoading(); hideNoCountryBanner();
+            document.getElementById('d-name').textContent=c.name||tr("unknown");
+            document.getElementById('d-ruler').textContent=tr("ruler_template",{v:(c.ruler||"—")});
+            document.getElementById('d-party').textContent=tr("party_ideology_template",{party:(c.party||"—"),ideology:(c.ideology||"—")});
+            document.getElementById('d-status').textContent=tr("status_template",{v:(UI ? UI.statusLabel(c.status,false) : (c.status||"—"))});
             document.getElementById('d-flag').textContent=c.flag_file_id?"🏁":"🏳️";
             document.getElementById('d-population').textContent=(c.population||0).toLocaleString();
             document.getElementById('d-budget').textContent=(c.budget||0).toLocaleString()+" ₽";
@@ -463,49 +1160,239 @@
             document.getElementById('d-bar-stab').style.width=Math.max(0,Math.min(100,c.stability||0))+"%";
             document.getElementById('d-bar-hap').style.width=Math.max(0,Math.min(100,c.happiness||0))+"%";
             document.getElementById('d-bar-ws').style.width=Math.max(0,Math.min(100,c.war_support||0))+"%";
+            var popCap=Number(c.population_capacity || (c.breakdown && c.breakdown.population && c.breakdown.population.capacity) || 0);
+            var popPct=popCap>0 ? Math.max(0,Math.min(100,(Number(c.population||0)/popCap)*100)) : 0;
+            var popBar=document.getElementById('d-bar-population'); if(popBar) popBar.style.width=popPct+"%";
+            renderDeltas(c);
+            renderSummary(getCountrySummary(c));
             document.getElementById('d-army-infantry').textContent=(c.army_infantry||0).toLocaleString();
             document.getElementById('d-army-light').textContent=(c.army_light_vehicles||0).toLocaleString();
             document.getElementById('d-army-heavy').textContent=(c.army_heavy_wheeled||0).toLocaleString();
             document.getElementById('d-army-artillery').textContent=(c.army_artillery||0).toLocaleString();
             document.getElementById('d-army-drones').textContent=(c.army_drones||0).toLocaleString();
             document.getElementById('d-army-navy').textContent=(c.army_navy||0).toLocaleString();
-            document.getElementById('d-updated').textContent="Обновлено: "+new Date().toLocaleTimeString('ru-RU');
+            document.getElementById('d-updated').textContent=tr("updated_template",{v:new Date().toLocaleTimeString(UI&&UI.getLang()==='en'?'en-US':'ru-RU')});
         }
         async function loadAllCountries(){
+            if(!LAST.list) document.getElementById('all-countries-list').innerHTML=skeletonRows(5);
             try {
                 var data=await api("/api/countries","GET");
-                var countries=data.countries||[];
-                var html='<div class="table-wrap"><table class="tops-table"><thead><tr><th>#</th><th>Флаг</th><th>Страна</th><th>Население</th><th>Бюджет</th><th>Армия</th><th>Статус</th></tr></thead><tbody>';
-                countries.forEach(function(c,i){
-                    html+='<tr><td class="top-rank">'+(i+1)+'</td><td>'+(c.flag_file_id?'🏁':'🏳️')+'</td><td><strong>'+esc(c.name)+'</strong></td><td>'+(c.population||0).toLocaleString()+'</td><td>'+(c.budget||0).toLocaleString()+' ₽</td><td>'+(c.army_infantry||0).toLocaleString()+'</td><td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:0.75rem;color:#4ade80">'+c.status+'</span></td></tr>';
-                });
-                html+='</tbody></table></div>';
-                document.getElementById('all-countries-list').innerHTML=html;
+                LAST.list=data.countries||[];
+                renderAllCountries();
             } catch(err){
                 console.error('Ошибка загрузки стран:',err);
-                document.getElementById('all-countries-list').innerHTML='<div class="empty-state">Ошибка: '+err.message+'</div>';
+                document.getElementById('all-countries-list').innerHTML=emptyState('🌍', tr("error_load_prefix",{v:err.message}), '');
             }
+        }
+        function renderAllCountries(){
+            var countries=LAST.list||[];
+            if(!countries.length){ document.getElementById('all-countries-list').innerHTML=emptyState('🌍', tr("no_countries_empty"), tr("no_data")); return; }
+            var html='<div class="table-wrap"><table class="tops-table stats-table"><thead><tr><th>#</th><th>'+esc(tr("table_flag"))+'</th><th>'+esc(tr("table_country"))+'</th><th>'+esc(tr("table_population"))+'</th><th>'+esc(tr("table_budget"))+'</th><th>'+esc(tr("table_army"))+'</th><th>'+esc(tr("table_status"))+'</th></tr></thead><tbody>';
+            countries.forEach(function(c,i){
+                html+='<tr style="cursor:pointer;" data-name="'+esc(c.name)+'" onclick="openCountryModal(this.dataset.name)"><td class="top-rank">'+(i+1)+'</td><td>'+(c.flag_file_id?'🏁':'🏳️')+'</td><td><strong>'+esc(c.name)+'</strong></td><td>'+(c.population||0).toLocaleString()+'</td><td>'+(c.budget||0).toLocaleString()+' ₽</td><td>'+(c.army_infantry||0).toLocaleString()+'</td><td><span class="status-pill">'+esc(UI ? UI.statusLabel(c.status,false) : c.status)+'</span></td></tr>';
+            });
+            html+='</tbody></table></div>';
+            document.getElementById('all-countries-list').innerHTML=html;
         }
         async function loadTops(){
+            if(!LAST.tops) document.getElementById('tops-list').innerHTML=skeletonRows(3);
             try {
                 var tops=await api("/api/tops","GET");
-                var html='<div class="table-wrap"><table class="tops-table"><thead><tr><th>#</th><th>Топ</th><th>1-е место</th><th>2-е место</th><th>3-е место</th></tr></thead><tbody>';
-                tops.forEach(function(top,i){
-                    var items=top.items||[];
-                    html+='<tr><td class="top-rank">'+(i+1)+'</td><td><strong>'+esc(top.name)+'</strong></td><td>'+(items[0]?esc(items[0].name||items[0].country_name):'—')+'</td><td>'+(items[1]?esc(items[1].name||items[1].country_name):'—')+'</td><td>'+(items[2]?esc(items[2].name||items[2].country_name):'—')+'</td></tr>';
-                });
-                html+='</tbody></table></div>';
-                document.getElementById('tops-list').innerHTML=html;
+                LAST.tops=tops||[];
+                renderTops();
             } catch(err){
                 console.error('Ошибка загрузки топов:',err);
-                document.getElementById('tops-list').innerHTML='<div class="empty-state">Ошибка: '+err.message+'</div>';
+                document.getElementById('tops-list').innerHTML=emptyState('🏆', tr("error_load_prefix",{v:err.message}), '');
             }
         }
+        function renderTops(){
+            var tops=LAST.tops||[];
+            var wrap=document.getElementById('tops-list');
+            if(!tops.length){ wrap.innerHTML=emptyState('🏆', tr("no_tops_empty"), tr("no_data")); return; }
+            var medals=['🥇','🥈','🥉'];
+            var html='';
+            tops.forEach(function(top){
+                var items=top.items||[];
+                var orderLabel=top.order_type==='asc' ? tr("sort_asc") : tr("sort_desc");
+                html+='<div class="top-block"><div class="top-block-head"><div class="top-block-title">'+esc(top.name||'—')+'</div><span class="status-pill">'+esc(orderLabel)+'</span></div>';
+                if(!items.length){
+                    html+=emptyState('📊', tr("no_data"), '')+'</div>';
+                    return;
+                }
+                var podium=items.slice(0,3);
+                html+='<div class="podium-grid">';
+                podium.forEach(function(it, idx){
+                    var nm=it.name||it.country_name||'—';
+                    var val=it.value!==undefined?it.value:it.score;
+                    html+='<div class="podium-card podium-'+(idx+1)+'">'+
+                        '<div class="podium-medal" aria-hidden="true">'+medals[idx]+'</div>'+
+                        '<div class="podium-rank">#'+(idx+1)+'</div>'+
+                        '<div class="podium-name">'+esc(nm)+'</div>'+
+                        (val!==undefined?'<div class="podium-value">'+esc(Number(val).toLocaleString())+'</div>':'')+
+                        '</div>';
+                });
+                html+='</div>';
+                if(items.length>3){
+                    html+='<div class="top-rest-list">';
+                    items.slice(3).forEach(function(it, idx){
+                        var nm=it.name||it.country_name||'—';
+                        var val=it.value!==undefined?it.value:it.score;
+                        html+='<div class="top-rest-item"><span class="top-rank">#'+(idx+4)+'</span><span class="top-rest-name">'+esc(nm)+'</span><strong>'+(val!==undefined?esc(Number(val).toLocaleString()):'—')+'</strong></div>';
+                    });
+                    html+='</div>';
+                }
+                html+='</div>';
+            });
+            wrap.innerHTML=html;
+        }
+        function breakdownSection(title, rows, total){
+            var html='<div class="breakdown-section"><h4>'+esc(title)+'</h4>';
+            (rows||[]).forEach(function(r){
+                html+='<div class="breakdown-row"><span>'+esc(r[0])+'</span><strong>'+esc(r[1])+'</strong></div>';
+            });
+            if(total){ html+='<div class="breakdown-total">'+esc(total)+'</div>'; }
+            return html+'</div>';
+        }
+        function breakdownNote(text){
+            if(!text) return '';
+            return '<div class="breakdown-note"><strong>'+esc(tr("why"))+'</strong>'+esc(text)+'</div>';
+        }
+        function thresholdRows(thresholds){
+            return (thresholds||[]).map(function(x){
+                var rule=x.rule, eff=x.effect;
+                if(x.threshold===80){ rule=tr("stab_rule_80"); eff=tr("mob_eff_80"); }
+                return '<div class="threshold-row"><strong>'+esc(rule||String(x.threshold||''))+'</strong><span>'+esc(eff||'')+'</span></div>';
+            }).join('');
+        }
+        function renderMetricBreakdown(metric, b){
+            var body=document.getElementById('bm-body');
+            if(!b || !b[metric]){ body.innerHTML='<div class="empty-state">'+esc(tr("no_data_breakdown"))+'</div>'; return; }
+            var m=b[metric], html='';
+            if(metric==='population'){
+                html+=breakdownSection(tr("metric_population"),[
+                    [tr("current"), fmtNum(m.current)],
+                    [tr("capacity"), fmtNum(m.capacity)],
+                    [tr("act_label"), fmtSigned(m.act)],
+                    [tr("ls_label"), fmtSigned(m.life_level_delta)],
+                    [tr("mood_label"), fmtSigned(m.mood)],
+                    [tr("event_pop_label"), fmtSigned(m.event_pop)],
+                    [tr("pop_accumulator"), (Number(m.pop_accumulator)||0).toFixed(2)]
+                ], tr("net_total_pop",{v:fmtSigned(m.delta_pop)}));
+                html+=breakdownNote(m.note||m.why);
+            } else if(metric==='budget'){
+                var inc=m.income_breakdown||(m.breakdown&&m.breakdown.income)||{};
+                var exp=m.expenses_breakdown||(m.breakdown&&m.breakdown.expenses)||{};
+                html+=breakdownSection(tr("budget_income"),[
+                    [tr("budget_base"), fmtNum(inc.base)+' ₽'],
+                    [tr("budget_taxes"), fmtNum(inc.taxes)+' ₽'],
+                    [tr("budget_factories"), fmtNum(inc.factories)+' ₽'],
+                    [tr("budget_ports"), fmtNum(inc.ports)+' ₽'],
+                    [tr("budget_trade"), fmtNum(inc.trade)+' ₽']
+                ], tr("total_income",{v:fmtNum(m.income_daily)}));
+                html+=breakdownSection(tr("budget_expenses"),[
+                    [tr("exp_soldiers"), fmtNum(exp.soldiers)+' ₽'],
+                    [tr("exp_light"), fmtNum(exp.light_tech)+' ₽'],
+                    [tr("exp_heavy"), fmtNum(exp.heavy_tech)+' ₽'],
+                    [tr("exp_rockets"), fmtNum(exp.rockets)+' ₽']
+                ], tr("total_expenses",{v:fmtNum(m.expenses_daily)}));
+                html+='<div class="breakdown-total">'+esc(tr("net_total",{v:fmtSigned(m.net_daily)}))+'</div>';
+                html+=breakdownNote(m.note||m.why);
+            } else if(metric==='army'){
+                html+=breakdownSection(tr("metric_army"),[
+                    [tr("current_army"), fmtNum(m.current)],
+                    [tr("population_label"), fmtNum(m.population)],
+                    [tr("max_by_population"), fmtNum(m.max_by_population)],
+                    [tr("free_population"), fmtNum(m.free_population)],
+                    [tr("mobilization_limit"), (Number(m.mobilization_limit_percent)||0).toFixed(0)+'%'],
+                    [tr("volunteers_per_day"), '+'+fmtNum(m.volunteers_per_day)],
+                    [tr("clamp_reason"), m.clamp_reason||tr("no_clamp")]
+                ], null);
+                html+=breakdownNote(m.note||m.why);
+            } else if(metric==='stability'){
+                html+=breakdownSection(tr("metric_stability"),[
+                    [tr("current"), (Number(m.current)||0).toFixed(1)+'%'],
+                    [tr("active_effect"), m.active_effect||'—']
+                ], null);
+                var stRows=(m.thresholds||[]).map(function(x){
+                    var map={80:['stab_rule_80','stab_eff_80'],60:['stab_rule_60','stab_eff_60'],50:['stab_rule_50','stab_eff_50'],25:['stab_rule_25','stab_eff_25'],0:['stab_rule_0','stab_eff_0']};
+                    var keys=map[x.threshold]||[];
+                    return [tr(keys[0]||String(x.rule||'')), tr(keys[1]||String(x.effect||''))];
+                });
+                html+=breakdownSection(tr("stability_thresholds"),stRows,null);
+                html+=breakdownNote(m.note||m.why);
+            } else if(metric==='happiness'){
+                html+=breakdownSection(tr("metric_happiness"),[
+                    [tr("current"), (Number(m.current)||0).toFixed(1)+'%'],
+                    [tr("happiness_mood"), fmtSigned(m.mood)]
+                ], null);
+                var hRows=(m.thresholds||[]).map(function(x){
+                    var map={80:'happy_eff_80',60:'happy_eff_60',40:'happy_eff_40',20:'happy_eff_20',0:'happy_eff_0'};
+                    return [x.rule||String(x.threshold||''), tr(map[x.threshold]||String(x.effect||''))];
+                });
+                html+=breakdownSection(tr("stability_thresholds"),hRows,null);
+                html+='<div class="breakdown-section"><h4>'+esc(tr("influences"))+'</h4><div class="breakdown-row"><span>'+esc(tr("happy_inf_1"))+'</span></div><div class="breakdown-row"><span>'+esc(tr("happy_inf_2"))+'</span></div></div>';
+                html+=breakdownNote(m.note||m.why);
+            } else if(metric==='war_support'){
+                html+=breakdownSection(tr("metric_war_support"),[
+                    [tr("current"), (Number(m.current)||0).toFixed(1)+'%'],
+                    [tr("support_gov"), (Number(m.support_gov)||0).toFixed(1)+'%'],
+                    [tr("mobilization_limit"), (Number(m.mobilization_limit_percent)||0).toFixed(0)+'%']
+                ], null);
+                var wRows=(m.thresholds||[]).map(function(x){
+                    var map={80:['mob_rule_80','mob_eff_80'],60:['mob_rule_60','mob_eff_60'],40:['mob_rule_40','mob_eff_40'],20:['mob_rule_20','mob_eff_20'],0:['mob_rule_0','mob_eff_0']};
+                    var keys=map[x.threshold]||[];
+                    return [tr(keys[0]||String(x.rule||'')), tr(keys[1]||String(x.effect||''))];
+                });
+                html+=breakdownSection(tr("stability_thresholds"),wRows,null);
+                html+='<div class="breakdown-section"><h4>'+esc(tr("influences"))+'</h4><div class="breakdown-row"><span>'+esc(tr("ws_inf_1"))+'</span></div><div class="breakdown-row"><span>'+esc(tr("ws_inf_2"))+'</span></div></div>';
+                html+=breakdownNote(m.note||m.why);
+            } else {
+                html+='<div class="empty-state">'+esc(tr("no_data_breakdown"))+'</div>';
+            }
+            body.innerHTML=html;
+        }
+        async function openMetricBreakdown(metric){
+            LAST.metric=metric;
+            var modal=document.getElementById('breakdown-modal');
+            document.getElementById('bm-title').textContent=tr("breakdown_title",{metric:tr("metric_"+metric)});
+            document.getElementById('bm-body').innerHTML='<div class="empty-state">'+esc(tr("loading_data"))+'</div>';
+            modal.style.display='flex';
+            var b=LAST.country&&LAST.country.breakdown;
+            if(!b && LAST.country && LAST.country.name){
+                try {
+                    b=await api("/api/country/"+encodeURIComponent(LAST.country.name)+"/breakdown","GET");
+                    LAST.country.breakdown=b;
+                } catch(e){ b=null; }
+            }
+            if(LAST.metric!==metric) return;
+            renderMetricBreakdown(metric,b);
+        }
+        function closeBreakdownModal(){
+            document.getElementById('breakdown-modal').style.display='none';
+            LAST.metric=null;
+        }
+        function rerenderForLanguage(){
+            if(LAST.country) renderCountry(LAST.country);
+            else if(LAST.faction) renderFaction(LAST.faction);
+            else if(LAST.noCountry) showNoCountry();
+            if(LAST.list) renderAllCountries();
+            if(LAST.tops) renderTops();
+            if(LAST.factions) renderFactions();
+            if(LAST.modalCountry) renderCountryModal();
+            if(LAST.metric){
+                document.getElementById('bm-title').textContent=tr("breakdown_title",{metric:tr("metric_"+LAST.metric)});
+                renderMetricBreakdown(LAST.metric, LAST.country&&LAST.country.breakdown);
+            }
+        }
+        document.addEventListener('warlord:langchange', rerenderForLanguage);
+        document.addEventListener('keydown', function(e){
+            if(e.key==='Escape'){ closeBreakdownModal(); closeCountryModal(); }
+        });
         async function loadCountries() {
             await loadAllCountries();
         }
 
-        function initDashboard(){ loadMyCountry(); setInterval(loadMyCountry,60000); }
+        function initDashboard(){ loadMyCountry(); loadFactions(); setInterval(loadMyCountry,60000); }
     </script>
 </body>
 </html>

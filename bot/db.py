@@ -20,6 +20,71 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _ensure_settings_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settings (
+            scope TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (scope, key)
+        )
+        """
+    )
+
+
+DEFAULT_USER_SETTINGS = {"notifications": "1", "language": "ru"}
+DEFAULT_ADMIN_SETTINGS = {"admin_notifications": "1", "auto_publish_cards": "1"}
+
+
+def get_settings(scope: str) -> dict[str, str]:
+    """Все настройки области scope (user:<tg_id> или admin)."""
+    conn = _connect()
+    try:
+        _ensure_settings_table(conn)
+        rows = conn.execute(
+            "SELECT key, value FROM settings WHERE scope = ?", (scope,)
+        ).fetchall()
+        return {str(r["key"]): ("" if r["value"] is None else str(r["value"])) for r in rows}
+    finally:
+        conn.close()
+
+
+def set_setting(scope: str, key: str, value: str) -> None:
+    conn = _connect()
+    try:
+        _ensure_settings_table(conn)
+        conn.execute(
+            "INSERT INTO settings (scope, key, value, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            (scope, key, str(value), _now_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_user_settings(telegram_id: int) -> dict[str, str]:
+    result = dict(DEFAULT_USER_SETTINGS)
+    result.update(get_settings(f"user:{int(telegram_id)}"))
+    return result
+
+
+def set_user_setting(telegram_id: int, key: str, value: str) -> None:
+    set_setting(f"user:{int(telegram_id)}", key, str(value))
+
+
+def get_admin_settings() -> dict[str, str]:
+    result = dict(DEFAULT_ADMIN_SETTINGS)
+    result.update(get_settings("admin"))
+    return result
+
+
+def set_admin_setting(key: str, value: str) -> None:
+    set_setting("admin", key, str(value))
+
+
 def init_db() -> None:
     """Создаёт таблицу стран, если её нет."""
     conn = _connect()
@@ -113,6 +178,14 @@ def init_db() -> None:
             last_message_id INTEGER NOT NULL DEFAULT 0,
             last_message_date TEXT,
             updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            scope TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (scope, key)
         );
 
         CREATE TABLE IF NOT EXISTS token_usage (
@@ -260,6 +333,51 @@ def get_country_by_name(name: str) -> dict | None:
         cur = conn.execute("SELECT * FROM countries WHERE name = ?", (name,))
         row = cur.fetchone()
         return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_active_factions() -> list[dict]:
+    """Все активные группировки (для выбора при подтверждении заявок/анализе)."""
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM factions WHERE status = 'active' ORDER BY name"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_faction_by_id(faction_id: int) -> dict | None:
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT * FROM factions WHERE id = ?", (faction_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_faction_by_name(name: str) -> dict | None:
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT * FROM factions WHERE name = ?", (name,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_factions_for_country(country_name: str) -> list[dict]:
+    """Активные группировки, связанные с территорией страны (по описанию/названию)."""
+    conn = _connect()
+    try:
+        like = f"%{country_name}%"
+        rows = conn.execute(
+            "SELECT * FROM factions WHERE status = 'active' "
+            "AND (description LIKE ? OR name LIKE ?) ORDER BY name",
+            (like, like),
+        ).fetchall()
+        return [dict(r) for r in rows]
     finally:
         conn.close()
 
@@ -526,7 +644,7 @@ def get_recent_country_news(
         from bot.config import NEWS_TOPIC_ID
 
         thread_id = NEWS_TOPIC_ID
-    scan_limit = max(limit * 50, 500)
+    scan_limit = max(limit * 100, 5000)
     conn = _connect()
     try:
         if thread_id:
@@ -547,7 +665,7 @@ def get_recent_country_news(
     finally:
         conn.close()
 
-    from .news import _find_countries_in_text
+    from .news import _find_countries_in_text, _find_country_by_name_or_alias
 
     target = str(country_name).strip()
     target_cf = target.casefold()
@@ -558,6 +676,11 @@ def get_recent_country_news(
         assigned = str(item.get("country_name") or "").strip()
         if assigned:
             matched = assigned == target or assigned.casefold() == target_cf
+            if not matched:
+                try:
+                    matched = _find_country_by_name_or_alias(assigned) == target
+                except Exception:  # noqa: BLE001
+                    matched = False
         else:
             content = str(item.get("content") or "")
             try:

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import asyncio
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -98,6 +97,8 @@ def init_auth_tables() -> None:
             password_hash TEXT NOT NULL,
             role TEXT DEFAULT 'player',
             country_name TEXT,
+            faction_name TEXT,
+            entity_type TEXT DEFAULT 'country',
             is_confirmed INTEGER DEFAULT 0,
             created_at TEXT NOT NULL,
             last_login TEXT
@@ -117,6 +118,7 @@ def init_auth_tables() -> None:
             telegram_id INTEGER,
             telegram_username TEXT,
             country_name TEXT NOT NULL,
+            entity_type TEXT DEFAULT 'country',
             created_at TEXT NOT NULL,
             status TEXT DEFAULT 'pending'
         );
@@ -129,6 +131,15 @@ def init_auth_tables() -> None:
             created_at TEXT NOT NULL
         );
         """)
+        # Миграции для существующих БД
+        users_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "faction_name" not in users_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN faction_name TEXT")
+        if "entity_type" not in users_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN entity_type TEXT DEFAULT 'country'")
+        req_cols = {r[1] for r in conn.execute("PRAGMA table_info(registration_requests)").fetchall()}
+        if "entity_type" not in req_cols:
+            conn.execute("ALTER TABLE registration_requests ADD COLUMN entity_type TEXT DEFAULT 'country'")
         conn.commit()
     finally:
         conn.close()
@@ -152,9 +163,16 @@ def register_user(
     login: str,
     password: str,
     country_name: str,
+    entity_type: str = "country",
 ) -> dict[str, Any]:
-    """Регистрирует пользователя. Создает заявку на подтверждение."""
+    """Регистрирует пользователя. Создает заявку на подтверждение.
+
+    entity_type: 'country' — привязка к стране, 'faction' — к группировке.
+    Для группировки country_name содержит выбранное название группировки.
+    """
     telegram_id, telegram_username = _parse_login(login)
+    entity_type = "faction" if str(entity_type or "").strip().lower() == "faction" else "country"
+    entity_name = str(country_name or "").strip()
 
     conn = _connect()
     try:
@@ -174,14 +192,28 @@ def register_user(
             if existing:
                 raise ValueError("Этот @username уже занят")
 
-        # Проверяем, что страна не занята другим владельцем
-        country = cur.execute(
-            "SELECT owner_telegram_id FROM countries WHERE name = ?", (country_name,)
-        ).fetchone()
-        if not country:
-            raise ValueError("Страна не найдена")
-        if country["owner_telegram_id"] is not None:
-            raise ValueError("Эта страна уже принадлежит другому игроку")
+        if entity_type == "faction":
+            faction = cur.execute(
+                "SELECT id, name, owner_telegram_id FROM factions WHERE name = ? AND status = 'active'",
+                (entity_name,),
+            ).fetchone()
+            if not faction:
+                raise ValueError("Группировка не найдена")
+            if faction["owner_telegram_id"] is not None:
+                raise ValueError("Эта группировка уже принадлежит другому игроку")
+            user_country: Optional[str] = None
+            user_faction: Optional[str] = entity_name
+        else:
+            # Проверяем, что страна не занята другим владельцем
+            country = cur.execute(
+                "SELECT owner_telegram_id FROM countries WHERE name = ?", (entity_name,)
+            ).fetchone()
+            if not country:
+                raise ValueError("Страна не найдена")
+            if country["owner_telegram_id"] is not None:
+                raise ValueError("Эта страна уже принадлежит другому игроку")
+            user_country = entity_name
+            user_faction = None
 
         # Проверяем, нет ли уже заявки от этого пользователя
         if telegram_id is not None:
@@ -198,17 +230,19 @@ def register_user(
         # Создаем пользователя (неподтвержденный)
         try:
             cur.execute(
-                """INSERT INTO users (telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at)
-                   VALUES (?, ?, ?, 'player', ?, 0, ?)""",
-                (telegram_id, telegram_username, password_hash, country_name, now)
+                """INSERT INTO users
+                   (telegram_id, telegram_username, password_hash, role, country_name, faction_name, entity_type, is_confirmed, created_at)
+                   VALUES (?, ?, ?, 'player', ?, ?, ?, 0, ?)""",
+                (telegram_id, telegram_username, password_hash, user_country, user_faction, entity_type, now)
             )
             user_id = cur.lastrowid
 
-            # Создаем заявку на регистрацию
+            # Создаем заявку на регистрацию (country_name — выбранная страна/группировка)
             cur.execute(
-                """INSERT INTO registration_requests (telegram_id, telegram_username, country_name, created_at, status)
-                   VALUES (?, ?, ?, ?, 'pending')""",
-                (telegram_id, telegram_username, country_name, now)
+                """INSERT INTO registration_requests
+                   (telegram_id, telegram_username, country_name, entity_type, created_at, status)
+                   VALUES (?, ?, ?, ?, ?, 'pending')""",
+                (telegram_id, telegram_username, entity_name, entity_type, now)
             )
             conn.commit()
         except Exception as e:
@@ -220,7 +254,10 @@ def register_user(
             "user_id": user_id,
             "telegram_id": telegram_id,
             "telegram_username": telegram_username,
-            "country_name": country_name,
+            "country_name": user_country,
+            "faction_name": user_faction,
+            "entity_type": entity_type,
+            "entity_name": entity_name,
             "status": "pending",
             "message": "Заявка отправлена. Ожидайте подтверждения админа.",
         }
@@ -279,6 +316,7 @@ def login_user(login: str, password: str) -> dict[str, Any]:
             "telegram_username": user["telegram_username"],
             "role": user["role"],
             "country_name": user["country_name"],
+            "faction_name": user["faction_name"] if "faction_name" in user.keys() else None,
             "is_confirmed": user["is_confirmed"],
             "token": token,
         }
@@ -426,7 +464,7 @@ def get_all_users() -> list[dict]:
     conn = _connect()
     try:
         cur = conn.execute(
-            "SELECT id, telegram_id, telegram_username, role, country_name, is_confirmed, created_at FROM users ORDER BY id"
+            "SELECT id, telegram_id, telegram_username, role, country_name, faction_name, entity_type, is_confirmed, created_at FROM users ORDER BY id"
         )
         return [dict(r) for r in cur.fetchall()]
     finally:
@@ -444,8 +482,21 @@ def get_registration_requests() -> list[dict]:
         conn.close()
 
 
+def get_registration_request(request_id: int) -> Optional[dict]:
+    """Вернуть заявку на регистрацию по id (для выбора страны/группировки)."""
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM registration_requests WHERE id = ?",
+            (request_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
 def approve_registration(request_id: int, admin_id: int, country_name: str = None, bot: Bot | None = None) -> dict[str, Any]:
-    """Подтверждает регистрацию: привязывает страну к пользователю."""
+    """Подтверждает регистрацию: привязывает страну или группировку к пользователю."""
     conn = _connect()
     try:
         cur = conn.execute(
@@ -456,18 +507,14 @@ def approve_registration(request_id: int, admin_id: int, country_name: str = Non
         if not req:
             raise ValueError("Заявка не найдена или уже обработана")
 
-        # Используем страну из заявки, если админ не выбрал другую
-        final_country = country_name or req["country_name"]
-
-        # Проверяем, что страна существует
-        country_row = conn.execute(
-            "SELECT id, name, owner_telegram_id FROM countries WHERE name = ?",
-            (final_country,)
-        ).fetchone()
-        if not country_row:
-            raise ValueError(f"Страна '{final_country}' не найдена в базе стран")
-        if country_row["owner_telegram_id"] is not None:
-            raise ValueError(f"Страна '{final_country}' уже принадлежит другому игроку")
+        req_keys = req.keys()
+        entity_type = (
+            str(req["entity_type"]).strip().lower()
+            if "entity_type" in req_keys and req["entity_type"]
+            else "country"
+        )
+        # Используем выбранную сущность из заявки, если админ не выбрал другую
+        final_name = country_name or req["country_name"]
 
         # Находим пользователя: по telegram_id или по telegram_username
         user_row = None
@@ -485,16 +532,64 @@ def approve_registration(request_id: int, admin_id: int, country_name: str = Non
         if not user_row:
             raise ValueError("Пользователь не найден")
 
+        if entity_type == "faction":
+            faction_row = conn.execute(
+                "SELECT id, name, owner_telegram_id FROM factions WHERE name = ? AND status = 'active'",
+                (final_name,),
+            ).fetchone()
+            if not faction_row:
+                raise ValueError(f"Группировка '{final_name}' не найдена в базе группировок")
+            if faction_row["owner_telegram_id"] is not None and (
+                req["telegram_id"] is None or faction_row["owner_telegram_id"] != req["telegram_id"]
+            ):
+                raise ValueError(f"Группировка '{final_name}' уже принадлежит другому игроку")
+
+            cur.execute(
+                "UPDATE users SET is_confirmed = 1, country_name = NULL, faction_name = ?, entity_type = 'faction' WHERE id = ?",
+                (final_name, user_row["id"]),
+            )
+            if req["telegram_id"] is not None:
+                cur.execute(
+                    "UPDATE factions SET owner_telegram_id = ? WHERE name = ?",
+                    (req["telegram_id"], final_name),
+                )
+            cur.execute(
+                "UPDATE registration_requests SET status = 'approved' WHERE id = ?",
+                (request_id,),
+            )
+            conn.commit()
+            if bot and req["telegram_id"]:
+                try:
+                    from bot.db import get_user_settings
+                    if get_user_settings(req["telegram_id"]).get("notifications", "1") == "1":
+                        asyncio.create_task(bot.send_message(
+                            req["telegram_id"],
+                            f"✅ Ваша регистрация одобрена! Группировка: {final_name}"
+                        ))
+                except Exception:
+                    pass
+            return {"ok": True, "faction_name": final_name, "entity_type": "faction"}
+
+        # Проверяем, что страна существует
+        country_row = conn.execute(
+            "SELECT id, name, owner_telegram_id FROM countries WHERE name = ?",
+            (final_name,)
+        ).fetchone()
+        if not country_row:
+            raise ValueError(f"Страна '{final_name}' не найдена в базе стран")
+        if country_row["owner_telegram_id"] is not None:
+            raise ValueError(f"Страна '{final_name}' уже принадлежит другому игроку")
+
         # Привязываем страну к пользователю
         cur.execute(
-            "UPDATE users SET is_confirmed = 1, country_name = ? WHERE id = ?",
-            (final_country, user_row["id"])
+            "UPDATE users SET is_confirmed = 1, country_name = ?, faction_name = NULL, entity_type = 'country' WHERE id = ?",
+            (final_name, user_row["id"])
         )
         # Привязываем владельца к стране (если есть telegram_id)
         if req["telegram_id"] is not None:
             cur.execute(
                 "UPDATE countries SET owner_telegram_id = ?, updated_at = ? WHERE name = ?",
-                (req["telegram_id"], _now_iso(), final_country)
+                (req["telegram_id"], _now_iso(), final_name)
             )
         # Помечаем заявку как одобренную
         cur.execute(
@@ -506,14 +601,16 @@ def approve_registration(request_id: int, admin_id: int, country_name: str = Non
         # Уведомляем пользователя
         if bot and req["telegram_id"]:
             try:
-                asyncio.create_task(bot.send_message(
-                    req["telegram_id"],
-                    f"✅ Ваша регистрация одобрена! Страна: {final_country}"
-                ))
+                from bot.db import get_user_settings
+                if get_user_settings(req["telegram_id"]).get("notifications", "1") == "1":
+                    asyncio.create_task(bot.send_message(
+                        req["telegram_id"],
+                        f"✅ Ваша регистрация одобрена! Страна: {final_name}"
+                    ))
             except Exception:
                 pass  # Не критично, если не удалось отправить
 
-        return {"ok": True, "country_name": final_country}
+        return {"ok": True, "country_name": final_name, "entity_type": "country"}
     finally:
         conn.close()
 

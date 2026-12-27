@@ -95,7 +95,7 @@ def get_all_users():
     conn = _connect()
     try:
         cur = conn.execute(
-            "SELECT id, telegram_id, telegram_username, role, country_name, is_confirmed, created_at FROM users ORDER BY id"
+            "SELECT id, telegram_id, telegram_username, role, country_name, faction_name, entity_type, is_confirmed, created_at FROM users ORDER BY id"
         )
         return [dict(r) for r in cur.fetchall()]
     finally:
@@ -264,6 +264,64 @@ def get_country_by_name(country_name: str) -> dict | None:
     try:
         cur = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,))
         row = cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+# =====================================================================
+# Функции для работы с группировками (фракциями)
+# =====================================================================
+
+def get_active_factions() -> list[dict]:
+    """Возвращает все активные группировки."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT * FROM factions WHERE status = 'active' ORDER BY name")
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def get_faction_by_name(faction_name: str) -> dict | None:
+    """Возвращает группировку по имени."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT * FROM factions WHERE name = ?", (faction_name,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_faction_by_id(faction_id: int) -> dict | None:
+    """Возвращает группировку по ID."""
+    conn = _connect()
+    try:
+        cur = conn.execute("SELECT * FROM factions WHERE id = ?", (faction_id,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_faction_for_user(user: dict) -> dict | None:
+    """Найти группировку пользователя по faction_name или owner_telegram_id."""
+    faction_name = str(user.get("faction_name") or "").strip()
+    if faction_name:
+        faction = get_faction_by_name(faction_name)
+        if faction:
+            return faction
+    telegram_id = user.get("telegram_id")
+    if telegram_id is None:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM factions WHERE owner_telegram_id = ? "
+            "ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, id LIMIT 1",
+            (telegram_id,),
+        ).fetchone()
         return dict(row) if row else None
     finally:
         conn.close()

@@ -30,6 +30,7 @@ from bot.config import (
     TOPIC_CARDS_FACTIONS,
 )
 from bot.news import process_pending_news, summarize_country_news
+from bot.db import get_admin_settings
 from bot.cards import (
     build_country_card,
     remember_country_stats,
@@ -330,7 +331,8 @@ class Scheduler:
             if cap <= pop:
                 warnings.append(name)
 
-        if warnings and ADMIN_ID:
+        admin_settings = get_admin_settings()
+        if warnings and ADMIN_ID and admin_settings.get("admin_notifications", "1") == "1":
             warn_text = (
                 "⚠️ <b>Население не растёт (capacity = population):</b>\n"
                 + "\n".join(f"• {n}" for n in warnings[:10])
@@ -342,16 +344,20 @@ class Scheduler:
 
         log.info("Цикл завершён: обновлено стран %d, предупреждений %d", updated, len(warnings))
 
-        # Публикация карточек стран и группировок
-        try:
-            await self.publish_all_cards()
-        except Exception as e:  # noqa: BLE001
-            log.exception("Ошибка публикации карточек: %s", e)
+        # Публикация карточек стран и группировок (если включена авто-публикация)
+        if admin_settings.get("auto_publish_cards", "1") == "1":
+            try:
+                await self.publish_all_cards()
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ошибка публикации карточек: %s", e)
     # -----------------------------------------------------------------------
     # Публикация карточек стран и группировок в темы (каждые 2 часа)
     # -----------------------------------------------------------------------
     async def publish_all_cards(self) -> None:
         """Публиковать все карточки стран и группировок в соответствующие темы."""
+        if get_admin_settings().get("auto_publish_cards", "1") != "1":
+            log.info("Авто-публикация карточек отключена в настройках бота")
+            return
         await self.publish_country_cards()
         await self.publish_faction_cards()
 

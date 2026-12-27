@@ -530,12 +530,22 @@ _SUMMARY_MAX_SENTENCES = 2
 _SUMMARY_FALLBACK_TEXT = "пересказ недоступен"
 _SUMMARY_FAIL_COOLDOWN_SECONDS = 300
 _summary_cache: dict[str, tuple[float, str]] = {}
+_summary_latest_key_by_country: dict[str, str] = {}
 _summary_fail_until = 0.0
 _summary_endpoint_logged = False
 
 
-def _summary_cache_key(country_name: str, texts: list[str]) -> str:
-    raw = country_name + "\n" + "\n".join(texts)
+def _summary_cache_key(
+    country_name: str,
+    texts: list[str],
+    ids: list | None = None,
+) -> str:
+    """Ключ кэша: sha256(имя страны + id новостей + тексты новостей)."""
+    parts: list[str] = []
+    for idx, text in enumerate(texts):
+        news_id = ids[idx] if ids is not None and idx < len(ids) else ""
+        parts.append(f"{news_id}:{text}")
+    raw = str(country_name) + "\n" + "\n".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -632,23 +642,31 @@ async def _llm_complete_summary(
 
 async def summarize_country_news(country_name: str) -> str:
     """Краткий пересказ (1–2 предложения, ≤ 200 символов) последних новостей страны.
-    Кэш по sha256(имя + тексты новостей) на 1 час; без новостей LLM не вызывается."""
+    Кэш по sha256(имя + id новостей + тексты) на 1 час; новые новости меняют id/состав
+    и инвалидируют прежний кэш; без новостей LLM не вызывается."""
     global _summary_fail_until
     no_news = "нет новых новостей"
     model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
     items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
-    texts = [
-        str(item.get("content") or "").strip()[:_SUMMARY_MAX_NEWS_CHARS]
-        for item in items
-    ]
-    texts = [t for t in texts if t][:_SUMMARY_MAX_NEWS]
-    if not texts:
+    pairs: list[tuple[object, str]] = []
+    for item in items:
+        text = str(item.get("content") or "").strip()[:_SUMMARY_MAX_NEWS_CHARS]
+        if text:
+            pairs.append((item.get("id"), text))
+    pairs = pairs[:_SUMMARY_MAX_NEWS]
+    if not pairs:
         save_token_usage(
             model=model, input_tokens=0, output_tokens=0, cached=1, route="summary"
         )
         return no_news
 
-    key = _summary_cache_key(country_name, texts)
+    texts = [text for _, text in pairs]
+    ids = [news_id for news_id, _ in pairs]
+    key = _summary_cache_key(country_name, texts, ids)
+    prev_key = _summary_latest_key_by_country.get(country_name)
+    if prev_key and prev_key != key:
+        _summary_cache.pop(prev_key, None)
+    _summary_latest_key_by_country[country_name] = key
     cached = _summary_cache_get(key)
     if cached is not None:
         save_token_usage(
@@ -1353,6 +1371,10 @@ async def _apply_note_event(event: dict[str, Any]) -> None:
 
 async def _publish_country_card_update(bot: Bot, country_name: str) -> bool:
     """Обновить существующую карточку страны или опубликовать новую (без дублей)."""
+    from .db import get_admin_settings
+    if get_admin_settings().get("auto_publish_cards", "1") != "1":
+        log.info("Авто-публикация карточек отключена в настройках бота — обновление %s пропущено", country_name)
+        return False
     country = get_country_by_name(country_name)
     if not country:
         return False

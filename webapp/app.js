@@ -1,11 +1,16 @@
 console.log("Файл инициализирован");
 
 window.onerror = function(msg, url, line) {
-    alert("ОШИБКА JS: " + msg + "\nСтрока: " + line);
+    var text = tr("js_error_alert", {v: msg}) + " (" + line + ")";
+    if (window.WarlordUI && WarlordUI.toast) { WarlordUI.toast(text, "error"); }
+    else { console.error(text); }
     return true;
 };
 
 window.APP_BASE = window.location.origin;
+function tr(key, params) {
+    return window.WarlordUI ? window.WarlordUI.t(key, params) : key;
+}
 
 // Глобальная обработка истёкшей сессии (401): очистить состояние и вернуть на вход
 window.__warlordHandle401 = window.__warlordHandle401 || function () {
@@ -23,7 +28,7 @@ window.__warlordHandle401 = window.__warlordHandle401 || function () {
         if (modal) modal.classList.add('active');
         var msg = document.getElementById('msg-login');
         if (msg) {
-            msg.textContent = "Сессия истекла. Войдите снова.";
+            msg.textContent = tr("session_expired");
             msg.className = "msg error";
         }
         return;
@@ -74,11 +79,11 @@ if (btnLoginSubmit) {
         if (!msg) return;
         msg.textContent = '';
         if (!tgId || !password) {
-            showMsg('msg-login', 'Заполните все поля');
+            showMsg('msg-login', tr('fill_fields'));
             return;
         }
         btnLoginSubmit.disabled = true;
-        btnLoginSubmit.textContent = 'Вход...';
+        btnLoginSubmit.textContent = tr('btn_logging_in');
         fetch(window.APP_BASE + '/api/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -87,7 +92,7 @@ if (btnLoginSubmit) {
         })
         .then(function(response) {
             if (!response.ok) {
-                return response.json().then(function(err) { throw new Error(err.detail || 'Ошибка входа'); });
+                return response.json().then(function(err) { throw new Error(err.detail || tr('error_login')); });
             }
             return response.json();
         })
@@ -100,11 +105,11 @@ if (btnLoginSubmit) {
         })
         .catch(function(err) {
             console.error('Ошибка входа:', err);
-            showMsg('msg-login', err.message || 'Ошибка сети');
+            showMsg('msg-login', err.message || tr('network_error'));
         })
         .finally(function() {
             btnLoginSubmit.disabled = false;
-            btnLoginSubmit.textContent = 'Войти';
+            btnLoginSubmit.textContent = tr('login_submit');
         });
     });
 } else {
@@ -131,30 +136,32 @@ if (btnRegisterSubmit) {
         var password = document.getElementById('reg-password').value.trim();
         var passwordConfirm = document.getElementById('reg-password-confirm').value.trim();
         var countryName = document.getElementById('reg-country').value;
+        var entityTypeEl = document.getElementById('reg-entity-type');
+        var entityType = entityTypeEl ? entityTypeEl.value : 'country';
         var captchaInput = document.getElementById('reg-captcha-input');
         var msg = document.getElementById('msg-register');
         if (!msg) return;
         msg.textContent = '';
         if (!tgId || !password || !countryName) {
-            showMsg('msg-register', 'Заполните все поля');
+            showMsg('msg-register', tr('fill_fields'));
             return;
         }
         if (password !== passwordConfirm) {
-            showMsg('msg-register', 'Пароли не совпадают');
+            showMsg('msg-register', tr('passwords_mismatch'));
             return;
         }
         if (password.length < 6) {
-            showMsg('msg-register', 'Пароль минимум 6 символов');
+            showMsg('msg-register', tr('password_min_error'));
             return;
         }
         if (!valCaptcha('register')) {
-            showMsg('msg-register', 'Неверный ответ на пример');
+            showMsg('msg-register', tr('invalid_captcha'));
             genCaptcha('register');
             return;
         }
         var captcha = window.CAPTCHA_DATA['register'] || {};
         btnRegisterSubmit.disabled = true;
-        btnRegisterSubmit.textContent = 'Регистрация...';
+        btnRegisterSubmit.textContent = tr('btn_registering');
         fetch(window.APP_BASE + '/api/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -162,6 +169,7 @@ if (btnRegisterSubmit) {
             body: JSON.stringify({
                 login: tgId,
                 password: password,
+                entity_type: entityType,
                 country_name: countryName,
                 captcha_a: captcha.a,
                 captcha_b: captcha.b,
@@ -170,21 +178,21 @@ if (btnRegisterSubmit) {
         })
         .then(function(response) {
             if (!response.ok) {
-                return response.json().then(function(err) { throw new Error(err.detail || 'Ошибка регистрации'); });
+                return response.json().then(function(err) { throw new Error(err.detail || tr('register_error')); });
             }
             return response.json();
         })
         .then(function() {
-            showMsg('msg-register', 'Заявка отправлена. Ожидайте подтверждения админа.', 'success');
+            showMsg('msg-register', tr('register_sent'), 'success');
         })
         .catch(function(err) {
             console.error('Ошибка регистрации:', err);
-            showMsg('msg-register', err.message || 'Ошибка сети');
+            showMsg('msg-register', err.message || tr('network_error'));
             genCaptcha('register');
         })
         .finally(function() {
             btnRegisterSubmit.disabled = false;
-            btnRegisterSubmit.textContent = 'Зарегистрироваться';
+            btnRegisterSubmit.textContent = tr('register_submit');
         });
     });
 } else {
@@ -212,11 +220,11 @@ if (btnAdminSubmit) {
         if (!msg) return;
         msg.textContent = '';
         if (!password) {
-            showMsg('msg-admin', 'Введите пароль');
+            showMsg('msg-admin', tr('enter_password'));
             return;
         }
         btnAdminSubmit.disabled = true;
-        btnAdminSubmit.textContent = 'Вход...';
+        btnAdminSubmit.textContent = tr('btn_logging_in');
         fetch(window.APP_BASE + '/api/admin/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -225,7 +233,7 @@ if (btnAdminSubmit) {
         })
         .then(function(response) {
             if (!response.ok) {
-                return response.json().then(function(err) { throw new Error(err.detail || 'Неверный пароль'); });
+                return response.json().then(function(err) { throw new Error(err.detail || tr('wrong_password')); });
             }
             return response.json();
         })
@@ -238,46 +246,59 @@ if (btnAdminSubmit) {
         })
         .catch(function(err) {
             console.error('Ошибка входа админа:', err);
-            showMsg('msg-admin', err.message || 'Ошибка сети');
+            showMsg('msg-admin', err.message || tr('network_error'));
         })
         .finally(function() {
             btnAdminSubmit.disabled = false;
-            btnAdminSubmit.textContent = 'Войти как админа';
+            btnAdminSubmit.textContent = tr('admin_submit');
         });
     });
 } else {
     console.error("Кнопка btn-admin-submit не найдена");
 }
 
-// Заполнить список стран в форме регистрации из /api/countries
-(function loadRegisterCountries() {
+// Заполнить список стран/группировок в форме регистрации
+(function loadRegisterEntities() {
     var select = document.getElementById('reg-country');
     if (!select) return;
-    fetch(window.APP_BASE + '/api/countries', { credentials: 'include' })
-        .then(function(response) {
-            if (!response.ok) return [];
-            return response.json();
-        })
-        .then(function(data) {
-            var countries = data && data.countries ? data.countries : [];
-            select.innerHTML = '';
-            countries.forEach(function(c) {
-                var opt = document.createElement('option');
-                opt.value = c.name;
-                opt.textContent = c.name;
-                select.add(opt);
-            });
-            if (countries.length === 0) {
-                var opt = document.createElement('option');
-                opt.value = '';
-                opt.textContent = 'Нет стран (зарегистрируйте через админа)';
-                opt.disabled = true;
-                select.add(opt);
-            }
-        })
-        .catch(function(err) {
-            console.error('Ошибка загрузки стран для регистрации:', err);
+    var typeSelect = document.getElementById('reg-entity-type');
+    var label = document.getElementById('reg-entity-label');
+    var entities = { country: [], faction: [] };
+
+    function fillSelect() {
+        var type = typeSelect ? typeSelect.value : 'country';
+        var list = entities[type] || [];
+        select.innerHTML = '';
+        list.forEach(function(item) {
+            var opt = document.createElement('option');
+            opt.value = item.name;
+            opt.textContent = item.name;
+            select.add(opt);
         });
+        if (list.length === 0) {
+            var opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = type === 'faction' ? tr('reg_entities_none_faction') : tr('reg_entities_none_country');
+            opt.disabled = true;
+            opt.selected = true;
+            select.add(opt);
+        }
+        if (label) label.textContent = type === 'faction' ? tr('bind_faction') : tr('bind_country');
+    }
+
+    Promise.all([
+        fetch(window.APP_BASE + '/api/countries', { credentials: 'include' })
+            .then(function(r) { return r.ok ? r.json() : {}; })
+            .then(function(data) { entities.country = (data && data.countries) || []; })
+            .catch(function() { entities.country = []; }),
+        fetch(window.APP_BASE + '/api/factions', { credentials: 'include' })
+            .then(function(r) { return r.ok ? r.json() : {}; })
+            .then(function(data) { entities.faction = (data && data.factions) || []; })
+            .catch(function() { entities.faction = []; })
+    ]).then(function() {
+        fillSelect();
+        if (typeSelect) typeSelect.addEventListener('change', fillSelect);
+    });
 })();
 
 // CAPTCHA helpers: a и b — от 1 до 10, генерируются заново при каждой загрузке страницы

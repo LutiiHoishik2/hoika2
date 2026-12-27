@@ -35,7 +35,12 @@ from api.db_countries import (
     delete_country,
     update_country_field,
 )
-from api.db_users import get_active_countries, get_country_by_name
+from api.db_users import (
+    get_active_countries,
+    get_country_by_name,
+    get_active_factions,
+    get_faction_for_user,
+)
 from api.db_tops import create_top, delete_top, edit_top, get_all_tops, get_top_entries, get_project_stats
 from api.db_init import init_db
 
@@ -99,7 +104,13 @@ war_bot_instance = None
 
 
 async def notify_user(telegram_id: int, text: str) -> None:
-    """Отправить уведомление пользователю через бота."""
+    """Отправить уведомление пользователю через бота (с учётом его настроек)."""
+    try:
+        from bot.db import get_user_settings
+        if get_user_settings(telegram_id).get("notifications", "1") != "1":
+            return
+    except Exception:
+        pass
     if bot_instance:
         import asyncio
         try:
@@ -110,7 +121,13 @@ async def notify_user(telegram_id: int, text: str) -> None:
 
 
 async def notify_admin(text: str) -> None:
-    """Отправить уведомление админу через военного бота."""
+    """Отправить уведомление админу через военного бота (с учётом настроек)."""
+    try:
+        from bot.db import get_admin_settings
+        if get_admin_settings().get("admin_notifications", "1") != "1":
+            return
+    except Exception:
+        pass
     if war_bot_instance:
         import asyncio
         try:
@@ -142,6 +159,7 @@ def api_login(body: dict, response: Response):
         "telegram_username": data.get("telegram_username"),
         "role": data["role"],
         "country_name": data.get("country_name"),
+        "faction_name": data.get("faction_name"),
         "is_confirmed": data.get("is_confirmed"),
     }
 
@@ -151,9 +169,10 @@ async def api_register(body: dict):
     """Регистрация пользователя. Создаёт заявку на подтверждение админу."""
     login = body.get("login", "").strip()
     password = body.get("password", "")
-    country_name = body.get("country_name", "").strip()
+    entity_type = "faction" if str(body.get("entity_type") or "country").strip().lower() == "faction" else "country"
+    country_name = str(body.get("country_name") or body.get("entity_name") or body.get("faction_name") or "").strip()
     if not login or not password or not country_name:
-        raise HTTPException(status_code=400, detail="Нужен login, password и country_name")
+        raise HTTPException(status_code=400, detail="Нужен login, password и страна или группировка")
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Пароль должен быть минимум 6 символов")
 
@@ -168,39 +187,44 @@ async def api_register(body: dict):
         raise HTTPException(status_code=400, detail="Неверный ответ на пример")
 
     try:
-        result = register_user(login, password, country_name)
+        result = register_user(login, password, country_name, entity_type=entity_type)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
 
     # Уведомляем админа о новой заявке через военного бота
-    if war_bot_instance:
+    entity_label = "Группировка" if entity_type == "faction" else "Страна"
+    admin_reg_text = (
+        f"📥 <b>Новая заявка на регистрацию</b>\n\n"
+        f"Telegram ID: {result.get('telegram_id', '—')}\n"
+        f"Username: {result.get('telegram_username', '—')}\n"
+        f"{entity_label}: {country_name}\n\n"
+        f"Одобрить через админ-панель сайта или бота."
+    )
+    try:
+        from bot.db import get_admin_settings
+        admin_notifications_on = get_admin_settings().get("admin_notifications", "1") == "1"
+    except Exception:
+        admin_notifications_on = True
+    if war_bot_instance and admin_notifications_on:
         import asyncio
         try:
             asyncio.create_task(war_bot_instance.send_message(
                 ADMIN_ID,
-                f"📥 <b>Новая заявка на регистрацию</b>\n\n"
-                f"Telegram ID: {result.get('telegram_id', '—')}\n"
-                f"Username: {result.get('telegram_username', '—')}\n"
-                f"Страна: {country_name}\n\n"
-                f"Одобрить через админ-панель сайта или бота.",
+                admin_reg_text,
                 parse_mode="HTML"
             ))
         except Exception as e:
             import logging
             logging.getLogger("warlord.api").warning(f"Не удалось отправить уведомление админу: {e}")
-    elif bot_instance:
+    elif bot_instance and admin_notifications_on:
         # Фолбэк на основного бота, если военного нет
         import asyncio
         try:
             asyncio.create_task(bot_instance.send_message(
                 ADMIN_ID,
-                f"📥 <b>Новая заявка на регистрацию</b>\n\n"
-                f"Telegram ID: {result.get('telegram_id', '—')}\n"
-                f"Username: {result.get('telegram_username', '—')}\n"
-                f"Страна: {country_name}\n\n"
-                f"Одобрить через админ-панель сайта или бота.",
+                admin_reg_text,
                 parse_mode="HTML"
             ))
         except Exception as e:
@@ -245,6 +269,7 @@ def api_me(request: Request):
         "telegram_id": user["telegram_id"],
         "role": user["role"],
         "country_name": user.get("country_name"),
+        "faction_name": user.get("faction_name"),
         "is_confirmed": user.get("is_confirmed"),
     }
 
@@ -290,13 +315,35 @@ def _get_country_for_user(user: dict[str, Any]) -> dict[str, Any] | None:
 
 @app.get("/api/my_country")
 @app.get("/api/country/my")
-def api_my_country(request: Request):
+def api_my_country(request: Request, include: str | None = None):
     """Вернуть страну текущего пользователя (по country_name или owner_telegram_id)."""
     user = _get_request_user(request)
     country = _get_country_for_user(user)
     if not country:
         raise HTTPException(status_code=404, detail="Страна не привязана")
-    return country
+    result = dict(country)
+    if include and "breakdown" in str(include).lower():
+        from api.breakdown import build_country_breakdown
+        result["breakdown"] = build_country_breakdown(result)
+    return result
+
+
+@app.get("/api/my_faction")
+@app.get("/api/faction/my")
+def api_my_faction(request: Request):
+    """Вернуть группировку текущего пользователя (по faction_name или owner_telegram_id)."""
+    user = _get_request_user(request)
+    faction = get_faction_for_user(user)
+    if not faction:
+        raise HTTPException(status_code=404, detail="Группировка не привязана")
+    return faction
+
+
+@app.get("/api/factions")
+def api_factions():
+    """Вернуть список активных группировок (для выбора при регистрации)."""
+    factions = get_active_factions()
+    return {"factions": factions}
 
 
 @app.get("/api/countries")
@@ -313,6 +360,17 @@ def api_get_country_by_name(name: str):
     if not country:
         raise HTTPException(status_code=404, detail="Страна не найдена")
     return country
+
+
+@app.get("/api/country/{name}/breakdown")
+def api_country_breakdown(name: str):
+    """Пояснения к показателям страны: из чего складывается цифра и как растёт."""
+    from api.breakdown import build_country_breakdown
+
+    country = get_country_by_name(name)
+    if not country:
+        raise HTTPException(status_code=404, detail="Страна не найдена")
+    return build_country_breakdown(dict(country))
 
 
 @app.get("/api/tops")

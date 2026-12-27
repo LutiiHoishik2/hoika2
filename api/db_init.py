@@ -19,6 +19,8 @@ _SQL = [
         password_hash TEXT NOT NULL,
         role TEXT DEFAULT 'player',
         country_name TEXT,
+        faction_name TEXT,
+        entity_type TEXT DEFAULT 'country',
         is_confirmed INTEGER DEFAULT 0,
         created_at TEXT NOT NULL,
         last_login TEXT
@@ -42,6 +44,7 @@ _SQL = [
         telegram_id INTEGER NOT NULL,
         telegram_username TEXT,
         country_name TEXT NOT NULL,
+        entity_type TEXT DEFAULT 'country',
         created_at TEXT NOT NULL,
         status TEXT DEFAULT 'pending'
     )
@@ -141,6 +144,15 @@ _SQL = [
         last_message_id INTEGER NOT NULL DEFAULT 0,
         last_message_date TEXT,
         updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS settings (
+        scope TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope, key)
     )
     """,
     """
@@ -270,6 +282,12 @@ def init_db() -> None:
 
         # Миграция: делаем telegram_id nullable в users (для регистрации по @username без Telegram ID)
         cols_users = [r[1] for r in cur.execute("PRAGMA table_info(users)").fetchall()]
+        if "faction_name" not in cols_users:
+            cur.execute("ALTER TABLE users ADD COLUMN faction_name TEXT")
+            cols_users.append("faction_name")
+        if "entity_type" not in cols_users:
+            cur.execute("ALTER TABLE users ADD COLUMN entity_type TEXT DEFAULT 'country'")
+            cols_users.append("entity_type")
         if "telegram_id" in cols_users:
             # Проверяем, есть ли NOT NULL ограничение (через попытку вставки NULL)
             try:
@@ -285,14 +303,16 @@ def init_db() -> None:
                         password_hash TEXT NOT NULL,
                         role TEXT DEFAULT 'player',
                         country_name TEXT,
+                        faction_name TEXT,
+                        entity_type TEXT DEFAULT 'country',
                         is_confirmed INTEGER DEFAULT 0,
                         created_at TEXT NOT NULL,
                         last_login TEXT
                     )
                 """)
                 cur.execute("""
-                    INSERT INTO users_new (id, telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at, last_login)
-                    SELECT id, telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at, last_login FROM users
+                    INSERT INTO users_new (id, telegram_id, telegram_username, password_hash, role, country_name, faction_name, entity_type, is_confirmed, created_at, last_login)
+                    SELECT id, telegram_id, telegram_username, password_hash, role, country_name, faction_name, entity_type, is_confirmed, created_at, last_login FROM users
                 """)
                 cur.execute("DROP TABLE users")
                 cur.execute("ALTER TABLE users_new RENAME TO users")
@@ -300,6 +320,9 @@ def init_db() -> None:
 
         # Миграция: делаем telegram_id nullable в registration_requests
         cols_req = [r[1] for r in cur.execute("PRAGMA table_info(registration_requests)").fetchall()]
+        if "entity_type" not in cols_req:
+            cur.execute("ALTER TABLE registration_requests ADD COLUMN entity_type TEXT DEFAULT 'country'")
+            cols_req.append("entity_type")
         if "telegram_id" in cols_req:
             try:
                 cur.execute("INSERT INTO registration_requests (telegram_id) VALUES (NULL)")
@@ -311,13 +334,14 @@ def init_db() -> None:
                         telegram_id INTEGER,
                         telegram_username TEXT,
                         country_name TEXT NOT NULL,
+                        entity_type TEXT DEFAULT 'country',
                         created_at TEXT NOT NULL,
                         status TEXT DEFAULT 'pending'
                     )
                 """)
                 cur.execute("""
-                    INSERT INTO registration_requests_new (id, telegram_id, telegram_username, country_name, created_at, status)
-                    SELECT id, telegram_id, telegram_username, country_name, created_at, status FROM registration_requests
+                    INSERT INTO registration_requests_new (id, telegram_id, telegram_username, country_name, entity_type, created_at, status)
+                    SELECT id, telegram_id, telegram_username, country_name, entity_type, created_at, status FROM registration_requests
                 """)
                 cur.execute("DROP TABLE registration_requests")
                 cur.execute("ALTER TABLE registration_requests_new RENAME TO registration_requests")

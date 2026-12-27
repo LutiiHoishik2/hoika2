@@ -173,6 +173,20 @@ def api_admin_registration_requests(user: dict[str, Any] = Depends(get_admin_use
     return get_registration_requests()
 
 
+@router.get("/factions")
+def api_admin_factions(user: dict[str, Any] = Depends(get_admin_user)) -> list[dict[str, Any]]:
+    """Список активных группировок для подтверждения заявок в админ-панели."""
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, name, strength, budget, status, owner_telegram_id FROM factions "
+            "WHERE status = 'active' ORDER BY name"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 # =====================================================================
 # Страны
 # =====================================================================

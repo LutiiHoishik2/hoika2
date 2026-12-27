@@ -146,6 +146,15 @@ class CountryDB:
                 );
             """)
             await conn.execute("""
+                CREATE TABLE IF NOT EXISTS settings (
+                    scope TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (scope, key)
+                );
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS token_usage (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     model TEXT NOT NULL,

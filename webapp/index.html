@@ -3,28 +3,88 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warlord RP — Война начинается здесь</title>
+    <title data-i18n="page_title_index">Warlord RP — Война начинается здесь</title>
+    <script src="ui.js"></script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
     <style>
-        :root {
-            --bg: #0a0a0f;
-            --card: #1a1a2e;
-            --card-hover: #252542;
+        :root,
+        :root[data-theme="dark"] {
+            --bg: #0b1020;
+            --bg-elev: #111827;
+            --card: #1e293b;
+            --card-strong: #1a2332;
+            --card-soft: rgba(30, 41, 59, 0.72);
+            --card-hover: rgba(148, 163, 184, 0.10);
             --accent: #3b82f6;
+            --accent-2: #7c3aed;
             --accent-hover: #2563eb;
             --text: #e2e8f0;
+            --text-strong: #ffffff;
             --muted: #94a3b8;
+            --muted-2: #64748b;
             --danger: #f87171;
-            --success: #4ade80;
+            --bad: #ef4444;
+            --success: #22c55e;
+            --good: #22c55e;
             --warning: #fbbf24;
+            --warn: #f59e0b;
+            --border: #334155;
+            --border-strong: #475569;
+            --input-bg: rgba(15, 23, 42, 0.65);
+            --input-bg-focus: rgba(15, 23, 42, 0.9);
+            --hover: rgba(148, 163, 184, 0.10);
+            --title-grad-1: #ffffff;
+            --title-grad-2: #94a3b8;
+            --shadow: rgba(0, 0, 0, 0.55);
+            --overlay: rgba(2, 6, 23, 0.72);
+            --header-bg: rgba(11, 16, 32, 0.86);
+            --radius-sm: 12px;
+            --radius: 14px;
+            --radius-lg: 16px;
+            --space-1: 8px;
+            --space-2: 16px;
+            --space-3: 24px;
+            --space-4: 32px;
+            --shadow-soft: 0 10px 30px -12px rgba(0, 0, 0, 0.55);
+        }
+        :root[data-theme="light"] {
+            --bg: #f8fafc;
+            --bg-elev: #eef2f7;
+            --card: #ffffff;
+            --card-strong: #ffffff;
+            --card-soft: rgba(255, 255, 255, 0.92);
+            --card-hover: rgba(15, 23, 42, 0.05);
+            --accent: #2563eb;
+            --accent-2: #7c3aed;
+            --accent-hover: #1d4ed8;
+            --text: #0f172a;
+            --text-strong: #0b1220;
+            --muted: #64748b;
+            --muted-2: #64748b;
+            --danger: #dc2626;
+            --bad: #dc2626;
+            --success: #16a34a;
+            --good: #16a34a;
+            --warning: #d97706;
+            --warn: #d97706;
+            --border: #e2e8f0;
+            --border-strong: #cbd5e1;
+            --input-bg: #ffffff;
+            --input-bg-focus: #ffffff;
+            --title-grad-1: #0f172a;
+            --title-grad-2: #475569;
+            --shadow: rgba(15, 23, 42, 0.16);
+            --overlay: rgba(15, 23, 42, 0.45);
+            --header-bg: rgba(248, 250, 252, 0.92);
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         html, body {
             height: 100%;
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 15px;
+            font-family: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             background: var(--bg);
             color: var(--text);
             overflow-x: hidden;
@@ -39,9 +99,47 @@
             z-index: -1;
         }
         header {
-            text-align: center;
-            padding: 50px 0 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--space-2);
+            padding: 12px var(--space-3);
+            background: var(--header-bg);
+            border-bottom: 1px solid var(--border);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            position: sticky;
+            top: 0;
+            z-index: 50;
         }
+        .ui-controls {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .ui-toggle {
+            min-width: 44px;
+            min-height: 44px;
+            padding: 8px 12px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-strong);
+            background: var(--input-bg);
+            color: var(--text);
+            font-family: inherit;
+            font-size: 0.82rem;
+            font-weight: 700;
+            cursor: pointer;
+            line-height: 1.1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+        }
+        .ui-toggle:hover { border-color: var(--accent); background: var(--hover); color: var(--text-strong); }
+        .ui-toggle:active { transform: scale(0.97); }
+        #theme-toggle { padding: 8px; font-size: 1rem; }
+        #lang-toggle { letter-spacing: 0.02em; }
         .logo {
             display: inline-flex;
             align-items: center;
@@ -62,39 +160,55 @@
             50% { filter: drop-shadow(0 0 30px rgba(59,130,246,0.6)); }
         }
         .container {
-            max-width: 480px;
+            width: 100%;
+            max-width: 1100px;
             margin: 0 auto;
-            padding: 0 20px;
+            padding: 0 var(--space-3);
             position: relative;
             z-index: 10;
         }
         .main-btns {
             display: flex;
             flex-direction: column;
-            gap: 14px;
-            margin-top: 60px;
+            gap: var(--space-2);
+            margin: 60px auto 0;
+            max-width: 480px;
         }
         .btn-main {
             width: 100%;
-            padding: 16px 20px;
-            border: none;
+            min-height: 44px;
+            padding: 14px 20px;
             border-radius: 12px;
             font-size: 1rem;
             font-weight: 800;
             cursor: pointer;
-            transition: all 0.2s;
-            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease, filter 0.18s ease, opacity 0.18s ease;
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
             color: #ffffff;
             box-shadow: 0 4px 15px rgba(59, 130, 246, 0.35);
-            border: 1px solid rgba(255,255,255,0.1);
+            border: 1px solid transparent;
         }
-        .btn-main:hover {
+        .btn-main:hover:not(:disabled) {
             transform: translateY(-2px);
             box-shadow: 0 8px 25px rgba(59, 130, 246, 0.45);
-            background: linear-gradient(135deg, #4facfe, #2563eb);
+            filter: brightness(1.08);
         }
-        .btn-main:active {
-            transform: scale(0.98);
+        .btn-main:active:not(:disabled) {
+            transform: translateY(0) scale(0.98);
+        }
+        .btn-main:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+            transform: none;
+            box-shadow: none;
+            filter: grayscale(0.4);
+        }
+        .btn-main:focus-visible,
+        .btn:focus-visible,
+        .btn-close-modal:focus-visible,
+        .ui-toggle:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
         }
         .btn-main-login::before { content: "🔑 "; }
         .btn-main-register::before { content: "📝 "; }
@@ -104,49 +218,59 @@
         .modal-overlay {
             position: fixed;
             inset: 0;
-            background: rgba(0,0,0,0.65);
+            background: var(--overlay);
             backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
             z-index: 1000;
-            display: flex;
             align-items: center;
             justify-content: center;
-            padding: 20px;
+            padding: 16px;
+            overflow-y: auto;
             display: none;
         }
         .modal-overlay.active { display: flex; }
         .modal {
-            background: rgba(30,41,59,0.95);
-            border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 16px;
+            background: var(--card);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-lg);
             width: 100%;
-            max-width: 420px;
-            max-height: 85vh;
+            max-width: min(420px, 95vw);
+            max-height: 90vh;
             overflow-y: auto;
-            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.6);
+            overscroll-behavior: contain;
+            box-shadow: 0 25px 60px -20px var(--shadow);
         }
         .modal-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 12px;
             padding: 20px 24px;
-            border-bottom: 1px solid rgba(255,255,255,0.08);
+            border-bottom: 1px solid var(--border);
         }
         .modal-header h3 {
             font-size: 1.25rem;
-            font-weight: 700;
-            color: #e2e8f0;
+            font-weight: 800;
+            color: var(--text-strong);
             margin: 0;
         }
         .btn-close-modal {
             background: transparent;
             border: none;
-            color: #94a3b8;
+            color: var(--muted);
             cursor: pointer;
             padding: 8px;
+            min-width: 44px;
+            min-height: 44px;
+            border-radius: var(--radius-sm);
             font-size: 1.4rem;
             line-height: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.18s ease, background 0.18s ease;
         }
-        .btn-close-modal:hover { color: #ef4444; }
+        .btn-close-modal:hover { color: var(--danger); background: var(--hover); }
         .modal-body { padding: 24px; }
 
         /* Поля ввода */
@@ -179,36 +303,44 @@
         /* Кнопки внутри модальных окон — красивые, как на главном */
         .btn {
             width: 100%;
-            padding: 16px 20px;
+            min-height: 44px;
+            padding: 12px 20px;
             border: none;
             border-radius: 12px;
-            font-size: 1rem;
+            font-size: 0.95rem;
             font-weight: 700;
             cursor: pointer;
-            transition: all 0.15s;
+            transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease, color 0.18s ease, filter 0.18s ease, opacity 0.18s ease;
+        }
+        .btn:disabled {
+            cursor: not-allowed;
+            opacity: 0.55;
+            transform: none;
+            box-shadow: none;
         }
         .btn-primary {
-            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
             color: #fff;
             box-shadow: 0 4px 12px rgba(59,130,246,0.35);
         }
-        .btn-primary:hover {
+        .btn-primary:hover:not(:disabled) {
             transform: translateY(-1px);
             box-shadow: 0 6px 18px rgba(59,130,246,0.45);
-            background: linear-gradient(135deg, #4facfe, #2563eb);
+            filter: brightness(1.08);
         }
-        .btn-primary:active { transform: scale(0.97); }
+        .btn-primary:active:not(:disabled) { transform: scale(0.98); }
         .btn-primary:disabled {
             background: var(--muted);
             cursor: not-allowed;
             filter: grayscale(0.4);
         }
         .btn-secondary {
-            background: rgba(15,23,42,0.6);
-            border: 1px solid rgba(255,255,255,0.08);
-            color: #cbd5e1;
+            background: var(--card);
+            border: 1px solid var(--border-strong);
+            color: var(--text);
         }
-        .btn-secondary:hover { background: rgba(255,255,255,0.05); }
+        .btn-secondary:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+        .btn-secondary:active:not(:disabled) { transform: scale(0.98); }
 
         .msg {
             margin-top: 16px;
@@ -222,7 +354,7 @@
         .captcha-box {
             background: rgba(15,23,42,0.45);
             border: 1px solid rgba(255,255,255,0.08);
-            border-radius: 10px;
+            border-radius: var(--radius-sm);
             padding: 12px;
             margin-bottom: 16px;
         }
@@ -237,7 +369,7 @@
             width: 100%;
             padding: 14px 16px;
             border: 1px solid rgba(255,255,255,0.08);
-            border-radius: 8px;
+            border-radius: var(--radius-sm);
             background: rgba(15,23,42,0.6);
             color: var(--text);
             font-size: 0.9rem;
@@ -264,13 +396,72 @@
             background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
             margin-bottom: 16px;
         }
+        :root[data-theme="light"] body {
+            background: var(--bg);
+            color: var(--text);
+        }
+        :root[data-theme="light"] body::before {
+            opacity: 0.35;
+        }
+        :root[data-theme="light"] .modal {
+            background: var(--card);
+            border-color: var(--border);
+            box-shadow: 0 20px 45px -18px var(--shadow);
+        }
+        :root[data-theme="light"] .modal-header {
+            border-bottom-color: var(--border);
+        }
+        :root[data-theme="light"] .modal-header h3 {
+            color: var(--text);
+        }
+        :root[data-theme="light"] .btn-close-modal {
+            color: var(--muted);
+        }
+        :root[data-theme="light"] .form-group input,
+        :root[data-theme="light"] .form-group select,
+        :root[data-theme="light"] .captcha-inp {
+            background: var(--input-bg);
+            border-color: var(--border-strong);
+            color: var(--text);
+        }
+        :root[data-theme="light"] .form-group input:focus,
+        :root[data-theme="light"] .form-group select:focus,
+        :root[data-theme="light"] .captcha-inp:focus {
+            background: var(--input-bg-focus);
+            border-color: var(--accent);
+        }
+        :root[data-theme="light"] .form-group input::placeholder,
+        :root[data-theme="light"] .captcha-inp::placeholder {
+            color: var(--muted-2);
+        }
+        :root[data-theme="light"] .captcha-box {
+            background: var(--card-hover);
+            border-color: var(--border);
+        }
+        :root[data-theme="light"] .btn-secondary {
+            background: var(--card);
+            border-color: var(--border-strong);
+            color: var(--text);
+        }
+        :root[data-theme="light"] .btn-main {
+            box-shadow: 0 6px 18px -8px var(--shadow);
+        }
+        :root[data-theme="light"] .modal-overlay {
+            background: var(--overlay);
+        }
+        :root[data-theme="light"] .footer {
+            color: var(--muted);
+        }
+        :root[data-theme="light"] .footer-line {
+            background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+        }
         @media (max-width: 480px) {
-            .container { padding: 0 16px; }
-            header { padding: 40px 0 24px; }
-            .logo { font-size: 1.6rem; }
+            .container { padding: 0 var(--space-2); }
+            header { padding: 10px 14px; }
+            .logo { font-size: 1.25rem; }
             .main-btns { gap: 10px; margin-top: 40px; margin-bottom: 25px; }
             .btn-main { padding: 14px 20px; font-size: 0.95rem; border-radius: 12px; }
-            .modal { width: 92%; max-width: 420px; }
+            .modal { width: 100%; max-width: 95vw; max-height: 90vh; }
             .modal-body { padding: 20px 16px; }
             .footer { padding: 40px 16px; }
         }
@@ -280,78 +471,83 @@
     <div id="app">
         <header class="header">
             <div class="logo"><div class="logo-icon">⚔️</div><div class="logo-text">WARLORD<span>RP</span></div></div>
+            <div class="ui-controls">
+                <button class="ui-toggle" id="lang-toggle" type="button" onclick="WarlordUI.toggleLang()">RU / EN</button>
+                <button class="ui-toggle" id="theme-toggle" type="button" onclick="WarlordUI.toggleTheme()">☀️</button>
+            </div>
         </header>
         <main class="container">
             <div class="main-btns">
-                <button class="btn btn-main btn-main-login" id="btn-main-login">🔑 Вход</button>
-                <button class="btn btn-main btn-main-register" id="btn-main-register">📝 Регистрация</button>
-                <button class="btn btn-main btn-main-admin" id="btn-main-admin">🛡 Вход админа</button>
+                <button class="btn btn-main btn-main-login" id="btn-main-login" data-i18n="index_login_btn">🔑 Вход</button>
+                <button class="btn btn-main btn-main-register" id="btn-main-register" data-i18n="index_register_btn">📝 Регистрация</button>
+                <button class="btn btn-main btn-main-admin" id="btn-main-admin" data-i18n="index_admin_btn">🛡 Вход админа</button>
             </div>
         </main>
 
         <!-- Модалка входа -->
-        <div class="modal-overlay" id="modal-login">
+        <div class="modal-overlay" id="modal-login" onclick="if(event.target===this)closeAllModals()">
             <div class="modal">
                 <div class="modal-header">
-                    <h3>🔑 Вход</h3>
-                    <button class="btn-close-modal" onclick="closeAllModals()">✕</button>
+                    <h3 data-i18n="login_heading">🔑 Вход</h3>
+                    <button class="btn-close-modal" aria-label="Закрыть" data-i18n-aria-label="close" onclick="closeAllModals()">✕</button>
                 </div>
                 <div class="modal-body">
-                    <div class="form-group"><label>Telegram ID или @username</label><input type="text" id="login-login" placeholder="123456789 или @username"></div>
-                    <div class="form-group"><label>Пароль</label><input type="password" id="login-password" placeholder="Введите пароль"></div>
-                    <button class="btn btn-primary" id="btn-login-submit">Войти</button>
+                    <div class="form-group"><label data-i18n="login_field">Telegram ID или @username</label><input type="text" id="login-login" data-i18n-placeholder="login_placeholder" placeholder="123456789 или @username"></div>
+                    <div class="form-group"><label data-i18n="password_label">Пароль</label><input type="password" id="login-password" data-i18n-placeholder="password_placeholder" placeholder="Введите пароль"></div>
+                    <button class="btn btn-primary" id="btn-login-submit" data-i18n="login_submit">Войти</button>
                     <div id="msg-login" class="msg"></div>
                 </div>
             </div>
         </div>
 
         <!-- Модалка регистрации -->
-        <div class="modal-overlay" id="modal-register">
+        <div class="modal-overlay" id="modal-register" onclick="if(event.target===this)closeAllModals()">
             <div class="modal">
                 <div class="modal-header">
-                    <h3>📝 Регистрация</h3>
-                    <button class="btn-close-modal" onclick="closeAllModals()">✕</button>
+                    <h3 data-i18n="register_heading">📝 Регистрация</h3>
+                    <button class="btn-close-modal" aria-label="Закрыть" data-i18n-aria-label="close" onclick="closeAllModals()">✕</button>
                 </div>
                 <div class="modal-body">
-                    <div class="form-group"><label>Telegram ID или @username</label><input type="text" id="reg-login" placeholder="123456789 или @username"></div>
-                    <div class="form-group"><label>Пароль (мин. 6 символов)</label><input type="password" id="reg-password" placeholder="Придумайте пароль"></div>
-                    <div class="form-group"><label>Повторите пароль</label><input type="password" id="reg-password-confirm" placeholder="Повторите пароль"></div>
-                    <div class="form-group"><label>Страна</label><select id="reg-country"></select></div>
+                    <div class="form-group"><label data-i18n="login_field">Telegram ID или @username</label><input type="text" id="reg-login" data-i18n-placeholder="login_placeholder" placeholder="123456789 или @username"></div>
+                    <div class="form-group"><label data-i18n="password_min">Пароль (мин. 6 символов)</label><input type="password" id="reg-password" data-i18n-placeholder="password_new_placeholder" placeholder="Придумайте пароль"></div>
+                    <div class="form-group"><label data-i18n="password_repeat">Повторите пароль</label><input type="password" id="reg-password-confirm" data-i18n-placeholder="password_repeat_placeholder" placeholder="Повторите пароль"></div>
+                    <div class="form-group"><label data-i18n="bind_type">Тип привязки</label><select id="reg-entity-type"><option value="country" data-i18n="bind_country">Страна</option><option value="faction" data-i18n="bind_faction">Группировка</option></select></div>
+                    <div class="form-group"><label id="reg-entity-label" data-i18n="bind_country_label">Страна</label><select id="reg-country"></select></div>
                     <div class="captcha-box">
                         <div class="captcha-q" id="reg-captcha-q">2 + 3 = ?</div>
-                        <input type="text" id="reg-captcha-input" placeholder="Ответ" maxlength="2" inputmode="numeric" autocomplete="off">
-                        <div class="captcha-refresh" onclick="refreshCaptcha('register')">Обновить</div>
+                        <input type="text" id="reg-captcha-input" data-i18n-placeholder="captcha_answer" placeholder="Ответ" maxlength="2" inputmode="numeric" autocomplete="off">
+                        <div class="captcha-refresh" data-i18n="captcha_refresh" onclick="refreshCaptcha('register')">Обновить</div>
                     </div>
-                    <button class="btn btn-primary" id="btn-register-submit">Зарегистрироваться</button>
+                    <button class="btn btn-primary" id="btn-register-submit" data-i18n="register_submit">Зарегистрироваться</button>
                     <div id="msg-register" class="msg"></div>
                 </div>
             </div>
         </div>
 
         <!-- Модалка админа -->
-        <div class="modal-overlay" id="modal-admin">
+        <div class="modal-overlay" id="modal-admin" onclick="if(event.target===this)closeAllModals()">
             <div class="modal">
                 <div class="modal-header">
-                    <h3>🛡 Вход админа</h3>
-                    <button class="btn-close-modal" onclick="closeAllModals()">✕</button>
+                    <h3 data-i18n="admin_login_heading">🛡 Вход админа</h3>
+                    <button class="btn-close-modal" aria-label="Закрыть" data-i18n-aria-label="close" onclick="closeAllModals()">✕</button>
                 </div>
                 <div class="modal-body">
-                    <div class="form-group"><label>Пароль администратора</label><input type="password" id="admin-password" placeholder="Введите пароль"></div>
+                    <div class="form-group"><label data-i18n="admin_password">Пароль администратора</label><input type="password" id="admin-password" data-i18n-placeholder="password_placeholder" placeholder="Введите пароль"></div>
                     <div class="captcha-box" id="admin-captcha-box" style="display:none;">
                         <div class="captcha-q" id="admin-captcha-q">2 + 3 = ?</div>
-                        <input type="text" id="admin-captcha-input" placeholder="Ответ" maxlength="2">
-                        <div class="captcha-refresh" onclick="refreshCaptcha('admin')">Обновить</div>
+                        <input type="text" id="admin-captcha-input" data-i18n-placeholder="captcha_answer" placeholder="Ответ" maxlength="2">
+                        <div class="captcha-refresh" data-i18n="captcha_refresh" onclick="refreshCaptcha('admin')">Обновить</div>
                     </div>
-                    <button class="btn btn-primary" id="btn-admin-submit">Войти как админа</button>
+                    <button class="btn btn-primary" id="btn-admin-submit" data-i18n="admin_submit">Войти как админа</button>
                     <div id="msg-admin" class="msg"></div>
                 </div>
             </div>
         </div>
     </div>
 
-    <footer class="footer"><div class="footer-line"></div><div class="footer-text">WARLORD RP Web App &nbsp;·&nbsp; Вход через Telegram Web App</div></footer>
+    <footer class="footer"><div class="footer-line"></div><div class="footer-text" data-i18n="footer_index">WARLORD RP Web App &nbsp;·&nbsp; Вход через Telegram Web App</div></footer>
 
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="app.js?v=8"></script>
+    <script src="app.js?v=10"></script>
 </body>
 </html>
