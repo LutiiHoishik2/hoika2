@@ -91,6 +91,19 @@ class CountryDB:
                     owner_telegram_id INTEGER,
                     description TEXT DEFAULT '',
                     card_message_id INTEGER,
+                    commander TEXT DEFAULT '',
+                    base TEXT DEFAULT '',
+                    dependency TEXT DEFAULT '',
+                    tasks TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS top_tables (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    field TEXT NOT NULL,
+                    order_type TEXT DEFAULT 'desc',
+                    entity_type TEXT DEFAULT 'country',
                     created_at TEXT NOT NULL
                 );
             """)
@@ -112,6 +125,10 @@ class CountryDB:
                     country_name TEXT,
                     content TEXT,
                     event_type TEXT,
+                    field TEXT,
+                    old_value TEXT,
+                    new_value TEXT,
+                    reason TEXT,
                     created_at TEXT NOT NULL
                 );
             """)
@@ -162,6 +179,8 @@ class CountryDB:
                     output_tokens INTEGER NOT NULL DEFAULT 0,
                     cached INTEGER NOT NULL DEFAULT 0,
                     route TEXT NOT NULL,
+                    user_id TEXT,
+                    reason TEXT,
                     timestamp TEXT NOT NULL
                 );
             """)
@@ -209,6 +228,16 @@ class CountryDB:
                 "ALTER TABLE countries ADD COLUMN np_slots_used INTEGER DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN res_slots_used INTEGER DEFAULT 0",
                 "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
+                "ALTER TABLE factions ADD COLUMN commander TEXT DEFAULT ''",
+                "ALTER TABLE factions ADD COLUMN base TEXT DEFAULT ''",
+                "ALTER TABLE factions ADD COLUMN dependency TEXT DEFAULT ''",
+                "ALTER TABLE factions ADD COLUMN tasks TEXT DEFAULT ''",
+                "ALTER TABLE changes_log ADD COLUMN field TEXT",
+                "ALTER TABLE changes_log ADD COLUMN old_value TEXT",
+                "ALTER TABLE changes_log ADD COLUMN new_value TEXT",
+                "ALTER TABLE changes_log ADD COLUMN reason TEXT",
+                "ALTER TABLE token_usage ADD COLUMN user_id TEXT",
+                "ALTER TABLE token_usage ADD COLUMN reason TEXT",
             ):
                 try:
                     await conn.execute(migration_sql)
@@ -448,13 +477,37 @@ class CountryDB:
         country_name: str | None,
         content: str,
         event_type: str | None = None,
+        field: str | None = None,
+        old_value: object = None,
+        new_value: object = None,
+        reason: str | None = None,
     ) -> None:
         async with self._connect() as conn:
-            await conn.execute(
-                """INSERT INTO changes_log (country_name, content, event_type, created_at)
-                   VALUES (?, ?, ?, ?)""",
-                (country_name, content, event_type, self._now_iso()),
-            )
+            cols = {
+                r[1] for r in await (await conn.execute("PRAGMA table_info(changes_log)")).fetchall()
+            }
+            if {"field", "old_value", "new_value", "reason"}.issubset(cols):
+                await conn.execute(
+                    """INSERT INTO changes_log
+                       (country_name, content, event_type, field, old_value, new_value, reason, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        country_name,
+                        content,
+                        event_type,
+                        field,
+                        None if old_value is None else str(old_value),
+                        None if new_value is None else str(new_value),
+                        reason,
+                        self._now_iso(),
+                    ),
+                )
+            else:
+                await conn.execute(
+                    """INSERT INTO changes_log (country_name, content, event_type, created_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (country_name, content, event_type, self._now_iso()),
+                )
             await conn.commit()
 
     # =====================================================================

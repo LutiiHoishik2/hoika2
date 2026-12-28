@@ -56,6 +56,7 @@ _SQL = [
         name TEXT NOT NULL,
         field TEXT NOT NULL,
         order_type TEXT DEFAULT 'desc',
+        entity_type TEXT DEFAULT 'country',
         created_at TEXT NOT NULL
     )
     """,
@@ -100,6 +101,11 @@ _SQL = [
         status TEXT DEFAULT 'active',
         owner_telegram_id INTEGER,
         description TEXT DEFAULT '',
+        commander TEXT DEFAULT '',
+        base TEXT DEFAULT '',
+        dependency TEXT DEFAULT '',
+        tasks TEXT DEFAULT '',
+        card_message_id INTEGER,
         created_at TEXT NOT NULL
     )
     """,
@@ -123,6 +129,10 @@ _SQL = [
         country_name TEXT,
         content TEXT,
         event_type TEXT,
+        field TEXT,
+        old_value TEXT,
+        new_value TEXT,
+        reason TEXT,
         created_at TEXT NOT NULL
     )
     """,
@@ -163,6 +173,8 @@ _SQL = [
         output_tokens INTEGER NOT NULL DEFAULT 0,
         cached INTEGER NOT NULL DEFAULT 0,
         route TEXT NOT NULL,
+        user_id TEXT,
+        reason TEXT,
         timestamp TEXT NOT NULL
     )
     """,
@@ -196,6 +208,48 @@ def init_db() -> None:
         top_cols = [r[1] for r in cur.execute("PRAGMA table_info(top_tables)").fetchall()]
         if top_cols and "order_type" not in top_cols:
             cur.execute("ALTER TABLE top_tables ADD COLUMN order_type TEXT DEFAULT 'desc'")
+        if top_cols and "entity_type" not in top_cols:
+            cur.execute("ALTER TABLE top_tables ADD COLUMN entity_type TEXT DEFAULT 'country'")
+
+        # Миграции: поля карточек группировок, структурированный changes_log, метаданные token_usage
+        for table, col_ddls in (
+            (
+                "factions",
+                (
+                    "card_message_id INTEGER",
+                    "commander TEXT DEFAULT ''",
+                    "base TEXT DEFAULT ''",
+                    "dependency TEXT DEFAULT ''",
+                    "tasks TEXT DEFAULT ''",
+                ),
+            ),
+            (
+                "changes_log",
+                (
+                    "field TEXT",
+                    "old_value TEXT",
+                    "new_value TEXT",
+                    "reason TEXT",
+                ),
+            ),
+            (
+                "token_usage",
+                (
+                    "user_id TEXT",
+                    "reason TEXT",
+                ),
+            ),
+        ):
+            table_cols = {r[1] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
+            if not table_cols:
+                continue
+            for ddl in col_ddls:
+                col_name = ddl.split()[0]
+                if col_name not in table_cols:
+                    try:
+                        cur.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+                    except sqlite3.OperationalError:
+                        pass
 
         # Миграция: дорисовать недостающие колонки countries (защита от устаревшей схемы БД после вайпа)
         expected_country_cols = {

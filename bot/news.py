@@ -28,6 +28,7 @@ from .config import (
     TARGET_CHAT_ID,
     TARGET_TOPIC_ID,
     TOPIC_CARDS_COUNTRIES,
+    TOPIC_CARDS_FACTIONS,
     DEEPSEEK_API_KEY,
     DEEPSEEK_MODEL,
     DEEPSEEK_MODEL_FAST,
@@ -52,11 +53,13 @@ from .db import (
     get_country_by_id,
     get_card_message,
     save_card_message,
+    get_faction_by_name,
     safe_get,
     _now_iso,
 )
 from .cards import (
     build_country_card,
+    build_faction_card,
     get_previous_country_stats,
     remember_country_stats,
     seed_previous_country_stats,
@@ -293,6 +296,181 @@ def _find_countries_in_text(text: str, countries: list[dict] | None = None) -> l
     return [cn for _, cn in found]
 
 
+# ---------------------------------------------------------------------------
+# Сопоставление имён группировок и алиасов
+# ---------------------------------------------------------------------------
+
+_FACTION_PREFIXES = {
+    "чвк", "мво", "дшрг", "легион", "группировка", "фракция", "отряд", "организация",
+}
+
+
+def _faction_name_variants(faction_name: str) -> list[list[str]]:
+    """Варианты названия группировки: полное, без префикса и значимое слово."""
+    norm = _normalize_country_name(faction_name)
+    if not norm:
+        return []
+    variants: list[list[str]] = []
+
+    def add(tokens_list: list[str]) -> None:
+        if tokens_list and tokens_list not in variants:
+            variants.append(tokens_list)
+
+    tokens = norm.split()
+    if len(norm) >= 3:
+        add(tokens)
+    stripped = [t for t in tokens if t not in _FACTION_PREFIXES]
+    if stripped and stripped != tokens:
+        add(stripped)
+    for token in stripped:
+        if len(token) >= 4:
+            add([token])
+    return variants
+
+
+def _faction_mentioned_in_text(text: str, faction_name: str) -> bool:
+    """True, если в тексте упомянута группировка (с падежами/алиасами)."""
+    text_norm = _normalize_country_name(text)
+    if not text_norm or not str(faction_name or "").strip():
+        return False
+    tokens = re.findall(r"\w+", text_norm, flags=re.UNICODE)
+    if not tokens:
+        return False
+    for variant in _faction_name_variants(faction_name):
+        size = len(variant)
+        if size == 0:
+            continue
+        for i in range(0, len(tokens) - size + 1):
+            ok = True
+            for j, vw in enumerate(variant):
+                tw = tokens[i + j]
+                matched = tw == vw or _name_stems_match(tw, vw)
+                if not matched and len(vw) >= 4 and tw.startswith(vw) and 0 < len(tw) - len(vw) <= 2:
+                    matched = True
+                if not matched:
+                    ok = False
+                    break
+            if ok:
+                return True
+    return False
+
+
+def _find_faction_by_name_or_alias(name: str) -> dict[str, Any] | None:
+    """Ищет группировку по имени/алиасу среди активных записей factions."""
+    from .db import get_faction_by_name, get_active_factions
+
+    if not isinstance(name, str) or not name.strip():
+        return None
+    raw = name.strip()
+    try:
+        exact = get_faction_by_name(raw)
+        if exact:
+            return exact
+    except Exception:  # noqa: BLE001
+        pass
+    factions = get_active_factions()
+    # 1. Точное/нормализованное совпадение
+    for f in factions:
+        fn = str(safe_get(f, "name") or "")
+        if fn and _faction_mentioned_in_text(fn, raw):
+            if _normalize_country_name(fn) == _normalize_country_name(raw):
+                return f
+    # 2. Вхождение имени группировки в запрос или запроса в имя
+    for f in factions:
+        fn = str(safe_get(f, "name") or "")
+        if not fn:
+            continue
+        if _faction_mentioned_in_text(raw, fn):
+            return f
+    # 3. Перебор вариантов запроса
+    for f in factions:
+        fn = str(safe_get(f, "name") or "")
+        if not fn:
+            continue
+        for variant in _faction_name_variants(raw):
+            vtext = " ".join(variant)
+            if len(vtext) >= 4 and _faction_mentioned_in_text(fn, vtext):
+                return f
+    return None
+
+
+def _country_news_subject_match(text: str, country_name: str) -> bool:
+    """True, если страна является субъектом новости: имя/алиас в начале/заголовке
+    или рядом с явным действием, а не вскользь в середине текста."""
+    content = str(text or "").strip()
+    if not content or not str(country_name or "").strip():
+        return False
+    norm_country = _normalize_country_name(country_name)
+    if not norm_country:
+        return False
+    # Полное нормализованное имя в тексте
+    if norm_country in content.casefold():
+        head = content.casefold().lstrip(" \n\t-—•#*")
+        if head.startswith(norm_country):
+            return True
+    from .db import get_active_countries
+
+    try:
+        countries = get_active_countries()
+    except Exception:  # noqa: BLE001
+        countries = []
+    try:
+        found = _find_countries_in_text(content, countries)
+    except Exception:  # noqa: BLE001
+        found = []
+    mentioned = any(_same_country_name(f, country_name) for f in found) or _find_country_by_name_or_alias(country_name) in found
+    # Проверяем варианты имени/алиаса прямо в тексте (включая страны вне БД)
+    tokens_text = _normalize_country_name(content).split()
+    variants = _country_name_variants(norm_country)
+    positions: list[int] = []
+    for variant in variants:
+        size = len(variant)
+        if not size:
+            continue
+        for i in range(0, len(tokens_text) - size + 1):
+            if all(
+                tokens_text[i + j] == variant[j]
+                or _name_stems_match(tokens_text[i + j], variant[j])
+                for j in range(size)
+            ):
+                positions.append(i)
+                break
+    if not mentioned and not positions:
+        return False
+
+    # Явное действие рядом с упоминанием (до/после в пределах ~12 слов)
+    action_re = re.compile(
+        r"(?:постро|строит|строительств|возвед|открыт|закрыт|запущ|созда|создан|"
+        r"объяв|подпис|заключ|начал|заверш|принял|принят|введ|ввел|ввёл|запрет|разреш|"
+        r"мобилиз|атаков|напал|обстрел|захват|заявил|сообщил|назнач|провел|провёл|"
+        r"выделил|направил|отправил|получил|заработал|потратил|потерял|увелич|сократ|"
+        r"вырос|упал|сниз|подня|реформ|учред|ликвидир|эвакуир|восстанов|реконструир|"
+        r"затопил|погиб|убит|ранен|теракт|праздн|траур|ввел|ввела|ввели|приняла|приняли)"
+    )
+    plain_tokens = re.findall(r"\w+", content.casefold())
+    if not plain_tokens:
+        return mentioned
+    head_part = _normalize_country_name(" ".join(plain_tokens[:18]))
+    # Заголовок/первое предложение (первые ~140 символов) с упоминанием страны
+    first_chunk = re.split(r"[.!?\n]+", content.strip())[0][:160].casefold()
+    if any(
+        v[0] in first_chunk or (len(v) > 1 and " ".join(v) in first_chunk)
+        for v in variants
+        if v
+    ):
+        return True
+    # Упоминание в первых 12 словах + действие в первых 25 словах
+    if positions and min(positions) <= 12 and action_re.search(" ".join(plain_tokens[:30])):
+        return True
+    if action_re.search(head_part):
+        # действие рядом с упоминанием в первых 18 словах
+        for variant in variants:
+            vtext = " ".join(variant)
+            if vtext and vtext in head_part:
+                return True
+    return False
+
+
 async def _notify_admin_unknown_country(bot: Bot, country_name: str) -> None:
     """Одноразовое уведомление админа о неизвестной стране (не спамить)."""
     if country_name in _warned_unknown_countries:
@@ -351,14 +529,18 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 3. diplomacy — союз, договор, соглашение, предложение союза/договора, переговоры, согласие с договором. Поля: country_name (инициатор/основная страна), target_country (вторая сторона, если есть), summary.
 4. trade — валютный обмен, торговля, обмен, сделка, экспорт/импорт. Поля: country_name (если есть), target_country (если есть), summary.
 5. production — производство, вооружение, выпуск техники/оружия/автоматов, строительство. Поля: country_name (если есть), summary.
-6. faction_action — патруль, операция, рейд, набор или иное действие группировки/отряда/бойцов. Поля: faction_name (если есть), country_name (если есть), summary.
-7. note — осмысленное действие/событие без чисел, не подходящее под типы выше. Поля: country_name (если есть), summary.
-8. other — ТОЛЬКО пост без события: фото, картинка, форма/шаблон, анкета, приветствие, оффтоп, пустой пост.
+6. faction_action — патруль, операция, рейд, заявление или иное действие группировки/отряда/бойцов. Поля: faction_name (если есть), country_name (если есть), summary.
+7. faction_production — производство/выпуск техники или оружия группировкой. Поля: faction_name, count (число единиц, если есть), summary.
+8. faction_budget — доход, расход, контракт, сделка или бюджетное событие группировки. Поля: faction_name, amount (сумма), direction (income/expense), summary.
+9. build — строительство объекта страной: hospital (больница), school (школа/детсад), factory (фабрика/завод), military_factory (военный завод), port (порт), stadium (стадион/спорткомплекс), other (иной объект, например круговая оборона). Поля: object, object_name, cost (сумма если указана, иначе null), country_name, summary.
+10. note — осмысленное действие/событие без чисел, не подходящее под типы выше. Поля: country_name (если есть), summary.
+11. other — ТОЛЬКО пост без события: фото, картинка, форма/шаблон, анкета, приветствие, оффтоп, пустой пост.
 
 Правила:
-- НИКОГДА не используй other для новостей о дипломатии, союзах, договорах, торговле, валютном обмене, производстве/вооружении, патрулях/наборах/операциях группировок или иных осмысленных действиях — используй diplomacy/trade/production/faction_action/note.
+- НИКОГДА не используй other для новостей о дипломатии, союзах, договорах, торговле, валютном обмене, производстве/вооружении, строительстве, патрулях/наборах/операциях/бюджете группировок или иных осмысленных действиях — используй diplomacy/trade/production/build/faction_action/faction_recruit/faction_production/faction_budget/note.
 - Если в тексте есть название страны и изменение цифр (население, бюджет, армия, стабильность и т.п.) — это country_event.
 - Если в тексте есть набор в группу/фракцию с числом — faction_recruit.
+- Если страна строит объект (больница, школа, завод, порт, стадион, оборона и т.п.) — build; cost указывай только если сумма явно есть в тексте.
 - Названия стран могут быть сокращениями (ПАО, РК, Рейх, СФ, Шуань) — возвращай их как в тексте.
 - Если событие осмысленное, но чисел нет и тип не ясен — note, а не other.
 - other — только для постов без события (фото, форма, шаблон, приветствие, оффтоп).
@@ -383,6 +565,15 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 
 Вход: "Бойцы МВО на патрулировании"
 Выход: {{"event_type":"faction_action","faction_name":"МВО","summary":"Бойцы МВО на патрулировании"}}
+
+Вход: "ЧВК Вагнер выпустила 3 единицы техники"
+Выход: {{"event_type":"faction_production","faction_name":"ЧВК Вагнер","count":3,"summary":"Выпуск техники"}}
+
+Вход: "ЧВК Вагнер получила доход 500 по контракту"
+Выход: {{"event_type":"faction_budget","faction_name":"ЧВК Вагнер","amount":500,"direction":"income","summary":"Доход по контракту"}}
+
+Вход: "В России построена больница за 5000"
+Выход: {{"event_type":"build","object":"hospital","object_name":"больница","cost":5000,"country_name":"Россия","summary":"Построена больница"}}
 
 Вход: "Подписано соглашение о культурном обмене"
 Выход: {{"event_type":"note","summary":"Культурный обмен"}}
@@ -640,14 +831,16 @@ async def _llm_complete_summary(
     raise RuntimeError("не удалось получить пересказ")
 
 
-async def summarize_country_news(country_name: str) -> str:
-    """Краткий пересказ (1–2 предложения, ≤ 200 символов) последних новостей страны.
-    Кэш по sha256(имя + id новостей + тексты) на 1 час; новые новости меняют id/состав
-    и инвалидируют прежний кэш; без новостей LLM не вызывается."""
+async def _summarize_news_items(
+    entity_label: str,
+    entity_name: str,
+    items: list[dict],
+    route: str,
+) -> str:
+    """Общий краткий пересказ новостей сущности (страны/группировки)."""
     global _summary_fail_until
     no_news = "нет новых новостей"
     model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
-    items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
     pairs: list[tuple[object, str]] = []
     for item in items:
         text = str(item.get("content") or "").strip()[:_SUMMARY_MAX_NEWS_CHARS]
@@ -656,17 +849,18 @@ async def summarize_country_news(country_name: str) -> str:
     pairs = pairs[:_SUMMARY_MAX_NEWS]
     if not pairs:
         save_token_usage(
-            model=model, input_tokens=0, output_tokens=0, cached=1, route="summary"
+            model=model, input_tokens=0, output_tokens=0, cached=1, route=route
         )
         return no_news
 
     texts = [text for _, text in pairs]
     ids = [news_id for news_id, _ in pairs]
-    key = _summary_cache_key(country_name, texts, ids)
-    prev_key = _summary_latest_key_by_country.get(country_name)
+    cache_name = f"{entity_label}:{entity_name}"
+    key = _summary_cache_key(cache_name, texts, ids)
+    prev_key = _summary_latest_key_by_country.get(cache_name)
     if prev_key and prev_key != key:
         _summary_cache.pop(prev_key, None)
-    _summary_latest_key_by_country[country_name] = key
+    _summary_latest_key_by_country[cache_name] = key
     cached = _summary_cache_get(key)
     if cached is not None:
         save_token_usage(
@@ -674,13 +868,13 @@ async def summarize_country_news(country_name: str) -> str:
             input_tokens=sum(len(t) for t in texts) // 4,
             output_tokens=max(1, len(cached) // 4),
             cached=1,
-            route="summary",
+            route=route,
         )
         return cached
 
     if time.monotonic() < _summary_fail_until:
         save_token_usage(
-            model=model, input_tokens=0, output_tokens=0, cached=0, route="summary"
+            model=model, input_tokens=0, output_tokens=0, cached=0, route=route
         )
         return _SUMMARY_FALLBACK_TEXT
 
@@ -698,7 +892,7 @@ async def summarize_country_news(country_name: str) -> str:
         {
             "role": "user",
             "content": (
-                f"Страна: {country_name}\nНовости:\n{news_block}\n\n"
+                f"{entity_label}: {entity_name}\nНовости:\n{news_block}\n\n"
                 "Напиши ОДНО предложение (до 20 слов) или ДВА коротких предложения "
                 "(всего до 25 слов). Только факты. Выбери 1–2 главных события."
             ),
@@ -714,7 +908,7 @@ async def summarize_country_news(country_name: str) -> str:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cached=0,
-            route="summary",
+            route=route,
         )
         _summary_cache[key] = (time.time(), text)
         _summary_fail_until = 0.0
@@ -732,9 +926,25 @@ async def summarize_country_news(country_name: str) -> str:
                 _SUMMARY_FAIL_COOLDOWN_SECONDS // 60,
             )
         save_token_usage(
-            model=model, input_tokens=0, output_tokens=0, cached=0, route="summary"
+            model=model, input_tokens=0, output_tokens=0, cached=0, route=route
         )
         return _SUMMARY_FALLBACK_TEXT
+
+
+async def summarize_country_news(country_name: str) -> str:
+    """Краткий пересказ (1–2 предложения, ≤ 200 символов) последних новостей страны.
+    Кэш по sha256(имя + id новостей + тексты) на 1 час; новые новости меняют id/состав
+    и инвалидируют прежний кэш; без новостей LLM не вызывается."""
+    items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
+    return await _summarize_news_items("Страна", country_name, items, route="summary")
+
+
+async def summarize_faction_news(faction_name: str) -> str:
+    """Краткий пересказ последних новостей группировки (кэш TTL 3600)."""
+    from .db import get_recent_faction_news
+
+    items = get_recent_faction_news(faction_name, limit=_SUMMARY_MAX_NEWS)
+    return await _summarize_news_items("Группировка", faction_name, items, route="summary_faction")
 
 
 async def extract_event_from_news(text: str) -> dict[str, Any]:
@@ -893,6 +1103,206 @@ def _extract_faction_name(text: str) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Block 5–6: строительство объектов, прайс и ИИ-оценка нестандартных объектов
+# ---------------------------------------------------------------------------
+
+BUILD_PRICES: dict[str, int] = {
+    "factory": 15000,
+    "military_factory": 25000,
+    "port": 35000,
+    "hospital": 5000,
+    "school": 5000,
+    "kindergarten": 5000,
+}
+_BUILD_ESTIMATE_MIN_COST = 3000
+_BUILD_ESTIMATE_MAX_COST = 50000
+_BUILD_ESTIMATE_FALLBACK = {
+    "object": "other",
+    "cost": 5000,
+    "stability_bonus": 5,
+    "note": "fallback",
+}
+_build_estimate_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_BUILD_ESTIMATE_CACHE_TTL = 3600
+
+_BUILD_OBJECT_RULES: tuple[tuple[str, str], ...] = (
+    ("military_factory", r"военн[а-яё]*\s+завод|оружейн[а-яё]*\s+завод|оборонн[а-яё]*\s+завод"),
+    ("factory", r"фабрик[а-яё]*|завод[а-яё]*|комбинат[а-яё]*|предприяти[а-яё]*"),
+    ("port", r"порт[а-яё]*|гаван[а-яё]*|пристан[а-яё]*"),
+    ("hospital", r"больниц[а-яё]*|госпитал[а-яё]*|клиник[а-яё]*|медцентр[а-яё]*"),
+    ("kindergarten", r"детск[а-яё]*\s+сад[а-яё]*|детсад[а-яё]*"),
+    ("school", r"школ[а-яё]*|лице[а-яё]*|гимназ[а-яё]*|училищ[а-яё]*"),
+    ("stadium", r"стадион[а-яё]*|спорткомплекс[а-яё]*|спорткомпл[а-яё]*|спортивн[а-яё]*\s+комплекс[а-яё]*|футбольн[а-яё]*\s+(?:пол[ея]|арен[а-яё]*)"),
+    ("other", r"кругов[а-яё]*\s+оборон[а-яё]*|телебашн[а-яё]*|аэропорт[а-яё]*|мост[а-яё]*|плотин[а-яё]*|электростанц[а-яё]*|метро|тоннел[а-яё]*|бункер[а-яё]*"),
+)
+
+BUILD_TRIGGER_RE = re.compile(
+    r"(?:постро(?:ен|ена|ено|ены|ил|ила|или|ить)?|строит(?:ельств[а-яё]*|ся)?|"
+    r"возвед(?:ен|ена|ено|ены|ли)?|сооруж(?:ен|ена|ено|ены|ли)?|"
+    r"открыт(?:ие|а)?|запущ(?:ен|ена|ены)?|создан(?:а|о|ы)?|реконструир[а-яё]*|"
+    r"введ(?:ен|ена|ено|ены)?\s+в\s+эксплуатац)"
+)
+
+
+def _parse_cost_number(raw: str) -> int | None:
+    if not raw:
+        return None
+    cleaned = re.sub(r"[^\d]", "", raw)
+    if not cleaned:
+        return None
+    try:
+        value = int(cleaned)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _extract_build_cost(text: str) -> int | None:
+    lower = (text or "").lower()
+    patterns = (
+        r"стоимост[а-яё]*[^.\n]{0,35}?(\d[\d\s.,]{2,})",
+        r"(?:за|на)\s+(\d[\d\s.,]{3,})\s*(?:₽|руб|рубл|млн|тыс)",
+        r"(?:потрат|затрат|выделил|обошел|обошл|бюджет)[а-яё]*[^.\n]{0,25}?(\d[\d\s.,]{3,})",
+        r"(\d[\d\s.,]{3,})\s*(?:₽|руб|рубл|млн|тыс)",
+    )
+    for pat in patterns:
+        m = re.search(pat, lower)
+        if m:
+            value = _parse_cost_number(m.group(1))
+            if value and value >= 100:
+                # «5 млн» / «15 тыс»
+                ctx = lower[m.start(1):m.end() + 4]
+                if "млн" in ctx or "миллион" in ctx:
+                    value *= 1_000_000
+                elif "тыс" in ctx:
+                    value *= 1_000
+                return value
+    # Отдельное число от 4 цифр (например «больница 5000»)
+    for m in re.finditer(r"(?<!\d)(\d{4,6})(?!\d)", lower):
+        value = int(m.group(1))
+        if _BUILD_ESTIMATE_MIN_COST <= value <= 50_000_000:
+            return value
+    return None
+
+
+def _detect_build_object(text: str) -> str | None:
+    lower = (text or "").lower()
+    for obj, pat in _BUILD_OBJECT_RULES:
+        if re.search(pat, lower):
+            return obj
+    return None
+
+
+def _is_build_news(text: str) -> bool:
+    if not text:
+        return False
+    if not BUILD_TRIGGER_RE.search(text.lower()):
+        return False
+    return _detect_build_object(text) is not None
+
+
+def _extract_faction_from_text(text: str) -> str | None:
+    """Извлекает известную группировку (по БД) или маркер из текста."""
+    try:
+        from .db import get_active_factions
+
+        for f in get_active_factions():
+            fname = str(safe_get(f, "name") or "")
+            if fname and _faction_mentioned_in_text(text, fname):
+                return fname
+    except Exception:  # noqa: BLE001
+        pass
+    return _extract_faction_name(text)
+
+
+async def estimate_build_cost_with_ai(text: str, default_object: str = "other") -> dict[str, Any]:
+    """Block 6: ИИ-оценка стоимости/эффекта нестандартного объекта (FAST, reasoning OFF)."""
+    import hashlib as _hashlib
+
+    model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
+    key_src = f"{default_object}:{text}"
+    key = _hashlib.sha256(key_src.encode("utf-8")).hexdigest()
+    cached_entry = _build_estimate_cache.get(key)
+    if cached_entry and time.time() - cached_entry[0] <= _BUILD_ESTIMATE_CACHE_TTL:
+        save_token_usage(
+            model=model,
+            input_tokens=len(text) // 4,
+            output_tokens=20,
+            cached=1,
+            route="build_estimate",
+        )
+        return dict(cached_entry[1])
+
+    fallback = dict(_BUILD_ESTIMATE_FALLBACK)
+    fallback["object"] = default_object if default_object and default_object != "other" else "other"
+    if not DEEPSEEK_API_KEY:
+        _build_estimate_cache[key] = (time.time(), fallback)
+        save_token_usage(
+            model=model, input_tokens=0, output_tokens=0, cached=0, route="build_estimate"
+        )
+        return dict(fallback)
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Ты оцениваешь стоимость постройки объекта в игре Warlord RP. "
+                "Верни ТОЛЬКО JSON {\"object\":\"...\",\"cost\":N,\"stability_bonus\":X,\"note\":\"...\"}. "
+                "Ориентиры: фабрика 15000, военный завод 25000, порт 35000, больница/школа 5000, "
+                "спорткомплекс ~5000, стадион ~10000–25000, круговая оборона ~15000–30000. "
+                "Бонус стабильности 0–10%. cost в диапазоне 3000–50000."
+            ),
+        },
+        {"role": "user", "content": f"Объект: {default_object}\nТекст: {text}"},
+    ]
+    result: dict[str, Any] | None = None
+    usage: dict[str, Any] = {}
+    try:
+        raw, usage = await deepseek_chat_completion(
+            messages=messages,
+            model=model,
+            max_tokens=80,
+            timeout=_LLM_TIMEOUT_SECONDS,
+            reasoning=False,
+        )
+        parsed = _parse_json_safe(raw)
+        if not isinstance(parsed, dict) or "event_type" in parsed and len(parsed) == 1:
+            raise ValueError("невалидный JSON оценки")
+        cost_raw = parsed.get("cost")
+        bonus_raw = parsed.get("stability_bonus", 5)
+        try:
+            cost_val = int(float(str(cost_raw).replace(",", ".")))
+        except (TypeError, ValueError):
+            raise ValueError("cost не число")
+        try:
+            bonus_val = float(str(bonus_raw).replace(",", ".").replace("%", ""))
+        except (TypeError, ValueError):
+            bonus_val = 5.0
+        cost_val = max(_BUILD_ESTIMATE_MIN_COST, min(_BUILD_ESTIMATE_MAX_COST, cost_val))
+        bonus_val = max(0.0, min(10.0, bonus_val))
+        obj_val = str(parsed.get("object") or default_object or "other").strip()[:80]
+        result = {
+            "object": obj_val,
+            "cost": cost_val,
+            "stability_bonus": int(bonus_val) if float(bonus_val).is_integer() else bonus_val,
+            "note": str(parsed.get("note") or "")[:200],
+        }
+    except Exception as e:  # noqa: BLE001
+        log.warning("Оценка build через ИИ не удалась (%s) — fallback cost=5000, stability_bonus=5", e)
+        result = fallback
+
+    save_token_usage(
+        model=model,
+        input_tokens=int(usage.get("prompt_tokens") or len(text) // 4),
+        output_tokens=int(usage.get("completion_tokens") or 20),
+        cached=0,
+        route="build_estimate",
+    )
+    _build_estimate_cache[key] = (time.time(), dict(result))
+    return dict(result)
+
+
 def extract_event_fallback(text: str, countries: list[dict] | None = None) -> dict[str, Any]:
     """Fallback-извлечение события по ключевым словам, если LLM вернул 'other'.
     Распознаёт набор в фракцию, события страны по числам, дипломатию, торговлю,
@@ -994,6 +1404,60 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
                 "summary": stripped[:300] or f"Событие в {c1} (fallback)",
             }
 
+    # --- Block 5: строительство объектов страной ---
+    if _is_build_news(text):
+        build_obj = _detect_build_object(text) or "other"
+        build_cost = _extract_build_cost(text)
+        return {
+            "event_type": "build",
+            "object": build_obj,
+            "object_name": build_obj,
+            "cost": build_cost,
+            "country_name": c1,
+            "summary": stripped[:300],
+        }
+
+    # --- Block 3: события группировок (набор/производство/бюджет/действия) ---
+    detected_faction = _extract_faction_from_text(text)
+    if detected_faction:
+        if re.search(r"набор|набрал|пополн|рекрут|призыв|принял[а-яё]*\s+\d+\s*бойц", text_lower):
+            num_m = (
+                re.search(r"(\d+)\s*бойц", text_lower)
+                or re.search(r"(\d+)\s*человек", text_lower)
+                or re.search(r"\+(\d+)", text_lower)
+                or re.search(r"(\d+)", text_lower)
+            )
+            count = int(num_m.group(1)) if num_m else 0
+            return {
+                "event_type": "faction_recruit",
+                "faction_name": detected_faction,
+                "count": count,
+                "summary": stripped[:300],
+            }
+        if re.search(
+            r"доход|расход|контракт|бюджет|оплат|закуп|продаж|заработал|потратил|"
+            r"выделил|перевел|перевёл|получил[а-яё]*\s+(?:сумму\s+)?\d|финансир",
+            text_lower,
+        ):
+            num_m = re.search(r"(\d[\d\s]{1,12})", text_lower)
+            amount = _parse_cost_number(num_m.group(1)) if num_m else None
+            expense = bool(re.search(r"расход|потрат|закуп|куп|оплат|потер|перевел|перевёл|выделил", text_lower))
+            return {
+                "event_type": "faction_budget",
+                "faction_name": detected_faction,
+                "amount": amount or 0,
+                "direction": "expense" if expense else "income",
+                "summary": stripped[:300],
+            }
+        if re.search(r"производ|произвел|произвёл|выпуск|выпустил|изготов|собрал|техник|оруж|автомат|вооружен", text_lower):
+            num_m = re.search(r"(\d+)\s*(?:единиц|шт|техник|автомат|оруж|машин)", text_lower)
+            return {
+                "event_type": "faction_production",
+                "faction_name": detected_faction,
+                "count": int(num_m.group(1)) if num_m else 0,
+                "summary": stripped[:300],
+            }
+
     # --- Классификация без чисел: дипломатия/торговля/производство/действия группировок/заметка ---
     def _has_any(words: tuple[str, ...]) -> bool:
         return any(w in text_lower for w in words)
@@ -1084,7 +1548,7 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
         r"(?<![а-яё])(?:патрул[а-яё]*|операци[а-яё]*|рейд[а-яё]*|штурм[а-яё]*|на[её]мник[а-яё]*)(?![а-яё])",
         text_lower,
     ))
-    faction_name = _extract_faction_name(text)
+    faction_name = _extract_faction_name(text) or detected_faction
     if faction_marker or faction_name or (
         (faction_generic or faction_action) and not legal_marker
     ):
@@ -1126,46 +1590,588 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
 # Применение события (Python, жёсткие формулы — без галлюцинаций ИИ)
 # ---------------------------------------------------------------------------
 
-async def _apply_faction_recruit(event: dict[str, Any]) -> None:
-    """Увеличивает strength фракции на count. Создаёт фракцию если её нет."""
-    faction_name = event.get("faction_name")
-    count = event.get("count", 0)
-    if not faction_name or not count:
-        return
+FACTION_EVENT_TYPES = {
+    "faction_recruit",
+    "faction_production",
+    "faction_action",
+    "faction_budget",
+}
+MAX_FACTION_STRENGTH = 100_000
 
-    from .db import _connect, save_change_log
-    import sqlite3
+
+def _resolve_faction_row(faction_name: str) -> dict[str, Any] | None:
+    name = str(faction_name or "").strip()
+    if not name:
+        return None
+    try:
+        exact = get_faction_by_name(name)
+        if exact:
+            return dict(exact)
+    except Exception:  # noqa: BLE001
+        pass
+    found = _find_faction_by_name_or_alias(name)
+    return dict(found) if found else None
+
+
+def _ensure_faction_row(faction_name: str) -> dict[str, Any] | None:
+    from .db import _connect
+
+    row = _resolve_faction_row(faction_name)
+    if row:
+        return row
+    name = str(faction_name or "").strip()
+    if not name:
+        return None
+    conn = _connect()
+    try:
+        conn.execute(
+            """INSERT INTO factions (name, strength, budget, status, description, created_at)
+               VALUES (?, 0, 0, 'active', ?, ?)""",
+            (name, f"Фракция '{name}'", _now_iso()),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM factions WHERE name = ?", (name,)).fetchone()
+        log.info("Фракция '%s' создана (strength=0, budget=0)", name)
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def _faction_name_for_event(event: dict[str, Any]) -> str | None:
+    for key in ("faction_name", "group_name", "name"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            row = _resolve_faction_row(value)
+            if row:
+                return str(row["name"])
+            return value.strip()
+    summary = str(event.get("summary") or event.get("description") or "").strip()
+    if summary:
+        detected = _extract_faction_from_text(summary)
+        if detected:
+            row = _resolve_faction_row(detected)
+            return str(row["name"]) if row else detected
+    return None
+
+
+async def _apply_faction_recruit(event: dict[str, Any]) -> None:
+    """Обратная совместимость: набор в группировку."""
+    await _apply_faction_event({**event, "event_type": "faction_recruit"})
+
+
+async def _apply_faction_event(event: dict[str, Any]) -> tuple[bool, str | None]:
+    """Block 3: применяет событие группировки (strength/budget/note) и пишет changes_log.
+    Возвращает (изменилось ли, имя группировки для обновления карточки)."""
+    from .db import _connect
+
+    event_type = str(event.get("event_type") or "faction_action")
+    summary = str(event.get("summary") or event.get("description") or "").strip()
+    faction_name = _faction_name_for_event(event)
+    if not faction_name:
+        save_change_log(
+            country_name=None,
+            content=f"[{event_type}] Группировка не указана: {summary}",
+            event_type=event_type,
+            field="note",
+            reason=event_type,
+        )
+        return False, None
+
+    row = _ensure_faction_row(faction_name) if event_type == "faction_recruit" else _resolve_faction_row(faction_name)
+    if not row:
+        save_change_log(
+            country_name=None,
+            content=f"[{event_type}] {faction_name}: {summary or 'событие без изменений'}",
+            event_type=event_type,
+            field="note",
+            reason=event_type,
+        )
+        return False, None
+
+    resolved_name = str(row.get("name") or faction_name)
+    fid = row.get("id")
+    changed = False
+    conn = _connect()
+    try:
+        if event_type in ("faction_recruit", "faction_production"):
+            try:
+                count = int(float(event.get("count") or event.get("strength_delta") or 0))
+            except (TypeError, ValueError):
+                count = 0
+            if count > 0:
+                old_strength = int(row.get("strength") or 0)
+                if old_strength >= MAX_FACTION_STRENGTH:
+                    save_change_log(
+                        country_name=None,
+                        content=(
+                            f"[{event_type}] {resolved_name}: лимит численности "
+                            f"{MAX_FACTION_STRENGTH} достигнут, +{count} не начислено "
+                            f"(reason={event_type})"
+                        ),
+                        event_type=event_type,
+                        field="strength",
+                        old_value=old_strength,
+                        new_value=old_strength,
+                        reason=f"{event_type}_limit",
+                    )
+                else:
+                    new_strength = min(MAX_FACTION_STRENGTH, old_strength + count)
+                    applied = new_strength - old_strength
+                    conn.execute(
+                        "UPDATE factions SET strength = ? WHERE id = ?",
+                        (new_strength, fid),
+                    )
+                    conn.commit()
+                    save_change_log(
+                        country_name=None,
+                        content=(
+                            f"[{event_type}] {resolved_name}: strength {old_strength} → {new_strength} "
+                            f"(+{applied}, reason={event_type})"
+                        ),
+                        event_type=event_type,
+                        field="strength",
+                        old_value=old_strength,
+                        new_value=new_strength,
+                        reason=event_type,
+                    )
+                    log.info("Группировка %s: strength → %s (%s)", resolved_name, new_strength, event_type)
+                    changed = True
+            if event_type == "faction_production" and not changed:
+                save_change_log(
+                    country_name=None,
+                    content=f"[faction_production] {resolved_name}: {summary or 'производство без числа'}",
+                    event_type=event_type,
+                    field="note",
+                    reason=event_type,
+                )
+                changed = True
+        elif event_type == "faction_budget":
+            try:
+                raw_amount = event.get("amount")
+                if raw_amount is None:
+                    raw_amount = event.get("budget_delta") or 0
+                amount = abs(int(float(str(raw_amount).replace(" ", "").replace(",", "."))))
+            except (TypeError, ValueError):
+                amount = 0
+            direction = str(event.get("direction") or "").strip().lower()
+            if not direction:
+                if any(w in summary.lower() for w in ("расход", "потрат", "закуп", "куп", "оплат", "потер", "выделил", "перевел", "перевёл")):
+                    direction = "expense"
+                else:
+                    direction = "income"
+            if amount > 0:
+                old_budget = int(float(row.get("budget") or 0))
+                delta = -amount if direction == "expense" else amount
+                new_budget = max(0, old_budget + delta)
+                conn.execute(
+                    "UPDATE factions SET budget = ? WHERE id = ?",
+                    (new_budget, fid),
+                )
+                conn.commit()
+                save_change_log(
+                    country_name=None,
+                    content=(
+                        f"[faction_budget] {resolved_name}: budget {old_budget} → {new_budget} "
+                        f"({direction} {amount}, reason=faction_budget)"
+                    ),
+                    event_type=event_type,
+                    field="budget",
+                    old_value=old_budget,
+                    new_value=new_budget,
+                    reason=event_type,
+                )
+                log.info("Группировка %s: budget %s → %s (%s)", resolved_name, old_budget, new_budget, direction)
+                changed = True
+            else:
+                save_change_log(
+                    country_name=None,
+                    content=f"[faction_budget] {resolved_name}: {summary or 'бюджетное событие без суммы'}",
+                    event_type=event_type,
+                    field="note",
+                    reason=event_type,
+                )
+                changed = True
+        else:
+            # faction_action и прочие действия группировки — заметка
+            save_change_log(
+                country_name=None,
+                content=f"[{event_type}] {resolved_name}: {summary or 'действие без описания'}",
+                event_type=event_type,
+                field="note",
+                reason=event_type,
+            )
+            changed = True
+    finally:
+        conn.close()
+    return changed, resolved_name if changed else None
+
+
+async def _publish_faction_card_update(bot: Bot, faction_name: str) -> bool:
+    """Обновить карточку группировки в теме 172865 (редактирование или новая публикация)."""
+    from .db import get_admin_settings, _connect
+
+    if get_admin_settings().get("auto_publish_cards", "1") != "1":
+        log.info("Авто-публикация карточек отключена — обновление группировки %s пропущено", faction_name)
+        return False
+    row = _resolve_faction_row(faction_name)
+    if not row:
+        return False
+    resolved_name = str(row.get("name") or faction_name)
+    try:
+        summary = await summarize_faction_news(resolved_name)
+        card_text = build_faction_card(row, summary=summary)
+        card_message_id = row.get("card_message_id")
+        updated = False
+        if card_message_id:
+            try:
+                await bot.edit_message_text(
+                    chat_id=TARGET_CHAT_ID,
+                    message_id=card_message_id,
+                    text=card_text,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+                updated = True
+            except TelegramBadRequest as edit_err:
+                if "message is not modified" in str(edit_err).lower():
+                    updated = True
+                else:
+                    log.warning(
+                        "Не удалось обновить карточку группировки %s (message_id=%s), публикую новую: %s",
+                        resolved_name,
+                        card_message_id,
+                        edit_err,
+                    )
+        if not updated:
+            msg = await bot.send_message(
+                TARGET_CHAT_ID,
+                card_text,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+                message_thread_id=TOPIC_CARDS_FACTIONS,
+            )
+            conn = _connect()
+            try:
+                conn.execute(
+                    "UPDATE factions SET card_message_id = ? WHERE id = ?",
+                    (msg.message_id, row.get("id")),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.exception("Не удалось опубликовать карточку группировки %s: %s", resolved_name, e)
+        return False
+
+
+_BUILD_OBJECT_ALIASES: dict[str, str] = {
+    "больница": "hospital",
+    "госпиталь": "hospital",
+    "клиника": "hospital",
+    "медцентр": "hospital",
+    "школа": "school",
+    "детсад": "kindergarten",
+    "детский сад": "kindergarten",
+    "фабрика": "factory",
+    "завод": "factory",
+    "военный завод": "military_factory",
+    "порт": "port",
+    "стадион": "stadium",
+    "спорткомплекс": "stadium",
+    "спортивный комплекс": "stadium",
+    "круговая оборона": "other",
+}
+
+
+def _normalize_build_object(value: Any, text: str = "") -> str:
+    raw = str(value or "").strip().lower()
+    if raw in BUILD_PRICES or raw in ("stadium", "other"):
+        detected = raw
+    elif raw in _BUILD_OBJECT_ALIASES:
+        detected = _BUILD_OBJECT_ALIASES[raw]
+    else:
+        detected = _detect_build_object(text) or _detect_build_object(raw) or "other"
+    # Уточняем военный завод/детсад по тексту
+    lower = (text or "").lower()
+    if detected == "factory" and re.search(r"военн[а-яё]*\s+завод|оружейн[а-яё]*\s+завод", lower):
+        return "military_factory"
+    if detected == "school" and re.search(r"детск[а-яё]*\s+сад|детсад", lower):
+        return "kindergarten"
+    return detected
+
+
+def _has_recent_build_stability(country_name: str, obj_key: str, days: int = 7) -> bool:
+    from .db import _connect
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     conn = _connect()
     try:
         row = conn.execute(
-            "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
+            "SELECT 1 FROM changes_log WHERE country_name = ? AND event_type = 'build' "
+            "AND field = 'stability' AND content LIKE ? AND created_at >= ? LIMIT 1",
+            (country_name, f"%object={obj_key}%", cutoff),
         ).fetchone()
-        if not row:
-            # Создаём фракцию со стартовыми значениями
-            conn.execute(
-                """INSERT INTO factions (name, strength, budget, status, description, created_at)
-                   VALUES (?, 0, 0, 'active', ?, ?)""",
-                (faction_name, f"Фракция '{faction_name}'", _now_iso()),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT id, strength FROM factions WHERE name = ?", (faction_name,)
-            ).fetchone()
-            log.info("Фракция '%s' создана (strength=0)", faction_name)
-        new_strength = int(row["strength"] or 0) + int(count)
-        conn.execute(
-            "UPDATE factions SET strength = ? WHERE id = ?",
-            (new_strength, row["id"]),
-        )
-        conn.commit()
-        save_change_log(
-            country_name=None,
-            content=f"Набор в '{faction_name}': +{count} бойцов (strength 0 → {new_strength})",
-            event_type="faction_recruit",
-        )
-        log.info("Фракция %s: strength → %s", faction_name, new_strength)
+        return row is not None
     finally:
         conn.close()
+
+
+def _append_country_json_object(cid: int, column: str, item: dict[str, Any]) -> bool:
+    """Добавить объект в industry_json/settlements_json, если колонка существует."""
+    import json as _json
+    from .db import _connect
+
+    conn = _connect()
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(countries)").fetchall()}
+        if column not in cols:
+            return False
+        row = conn.execute(f"SELECT {column} FROM countries WHERE id = ?", (cid,)).fetchone()
+        raw = row[column] if row else None
+        try:
+            data = _json.loads(raw) if raw else []
+        except (TypeError, ValueError):
+            data = []
+        if isinstance(data, dict):
+            data.setdefault("objects", [])
+            if isinstance(data["objects"], list):
+                data["objects"].append(item)
+            else:
+                data["objects"] = [item]
+        elif isinstance(data, list):
+            data.append(item)
+        else:
+            data = [item]
+        conn.execute(
+            f"UPDATE countries SET {column} = ?, updated_at = ? WHERE id = ?",
+            (_json.dumps(data, ensure_ascii=False), _now_iso(), cid),
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+async def _apply_country_field_direct(
+    cid: int, field: str, new_value: object, *, allow: tuple[str, ...]
+) -> bool:
+    if field not in allow:
+        return False
+    from .db import _connect
+
+    conn = _connect()
+    try:
+        conn.execute(
+            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE id = ?",
+            (new_value, _now_iso(), cid),
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+async def _apply_build_event(event: dict[str, Any]) -> bool:
+    """Block 5–6: применяет строительство объекта страной.
+    Списывает бюджет с проверкой достаточности, начисляет эффекты и пишет changes_log."""
+    summary = str(event.get("summary") or event.get("description") or "").strip()
+    country_name: str | None = None
+    for key in ("country_name", "country", "target_country"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            country_name = _find_country_by_name_or_alias(value) or value.strip()
+            if country_name:
+                break
+    if not country_name:
+        found = _find_countries_in_text(summary)
+        if found:
+            country_name = found[0]
+    if not country_name:
+        save_change_log(
+            country_name=None,
+            content=f"[build] Страна не указана: {summary}",
+            event_type="build_rejected",
+            field="build",
+            reason="build_no_country",
+        )
+        return False
+    country = get_country_by_name(country_name)
+    if not country:
+        save_change_log(
+            country_name=country_name,
+            content=f"[build] Страна '{country_name}' не найдена: {summary}",
+            event_type="build_rejected",
+            field="build",
+            reason="build_country_not_found",
+        )
+        return False
+
+    cid = int(country["id"])
+    obj = _normalize_build_object(event.get("object"), summary)
+    obj_name = str(event.get("object_name") or event.get("object") or obj).strip()[:120]
+    raw_cost = event.get("cost")
+    cost: int | None = None
+    if raw_cost not in (None, ""):
+        try:
+            parsed_cost = int(float(str(raw_cost).replace(" ", "").replace(",", ".")))
+            if parsed_cost > 0:
+                cost = parsed_cost
+        except (TypeError, ValueError):
+            cost = None
+
+    stability_bonus = event.get("stability_bonus")
+    estimate_used = False
+    if obj in BUILD_PRICES:
+        if cost is None:
+            cost = BUILD_PRICES[obj]
+        if stability_bonus is None:
+            stability_bonus = 5 if obj in ("hospital", "school", "kindergarten") else 0
+    else:
+        # Block 6: нестандартный объект (стадион, круговая оборона и т.п.) — оценка ИИ
+        estimate = await estimate_build_cost_with_ai(
+            summary or obj_name or str(event.get("object") or ""), default_object=obj
+        )
+        estimate_used = True
+        if cost is None:
+            cost = int(estimate.get("cost") or _BUILD_ESTIMATE_FALLBACK["cost"])
+        if stability_bonus is None:
+            stability_bonus = estimate.get("stability_bonus", _BUILD_ESTIMATE_FALLBACK["stability_bonus"])
+        est_obj = str(estimate.get("object") or "").strip()
+        if obj == "other" and est_obj and est_obj.lower() not in ("other", "объект"):
+            obj_name = est_obj[:120]
+        if not event.get("object_name") and est_obj:
+            event["object_name"] = est_obj
+    try:
+        cost_int = int(cost or 0)
+    except (TypeError, ValueError):
+        cost_int = 0
+    if cost_int <= 0:
+        cost_int = _BUILD_ESTIMATE_FALLBACK["cost"]
+    try:
+        bonus_int = int(round(float(stability_bonus or 0)))
+    except (TypeError, ValueError):
+        bonus_int = 0
+    bonus_int = max(0, min(10, bonus_int))
+
+    old_budget = int(float(country.get("budget") or 0))
+    if old_budget < cost_int:
+        save_change_log(
+            country_name=country_name,
+            content=(
+                f"[build] Отказ: недостаточно бюджета на {obj_name} "
+                f"(cost={cost_int}, budget={old_budget}, object={obj}, reason=build)"
+            ),
+            event_type="build_rejected",
+            field="budget",
+            old_value=old_budget,
+            new_value=old_budget,
+            reason="build_insufficient_funds",
+        )
+        log.info("Build отклонён: %s — бюджет %s < стоимости %s (%s)", country_name, old_budget, cost_int, obj_name)
+        return False
+
+    new_budget = old_budget - cost_int
+    await _apply_country_field_direct(cid, "budget", new_budget, allow=("budget",))
+    save_change_log(
+        country_name=country_name,
+        content=(
+            f"budget: {old_budget} → {new_budget} (cost={cost_int}, object={obj}, "
+            f"object_name={obj_name}, summary={summary[:200]}, reason=build)"
+        ),
+        event_type="build",
+        field="budget",
+        old_value=old_budget,
+        new_value=new_budget,
+        reason="build",
+    )
+    log.info("Build %s: %s за %s (бюджет %s → %s)", country_name, obj_name, cost_int, old_budget, new_budget)
+
+    # --- Эффекты по типу объекта ---
+    counter_field: str | None = None
+    if obj == "factory":
+        counter_field = "num_factories"
+    elif obj == "military_factory":
+        counter_field = "num_military_factories"
+    elif obj == "port":
+        counter_field = "num_ports"
+    elif obj in ("school", "kindergarten"):
+        counter_field = "num_schools"
+    if counter_field:
+        old_count = int(float(country.get(counter_field) or 0))
+        new_count = old_count + 1
+        if await _apply_country_field_direct(cid, counter_field, new_count, allow=(counter_field,)):
+            bonus_note = ""
+            if counter_field == "num_schools":
+                bonus_note = f", income_bonus=+{min(15, 5 * new_count)}% (max 15%)"
+            save_change_log(
+                country_name=country_name,
+                content=(
+                    f"{counter_field}: {old_count} → {new_count} "
+                    f"(object={obj}, reason=build{bonus_note})"
+                ),
+                event_type="build",
+                field=counter_field,
+                old_value=old_count,
+                new_value=new_count,
+                reason="build",
+            )
+
+    # +5% стабильности (или оценка ИИ) для больницы/школы/детсада/стадиона/иного объекта
+    if bonus_int > 0 and obj in ("hospital", "school", "kindergarten", "stadium", "other"):
+        obj_key = obj if obj != "other" else (obj_name or "other")
+        if _has_recent_build_stability(country_name, obj_key):
+            save_change_log(
+                country_name=country_name,
+                content=(
+                    f"[build] Бонус стабильности за {obj_name} уже начислялся за последние 7 дней "
+                    f"(object={obj_key}, reason=build)"
+                ),
+                event_type="build",
+                field="stability",
+                old_value=country.get("stability"),
+                new_value=country.get("stability"),
+                reason="build_stability_weekly_limit",
+            )
+        else:
+            old_stab = float(country.get("stability") or 0)
+            new_stab = round(min(100.0, old_stab + bonus_int), 2)
+            if await _apply_country_field_direct(cid, "stability", new_stab, allow=("stability",)):
+                save_change_log(
+                    country_name=country_name,
+                    content=(
+                        f"stability: {old_stab} → {new_stab} (+{bonus_int}%, object={obj_key}, "
+                        f"reason=build)"
+                    ),
+                    event_type="build",
+                    field="stability",
+                    old_value=old_stab,
+                    new_value=new_stab,
+                    reason="build",
+                )
+
+    # --- industry_json / settlements_json (если колонки есть в БД) ---
+    json_column = "industry_json" if obj in ("factory", "military_factory", "port") else "settlements_json"
+    item_record = {
+        "type": obj,
+        "name": obj_name,
+        "cost": cost_int,
+        "stability_bonus": bonus_int,
+        "estimated": estimate_used,
+        "summary": summary[:200],
+        "built_at": _now_iso(),
+    }
+    if _append_country_json_object(cid, json_column, item_record):
+        save_change_log(
+            country_name=country_name,
+            content=f"{json_column}: добавлен объект {obj_name} ({obj}, reason=build)",
+            event_type="build",
+            field=json_column,
+            old_value=None,
+            new_value=obj_name,
+            reason="build",
+        )
+    return True
 
 
 async def _apply_country_event_to_db(event: dict[str, Any]) -> bool:
@@ -1428,9 +2434,19 @@ async def apply_extracted_event(event: dict[str, Any], bot: Bot, publish_card: b
     Возвращает True, если страна была реально обновлена."""
     event_type = event.get("event_type")
 
-    if event_type == "faction_recruit":
-        await _apply_faction_recruit(event)
+    if event_type in FACTION_EVENT_TYPES:
+        _changed, faction_name = await _apply_faction_event(event)
+        if faction_name and bot:
+            await _publish_faction_card_update(bot, faction_name)
         return False
+    elif event_type == "build":
+        updated = await _apply_build_event(event)
+        if updated and publish_card and bot:
+            cname_raw = event.get("country_name")
+            if isinstance(cname_raw, str) and cname_raw.strip():
+                resolved = _find_country_by_name_or_alias(cname_raw) or cname_raw.strip()
+                await _publish_country_card_update(bot, resolved)
+        return updated
     elif event_type == "country_event":
         country_updated = await _apply_country_event_to_db(event)
         if country_updated and publish_card and bot:
@@ -1475,7 +2491,13 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
     processed = 0
     updated_countries = 0
     changed_country_names: set[str] = set()
+    changed_faction_names: set[str] = set()
     seen_message_keys: set[tuple] = set()
+    try:
+        from .db import get_active_factions
+        active_factions = get_active_factions()
+    except Exception:  # noqa: BLE001
+        active_factions = []
     for news in news_list:
         news_id = news["id"]
         text = news["content"]
@@ -1491,8 +2513,9 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
                 event = {"event_type": "other"}
             event["event_type"] = str(event.get("event_type") or "").strip().lower()
             known_types = {
-                "faction_recruit", "country_event", "diplomacy", "trade",
-                "production", "faction_action", "note", "other",
+                "faction_recruit", "faction_production", "faction_action", "faction_budget",
+                "build", "country_event", "diplomacy", "trade",
+                "production", "note", "other",
             }
             if event.get("event_type") not in known_types:
                 event["event_type"] = "other"
@@ -1526,8 +2549,8 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
                         processed += 1
                         continue
             else:
-                # Для diplomacy/trade/production/faction_action/note подставляем страну из новости, если LLM её не указал
-                if event.get("event_type") in ("diplomacy", "trade", "production", "faction_action", "note") and not event.get("country_name"):
+                # Для diplomacy/trade/production/build/faction_action/note подставляем страну из новости, если LLM её не указал
+                if event.get("event_type") in ("diplomacy", "trade", "production", "build", "faction_action", "note") and not event.get("country_name"):
                     news_country = safe_get(news, "country_name")
                     if news_country:
                         event["country_name"] = news_country
@@ -1556,6 +2579,13 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
                 if event.get("event_type") == "diplomacy":
                     for found_name in _find_countries_in_text(str(event.get("summary") or "")):
                         changed_country_names.add(found_name)
+            # Карточка группировки обновляется при событиях (сразу в apply_extracted_event)
+            # и при новых новостях с упоминанием группировки (в конце пачки).
+            if event.get("event_type") not in FACTION_EVENT_TYPES:
+                for f in active_factions:
+                    fname = str(safe_get(f, "name") or "")
+                    if fname and _faction_mentioned_in_text(text, fname):
+                        changed_faction_names.add(fname)
         except Exception as e:
             log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
             # Помечаем как обработанную, чтобы не зацикливаться
@@ -1565,6 +2595,9 @@ async def process_pending_news(bot: Bot, batch_size: int = 10, thread_id: int | 
     if bot and changed_country_names:
         for country_name in sorted(changed_country_names):
             await _publish_country_card_update(bot, country_name)
+    if bot and changed_faction_names:
+        for faction_name in sorted(changed_faction_names):
+            await _publish_faction_card_update(bot, faction_name)
 
     log.info("Обработано новостей: %d, обновлено стран: %d", processed, updated_countries)
     return processed, updated_countries

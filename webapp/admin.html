@@ -420,15 +420,17 @@
 
         <div id="modal-create-top" class="modal-overlay hidden" onclick="if(event.target===this)closeModal('modal-create-top')">
             <div class="modal">
-                <div class="modal-header"><h3 data-i18n="admin_modal_create_top">➕ Создать топ</h3><button type="button" class="btn-close-modal" aria-label="Закрыть" onclick="closeModal('modal-create-top')">✕</button></div>
+                <div class="modal-header"><h3 id="top-modal-title" data-i18n="admin_modal_create_top">➕ Создать топ</h3><button type="button" class="btn-close-modal" aria-label="Закрыть" onclick="closeModal('modal-create-top')">✕</button></div>
                 <div class="modal-body">
+                    <input type="hidden" id="create-top-id">
                     <div class="form-group"><label data-i18n="label_top_name">Название топа</label><input type="text" id="create-top-name" data-i18n-placeholder="label_top_name_ph" placeholder="Например: Топ населения"></div>
+                    <div class="form-group"><label data-i18n="label_top_entity">Тип сущности</label><select id="create-top-entity" onchange="syncTopFields()"><option value="country" data-i18n="entity_country">🌍 Страны</option><option value="faction" data-i18n="entity_faction">🏛 Группировки</option></select></div>
                     <div class="form-group"><label data-i18n="label_sort_field">Поле для сортировки</label><select id="create-top-field"><option value="population" data-i18n="metric_population">Население</option><option value="budget" data-i18n="metric_budget">Бюджет</option><option value="army_infantry" data-i18n="label_army">Армия (пехота)</option><option value="stability" data-i18n="metric_stability">Стабильность</option><option value="happiness" data-i18n="metric_happiness">Счастье</option><option value="war_support" data-i18n="metric_war_support">Поддержка войны</option></select></div>
                     <div class="form-group"><label data-i18n="label_sort_order">Порядок сортировки</label><select id="create-top-order"><option value="desc" data-i18n="sort_desc">По убыванию</option><option value="asc" data-i18n="sort_asc">По возрастанию</option></select></div>
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-secondary" data-i18n="btn_close_modal" onclick="closeModal('modal-create-top')">❌ Закрыть</button>
-                    <button class="btn btn-primary" data-i18n="btn_create_top" onclick="createTop()">💾 Создать топ</button>
+                    <button class="btn btn-primary" id="top-submit-btn" data-i18n="btn_create_top" onclick="createTop()">💾 Создать топ</button>
                 </div>
             </div>
         </div>
@@ -733,11 +735,13 @@
         function renderTops(tops) {
             var wrap = document.getElementById('tops-table-wrap');
             if(!tops||tops.length===0){ wrap.innerHTML='<p class="empty-state">'+escapeHtml(tr("no_tops"))+'</p>'; return; }
-            wrap.innerHTML='<table class="countries-table"><thead><tr><th>#</th><th>'+escapeHtml(tr("table_top"))+'</th><th>'+escapeHtml(tr("col_field"))+'</th><th>'+escapeHtml(tr("col_order"))+'</th><th>'+escapeHtml(tr("col_entries"))+'</th><th>'+escapeHtml(tr("admin_table_actions"))+'</th></tr></thead><tbody>'+
+            wrap.innerHTML='<table class="countries-table"><thead><tr><th>#</th><th>'+escapeHtml(tr("table_top"))+'</th><th>'+escapeHtml(tr("label_top_entity"))+'</th><th>'+escapeHtml(tr("col_field"))+'</th><th>'+escapeHtml(tr("col_order"))+'</th><th>'+escapeHtml(tr("col_entries"))+'</th><th>'+escapeHtml(tr("admin_table_actions"))+'</th></tr></thead><tbody>'+
             tops.map(function(top,i){
+                var entityLabel=(top.entity_type==='faction') ? tr("entity_faction") : tr("entity_country");
                 return '<tr>'+
                     '<td>'+(i+1)+'</td>'+
                     '<td><strong>'+escapeHtml(top.name)+'</strong></td>'+
+                    '<td>'+escapeHtml(entityLabel)+'</td>'+
                     '<td>'+esc(top.field)+'</td>'+
                     '<td>'+esc(top.order_type)+'</td>'+
                     '<td>'+(top.items?top.items.length:0)+'</td>'+
@@ -757,22 +761,73 @@
                 notify(esc(topName)+'\n\n'+entriesStr);
             } catch(err){ notify(tr("error_load_entries_prefix",{v:err.message})); }
         }
-        async function editTop(topId){
-            var newName=prompt(tr("prompt_new_top_name"));
-            if(!newName) return;
-            try { await apiEditTop(topId,{name:newName}); await loadTops(); } catch(err){ notify(tr("error_modal_prefix",{v:err.message})); }
+        function topFieldOptions(entity){
+            if(entity==='faction'){
+                return [
+                    {value:'strength', label:tr("label_top_strength")},
+                    {value:'budget', label:tr("label_top_budget")},
+                    {value:'status', label:tr("label_top_status")}
+                ];
+            }
+            return [
+                {value:'population', label:tr("metric_population")},
+                {value:'budget', label:tr("metric_budget")},
+                {value:'army_infantry', label:tr("label_army")},
+                {value:'stability', label:tr("metric_stability")},
+                {value:'happiness', label:tr("metric_happiness")},
+                {value:'war_support', label:tr("metric_war_support")}
+            ];
+        }
+        function syncTopFields(){
+            var entity=document.getElementById('create-top-entity').value;
+            var sel=document.getElementById('create-top-field');
+            var prev=sel.value;
+            var opts=topFieldOptions(entity);
+            sel.innerHTML=opts.map(function(o){ return '<option value="'+o.value+'">'+escapeHtml(o.label)+'</option>'; }).join('');
+            var valid=opts.some(function(o){ return o.value===prev; });
+            sel.value=valid?prev:opts[0].value;
+        }
+        function editTop(topId){
+            var top=null;
+            for(var i=0;i<(ADMIN_CACHE.tops||[]).length;i++){ if(ADMIN_CACHE.tops[i].id===topId){ top=ADMIN_CACHE.tops[i]; break; } }
+            if(!top) return;
+            document.getElementById('create-top-id').value=String(top.id);
+            document.getElementById('create-top-name').value=top.name||'';
+            document.getElementById('create-top-entity').value=top.entity_type==='faction'?'faction':'country';
+            syncTopFields();
+            document.getElementById('create-top-field').value=top.field||'population';
+            document.getElementById('create-top-order').value=top.order_type==='asc'?'asc':'desc';
+            document.getElementById('top-modal-title').textContent=tr("admin_edit_top");
+            document.getElementById('top-submit-btn').textContent=tr("btn_save_top");
+            document.getElementById('modal-create-top').classList.remove('hidden');
         }
         async function deleteTop(topId){
             if(!confirm(tr("confirm_delete_top"))) return;
             try { await apiDeleteTop(topId); await loadTops(); } catch(err){ notify(tr("error_modal_prefix",{v:err.message})); }
         }
-        async function openCreateTopModal(){ document.getElementById('modal-create-top').classList.remove('hidden'); }
+        function openCreateTopModal(){
+            document.getElementById('create-top-id').value='';
+            document.getElementById('create-top-name').value='';
+            document.getElementById('create-top-entity').value='country';
+            syncTopFields();
+            document.getElementById('create-top-order').value='desc';
+            document.getElementById('top-modal-title').textContent=tr("admin_modal_create_top");
+            document.getElementById('top-submit-btn').textContent=tr("btn_create_top");
+            document.getElementById('modal-create-top').classList.remove('hidden');
+        }
         async function createTop(){
+            var topId=document.getElementById('create-top-id').value;
             var name=document.getElementById('create-top-name').value.trim();
+            var entity_type=document.getElementById('create-top-entity').value;
             var field=document.getElementById('create-top-field').value;
             var order_type=document.getElementById('create-top-order').value;
             if(!name){ notify(tr("error_top_name_required")); return; }
-            try { await apiCreateTop({name:name,field:field,order_type:order_type}); closeModal('modal-create-top'); await loadTops(); } catch(err){ notify(tr("error_create_top_prefix",{v:err.message})); }
+            try {
+                if(topId){ await apiEditTop(Number(topId),{name:name,entity_type:entity_type,field:field,order_type:order_type}); }
+                else { await apiCreateTop({name:name,entity_type:entity_type,field:field,order_type:order_type}); }
+                closeModal('modal-create-top');
+                await loadTops();
+            } catch(err){ notify(tr("error_create_top_prefix",{v:err.message})); }
         }
         async function doLogout(){
             try { await api("/api/logout","POST"); } catch(e){}

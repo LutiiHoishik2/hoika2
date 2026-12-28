@@ -53,6 +53,108 @@ def _cache_set(key: str, value: str) -> None:
     _cache[key] = (time.time(), value)
 
 
+# ---------------------------------------------------------------------------
+# Block 8: rate limit и кэш повторных вопросов ИИ-ассистента
+# ---------------------------------------------------------------------------
+
+AI_RATE_LIMIT = 5
+AI_RATE_WINDOW_SECONDS = 60
+AI_REPEAT_TTL_SECONDS = 600
+AI_RATE_LIMIT_MESSAGE = "Слишком много запросов, попробуйте через минуту"
+_ai_rate_events: dict[str, list[float]] = {}
+_ai_repeat_cache: dict[tuple[str, str], tuple[float, str]] = {}
+
+
+def normalize_ai_question(question: str) -> str:
+    """Нормализация вопроса для кэша повторов (регистр, пунктуация, пробелы)."""
+    import re as _re
+
+    text = str(question or "").lower().replace("ё", "е")
+    text = _re.sub(r"[^\w\s]", " ", text, flags=_re.UNICODE)
+    return " ".join(text.split())
+
+
+def check_ai_rate_limit(
+    user_id: object,
+    limit: int = AI_RATE_LIMIT,
+    window: float = AI_RATE_WINDOW_SECONDS,
+) -> bool:
+    """True, если запрос разрешён (не более limit за window секунд на пользователя)."""
+    key = str(user_id)
+    now = time.time()
+    events = [ts for ts in _ai_rate_events.get(key, []) if now - ts < window]
+    if len(events) >= limit:
+        _ai_rate_events[key] = events
+        return False
+    events.append(now)
+    _ai_rate_events[key] = events
+    return True
+
+
+def get_ai_repeat_answer(user_id: object, question: str) -> Optional[str]:
+    """Вернуть прошлый ответ, если тот же вопрос задан недавно (TTL ~10 минут)."""
+    key = (str(user_id), normalize_ai_question(question))
+    entry = _ai_repeat_cache.get(key)
+    if not entry:
+        return None
+    ts, answer = entry
+    if time.time() - ts > AI_REPEAT_TTL_SECONDS:
+        _ai_repeat_cache.pop(key, None)
+        return None
+    return answer
+
+
+def set_ai_repeat_answer(user_id: object, question: str, answer: str) -> None:
+    key = (str(user_id), normalize_ai_question(question))
+    if key[1]:
+        _ai_repeat_cache[key] = (time.time(), str(answer or ""))
+
+
+def short_repeat_response(previous_answer: str) -> str:
+    """Короткий ответ на повтор без полного LLM-вызова."""
+    import html as _html
+
+    plain = _html.unescape(str(previous_answer or ""))
+    plain = " ".join(plain.split())
+    if len(plain) > 140:
+        cut = plain[:139].rstrip()
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0].rstrip()
+        plain = cut + "…"
+    if not plain:
+        plain = "ответ уже был дан выше"
+    return (
+        f"Я уже отвечал на этот вопрос: {plain}. "
+        "Попробуйте переформулировать или уточнить."
+    )
+
+
+def log_ai_usage(
+    user_id: object = None,
+    cached: bool = False,
+    reason: str | None = None,
+    model: str | None = None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> None:
+    """Записать token_usage для маршрута ai (rate_limit/repeat/cache/llm)."""
+    save_token_usage(
+        model=model or DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cached=1 if cached else 0,
+        route="ai",
+        user_id=user_id,
+        reason=reason,
+    )
+
+
+def clear_ai_guards() -> None:
+    """Сбросить in-memory rate limit и кэш повторов (для тестов/рестарта)."""
+    _ai_rate_events.clear()
+    _ai_repeat_cache.clear()
+
+
 def _normalize_deepseek_chat_url(base: str) -> str:
     base = (base or "").strip().rstrip("/")
     if not base:
@@ -178,11 +280,14 @@ async def ask_llm_cached(
     model: str = DEEPSEEK_MODEL_FAST,
     system_prompt: str | None = None,
     max_tokens: int | None = None,
+    route: str | None = None,
+    user_id: object = None,
+    reason: str | None = None,
 ) -> str:
     """Отправляет текст в LLM с кэшированием по хэшу промпта.
     Возвращает текст ответа или строку с ошибкой.
     """
-    route = "full" if model == DEEPSEEK_MODEL else "fast"
+    route_name = route or ("full" if model == DEEPSEEK_MODEL else "fast")
     key = _cache_key(f"{model}:{system_prompt or ''}:{prompt}")
     cached = _cache_get(key)
     if cached is not None:
@@ -191,7 +296,9 @@ async def ask_llm_cached(
             input_tokens=len(prompt) // 4,
             output_tokens=len(cached) // 4,
             cached=1,
-            route=route,
+            route=route_name,
+            user_id=user_id,
+            reason=reason or "cache",
         )
         return cached
 
@@ -274,7 +381,9 @@ async def ask_llm_cached(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         cached=0,
-        route=route,
+        route=route_name,
+        user_id=user_id,
+        reason=reason,
     )
     _cache_set(key, result)
     return result

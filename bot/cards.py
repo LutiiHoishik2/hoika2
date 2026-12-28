@@ -258,6 +258,51 @@ def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | Non
     return "\n".join(lines)
 
 
+def build_faction_card(
+    faction: dict[str, Any],
+    summary: str | None = None,
+) -> str:
+    """Полная карточка группировки (отдельный шаблон, без плашки флага)."""
+    name = _esc(safe_get(faction, "name") or "?")
+    commander = _esc(safe_get(faction, "commander") or safe_get(faction, "owner") or "—")
+    dependency = _esc(safe_get(faction, "dependency") or "—")
+    base = _esc(safe_get(faction, "base") or "—")
+    strength = _int(safe_get(faction, "strength"))
+    budget = _float(safe_get(faction, "budget"))
+    tasks = _esc(safe_get(faction, "tasks") or "Не назначены")
+    status_raw = str(safe_get(faction, "status") or "active")
+    status_labels = {
+        "active": "Активна",
+        "inactive": "Неактивна",
+        "afk": "АФК",
+        "neutral": "Нейтральна",
+        "anreg": "Анрегнута",
+        "disbanded": "Расформирована",
+    }
+    status = status_labels.get(status_raw, status_raw)
+
+    summary_value = summary if summary is not None else safe_get(faction, "summary")
+    summary_text = _esc(str(summary_value).strip() if summary_value else "нет новых новостей")
+
+    lines = [
+        f"<b>🏛 {name}</b>",
+        "<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
+        f"<i>Командир:</i> <b>{commander}</b>",
+        f"<i>Зависимость:</i> {dependency}",
+        f"<i>База:</i> {base}",
+        "<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
+        "<blockquote>"
+        f"👥 Численность: <b>{_fmt_int(strength)}</b>\n"
+        f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽\n"
+        f"🎯 Задачи: {tasks}\n"
+        f"📌 Статус: <b>{_esc(status)}</b>"
+        "</blockquote>",
+        "<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
+        f"<b>📝 Итоги:</b> {summary_text}",
+    ]
+    return "\n".join(lines)
+
+
 def build_top_list(title: str, countries: list[dict], field: str, fmt_func) -> str:
     """Собрать список топа стран."""
     lines = [f"<b>{title}</b>", ""]

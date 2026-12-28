@@ -128,6 +128,7 @@ def init_auth_tables() -> None:
             name TEXT NOT NULL,
             field TEXT NOT NULL,
             order_type TEXT DEFAULT 'desc',
+            entity_type TEXT DEFAULT 'country',
             created_at TEXT NOT NULL
         );
         """)
@@ -140,6 +141,9 @@ def init_auth_tables() -> None:
         req_cols = {r[1] for r in conn.execute("PRAGMA table_info(registration_requests)").fetchall()}
         if "entity_type" not in req_cols:
             conn.execute("ALTER TABLE registration_requests ADD COLUMN entity_type TEXT DEFAULT 'country'")
+        top_cols = {r[1] for r in conn.execute("PRAGMA table_info(top_tables)").fetchall()}
+        if top_cols and "entity_type" not in top_cols:
+            conn.execute("ALTER TABLE top_tables ADD COLUMN entity_type TEXT DEFAULT 'country'")
         conn.commit()
     finally:
         conn.close()

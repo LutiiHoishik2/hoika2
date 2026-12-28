@@ -382,9 +382,10 @@ def api_admin_create_top(
     name = str(body.get("name") or "").strip()
     field = str(body.get("field") or "").strip()
     order_type = str(body.get("order_type") or "desc").strip().lower()
+    entity_type = str(body.get("entity_type") or "country").strip().lower()
     if not name or not field:
         raise HTTPException(status_code=400, detail="Нужны название и поле топа")
-    ok, msg = create_top(name, field, order_type)
+    ok, msg = create_top(name, field, order_type, entity_type=entity_type)
     if not ok:
         raise HTTPException(status_code=400, detail=str(msg))
     return {"ok": True, "message": str(msg)}
@@ -429,9 +430,12 @@ def api_admin_stats(user: dict[str, Any] = Depends(get_admin_user)) -> dict[str,
 
 
 @router.get("/tops")
-def api_admin_list_tops(user: dict[str, Any] = Depends(get_admin_user)) -> list[dict[str, Any]]:
-    """Список всех кастомных топов."""
-    tops = get_all_tops()
+def api_admin_list_tops(
+    entity: str | None = None,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> list[dict[str, Any]]:
+    """Список кастомных топов (можно фильтровать ?entity=faction)."""
+    tops = get_all_tops(entity) if entity else get_all_tops()
     for top in tops:
         top["items"] = get_top_entries(top["id"])
     return tops

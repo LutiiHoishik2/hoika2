@@ -485,6 +485,9 @@
             margin-bottom: var(--space-2);
         }
         .top-block:last-child { margin-bottom: 0; }
+        .tops-entity-switch { display: inline-flex; gap: 6px; padding: 4px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-soft); flex-wrap: wrap; }
+        .tops-entity-btn { border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 700; padding: 8px 14px; min-height: 40px; border-radius: var(--radius-sm); cursor: pointer; }
+        .tops-entity-btn.active { background: var(--accent); color: #fff; }
         .top-block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
         .top-block-title { font-size: 1rem; font-weight: 800; color: var(--text-strong); }
         .podium-grid {
@@ -881,7 +884,11 @@
 
             <section id="tab-tops" class="tab-panel">
                 <div class="top-card">
-                    <div class="ptitle" data-i18n="tops_title">🏆 Топы стран</div>
+                    <div class="ptitle" data-i18n="tops_title">🏆 Топы</div>
+                    <div class="tops-entity-switch" role="tablist" aria-label="Тип топа">
+                        <button type="button" class="tops-entity-btn active" id="tops-entity-country" data-i18n="tops_entity_country" onclick="switchTopsEntity('country')">🌍 Страны</button>
+                        <button type="button" class="tops-entity-btn" id="tops-entity-faction" data-i18n="tops_entity_faction" onclick="switchTopsEntity('faction')">🏛 Группировки</button>
+                    </div>
                     <div id="tops-list">
                         <div class="skeleton-stack" aria-hidden="true"><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div></div>
                     </div>
@@ -992,7 +999,7 @@
             } catch(e){ LAST.factions=[]; }
             renderFactions();
         }
-        var LAST = { country:null, faction:null, list:null, tops:null, modalCountry:null, metric:null, noCountry:false, factions:null };
+        var LAST = { country:null, faction:null, list:null, tops:null, topsEntity:'country', modalCountry:null, metric:null, noCountry:false, factions:null };
         console.log("DASHBOARD LOADED, APP_BASE=" + APP_BASE);
         function esc(str){ return String(str==null?'':str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
         function setToken(token){ var d=new Date(); d.setTime(d.getTime()+24*60*60*1000); document.cookie="session_token="+token+"; expires="+d.toUTCString()+"; path=/; SameSite=Lax"; }
@@ -1194,10 +1201,27 @@
             html+='</tbody></table></div>';
             document.getElementById('all-countries-list').innerHTML=html;
         }
+        function switchTopsEntity(entity){
+            LAST.topsEntity = entity === 'faction' ? 'faction' : 'country';
+            LAST.tops = null;
+            var cBtn=document.getElementById('tops-entity-country');
+            var fBtn=document.getElementById('tops-entity-faction');
+            if(cBtn) cBtn.classList.toggle('active', LAST.topsEntity==='country');
+            if(fBtn) fBtn.classList.toggle('active', LAST.topsEntity==='faction');
+            loadTops();
+        }
+        function formatTopValue(val){
+            if(val===undefined||val===null) return '—';
+            if(typeof val==='number' && !isNaN(val)) return esc(val.toLocaleString());
+            var num=Number(val);
+            if(String(val).trim()!=='' && !isNaN(num)) return esc(num.toLocaleString());
+            return esc(String(val));
+        }
         async function loadTops(){
             if(!LAST.tops) document.getElementById('tops-list').innerHTML=skeletonRows(3);
             try {
-                var tops=await api("/api/tops","GET");
+                var entity=LAST.topsEntity==='faction' ? 'faction' : 'country';
+                var tops=await api("/api/tops?entity="+encodeURIComponent(entity),"GET");
                 LAST.tops=tops||[];
                 renderTops();
             } catch(err){
@@ -1228,7 +1252,7 @@
                         '<div class="podium-medal" aria-hidden="true">'+medals[idx]+'</div>'+
                         '<div class="podium-rank">#'+(idx+1)+'</div>'+
                         '<div class="podium-name">'+esc(nm)+'</div>'+
-                        (val!==undefined?'<div class="podium-value">'+esc(Number(val).toLocaleString())+'</div>':'')+
+                        (val!==undefined?'<div class="podium-value">'+formatTopValue(val)+'</div>':'')+
                         '</div>';
                 });
                 html+='</div>';
@@ -1237,7 +1261,7 @@
                     items.slice(3).forEach(function(it, idx){
                         var nm=it.name||it.country_name||'—';
                         var val=it.value!==undefined?it.value:it.score;
-                        html+='<div class="top-rest-item"><span class="top-rank">#'+(idx+4)+'</span><span class="top-rest-name">'+esc(nm)+'</span><strong>'+(val!==undefined?esc(Number(val).toLocaleString()):'—')+'</strong></div>';
+                        html+='<div class="top-rest-item"><span class="top-rank">#'+(idx+4)+'</span><span class="top-rest-name">'+esc(nm)+'</span><strong>'+formatTopValue(val)+'</strong></div>';
                     });
                     html+='</div>';
                 }

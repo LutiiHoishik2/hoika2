@@ -17,7 +17,7 @@ from bot.config import ADMIN_ID, WARLORD_WAR_BOT_TOKEN
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.auth import (
@@ -373,24 +373,83 @@ def api_country_breakdown(name: str):
     return build_country_breakdown(dict(country))
 
 
-@app.get("/api/tops")
-def api_tops():
-    """Список всех кастомных топов с записями (для дашборда)."""
-    tops = get_all_tops()
+def _tops_with_entries(entity: str | None = None) -> list[dict]:
+    tops = get_all_tops(entity) if entity else get_all_tops()
     for top in tops:
         top["items"] = get_top_entries(top["id"])
     return tops
 
 
+@app.get("/api/tops")
+def api_tops(entity: str | None = None, entity_type: str | None = None):
+    """Список кастомных топов с записями; ?entity=faction — только группировки."""
+    return _tops_with_entries(entity or entity_type)
+
+
+@app.get("/api/faction_tops")
+def api_faction_tops():
+    """Список топов группировок с записями (алиас /api/tops?entity=faction)."""
+    return _tops_with_entries("faction")
+
+
 @app.get("/api/top/{top_id}")
 def api_top_by_id(top_id: int):
-    """Данные топа по id: описание и отсортированные записи."""
+    """Данные топа по id: описание, entity_type и отсортированные записи."""
     tops = get_all_tops()
     top = next((t for t in tops if t["id"] == top_id), None)
     if not top:
         raise HTTPException(status_code=404, detail="Топ не найден")
     top["items"] = get_top_entries(top_id)
     return top
+
+
+@app.post("/api/ai")
+async def api_ai(request: Request, body: dict | None = None):
+    """Block 7–8: ИИ-ассистент с поиском по БД, лимитом 5 запросов/мин и кэшем повторов."""
+    body = body or {}
+    question = str(body.get("question") or body.get("q") or body.get("message") or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Нужен вопрос")
+
+    user_id: Any = None
+    token = _extract_request_token(request)
+    if token:
+        session_user = verify_session(token)
+        if session_user:
+            user_id = session_user.get("id") or session_user.get("telegram_id")
+    if user_id in (None, ""):
+        for key in ("user_id", "telegram_id"):
+            if body.get(key) not in (None, ""):
+                user_id = body.get(key)
+                break
+    if user_id in (None, ""):
+        forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        host = forwarded or (request.client.host if request.client else "anon")
+        user_id = f"anon:{host}"
+
+    from bot.assistant import prepare_ai_answer
+
+    try:
+        result = await prepare_ai_answer(question, user_id)
+    except Exception as e:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("warlord.api").exception("Ошибка /api/ai: %s", e)
+        return JSONResponse(
+            status_code=500,
+            content={"ok": False, "answer": "❌ Ошибка ИИ. Попробуйте позже.", "detail": "ai_error"},
+        )
+
+    payload = {
+        "ok": not bool(result.get("rate_limited")),
+        "answer": result.get("answer") or "",
+        "cached": bool(result.get("cached")),
+        "reason": result.get("reason"),
+    }
+    if result.get("rate_limited"):
+        payload["detail"] = result.get("answer") or ""
+        return JSONResponse(status_code=429, content=payload)
+    return payload
 
 
 @app.post("/api/logout")
@@ -445,7 +504,8 @@ def api_admin_create_top_for_country(name: str, body: dict, user=Depends(require
     top_name = str(body.get("name") or f"Топ: {name}").strip()
     top_field = str(body.get("field") or "population").strip()
     top_order = str(body.get("order_type") or "desc").strip().lower()
-    ok, msg = create_top(top_name, top_field, top_order)
+    top_entity = str(body.get("entity_type") or "country").strip().lower()
+    ok, msg = create_top(top_name, top_field, top_order, entity_type=top_entity)
     if not ok:
         raise HTTPException(status_code=400, detail=str(msg))
     return {"ok": True, "message": str(msg)}

@@ -83,23 +83,114 @@ class AssistantDB:
         async with conn.execute(
             """
             SELECT * FROM pending_news
-            WHERE country_name = ?
-            ORDER BY id DESC LIMIT ?
+            WHERE country_name = ? OR content LIKE ?
+            ORDER BY id DESC LIMIT 40
             """,
-            (country_name, limit),
+            (country_name, f"%{country_name}%"),
+        ) as cur:
+            rows = await cur.fetchall()
+        try:
+            from .news import _country_news_subject_match
+        except Exception:  # noqa: BLE001
+            _country_news_subject_match = None
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            if item.get("country_name") == country_name:
+                result.append(item)
+            elif _country_news_subject_match:
+                if _country_news_subject_match(str(item.get("content") or ""), country_name):
+                    result.append(item)
+            else:
+                result.append(item)
+            if len(result) >= limit:
+                break
+        return result
+
+    async def get_faction_news(self, faction_name: str, limit: int = 5) -> list[dict[str, Any]]:
+        conn = await self._get_conn()
+        async with conn.execute(
+            "SELECT * FROM pending_news WHERE content IS NOT NULL ORDER BY id DESC LIMIT 500"
+        ) as cur:
+            rows = await cur.fetchall()
+        try:
+            from .news import _faction_mentioned_in_text
+        except Exception:  # noqa: BLE001
+            _faction_mentioned_in_text = None
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            content = str(item.get("content") or "")
+            if _faction_mentioned_in_text and _faction_mentioned_in_text(content, faction_name):
+                result.append(item)
+            elif not _faction_mentioned_in_text and faction_name.lower() in content.lower():
+                result.append(item)
+            if len(result) >= limit:
+                break
+        return result
+
+    async def get_changes_log(
+        self,
+        country_name: str,
+        limit: int = 5,
+        entity_type: str = "country",
+    ) -> list[dict[str, Any]]:
+        conn = await self._get_conn()
+        if entity_type == "faction":
+            query = """
+                SELECT * FROM changes_log
+                WHERE content LIKE ?
+                ORDER BY id DESC LIMIT ?
+            """
+            params: tuple[Any, ...] = (f"%{country_name}%", limit)
+        else:
+            query = """
+                SELECT * FROM changes_log
+                WHERE country_name = ?
+                ORDER BY id DESC LIMIT ?
+            """
+            params = (country_name, limit)
+        async with conn.execute(query, params) as cur:
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+
+    async def get_all_countries(self) -> list[dict[str, Any]]:
+        conn = await self._get_conn()
+        async with conn.execute("SELECT * FROM countries ORDER BY name") as cur:
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+
+    async def get_all_factions(self) -> list[dict[str, Any]]:
+        conn = await self._get_conn()
+        async with conn.execute("SELECT * FROM factions ORDER BY name") as cur:
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+
+    async def get_faction_by_name(self, name: str) -> Optional[dict[str, Any]]:
+        conn = await self._get_conn()
+        try:
+            async with conn.execute(
+                "SELECT * FROM factions WHERE name = ?", (name,)
+            ) as cur:
+                row = await cur.fetchone()
+                if row:
+                    return dict(row)
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    async def get_latest_news(self, limit: int = 5) -> list[dict[str, Any]]:
+        conn = await self._get_conn()
+        async with conn.execute(
+            "SELECT * FROM pending_news ORDER BY id DESC LIMIT ?", (limit,)
         ) as cur:
             rows = await cur.fetchall()
             return [dict(r) for r in rows]
 
-    async def get_changes_log(self, country_name: str, limit: int = 5) -> list[dict[str, Any]]:
+    async def get_latest_changes(self, limit: int = 5) -> list[dict[str, Any]]:
         conn = await self._get_conn()
         async with conn.execute(
-            """
-            SELECT * FROM changes_log
-            WHERE country_name = ?
-            ORDER BY id DESC LIMIT ?
-            """,
-            (country_name, limit),
+            "SELECT * FROM changes_log ORDER BY id DESC LIMIT ?", (limit,)
         ) as cur:
             rows = await cur.fetchall()
             return [dict(r) for r in rows]
@@ -139,11 +230,21 @@ async def gather_country_context(country_name: str) -> str:
 
     country = await db_instance.get_country_by_name(country_name)
     if not country:
+        # Поиск по алиасу/падежу среди стран БД
+        countries = await db_instance.get_all_countries()
+        from .news import _same_country_name
+
+        for c in countries:
+            if _same_country_name(str(c.get("name") or ""), country_name):
+                country = c
+                break
+    if not country:
         return f"Страна '{country_name}' не найдена в базе."
 
     parts.append(
         f"Карточка страны '{country['name']}': "
-        f"правитель={country.get('ruler','—')}, "
+        f"правитель={country.get('ruler') or '—'}, "
+        f"идеология={country.get('ideology') or '—'}, "
         f"население={country.get('population','—')}, "
         f"армия={country.get('army_infantry','—')}, "
         f"бюджет={country.get('budget','—')}, "
@@ -155,15 +256,322 @@ async def gather_country_context(country_name: str) -> str:
 
     news = await db_instance.get_country_news(country["name"])
     if news:
-        news_text = "; ".join(str(n.get("content", "") or "") for n in news[:5])
-        parts.append(f"Последние новости: {news_text}")
+        news_text = "; ".join(
+            " ".join(str(n.get("content", "") or "").split())[:250] for n in news[:5]
+        )
+        parts.append(f"Последние новости ({len(news[:5])}): {news_text}")
 
     changes = await db_instance.get_changes_log(country["name"])
     if changes:
-        changes_text = "; ".join(str(c.get("content", "") or "") for c in changes[:5])
+        changes_text = "; ".join(
+            " ".join(str(c.get("content", "") or "").split())[:250] for c in changes[:5]
+        )
         parts.append(f"Изменения за последние дни: {changes_text}")
 
     return "\n".join(parts)
+
+
+async def gather_faction_context(faction_name: str) -> str:
+    """Собирает факты о группировке из БД: сила, бюджет, командир, база, новости, изменения."""
+    parts: list[str] = []
+    faction = await db_instance.get_faction_by_name(faction_name)
+    if not faction:
+        factions = await db_instance.get_all_factions()
+        from .news import _find_faction_by_name_or_alias, _faction_mentioned_in_text
+
+        for f in factions:
+            fname = str(f.get("name") or "")
+            if fname and (
+                _faction_mentioned_in_text(fname, faction_name)
+                or _faction_mentioned_in_text(faction_name, fname)
+            ):
+                faction = f
+                break
+        if not faction:
+            found = _find_faction_by_name_or_alias(faction_name)
+            if found:
+                faction = found
+    if not faction:
+        return f"Группировка '{faction_name}' не найдена в базе."
+
+    fname = str(faction.get("name") or faction_name)
+    parts.append(
+        f"Карточка группировки '{fname}': "
+        f"сила={faction.get('strength', 0)}, "
+        f"бюджет={faction.get('budget', 0)}, "
+        f"командир={faction.get('commander') or '—'}, "
+        f"база={faction.get('base') or '—'}, "
+        f"зависимость={faction.get('dependency') or '—'}, "
+        f"задачи={faction.get('tasks') or '—'}, "
+        f"статус={faction.get('status') or '—'}, "
+        f"описание={faction.get('description') or '—'}"
+    )
+
+    news = await db_instance.get_faction_news(fname)
+    if news:
+        news_text = "; ".join(
+            " ".join(str(n.get("content", "") or "").split())[:250] for n in news[:5]
+        )
+        parts.append(f"Последние новости группировки ({len(news[:5])}): {news_text}")
+
+    changes = await db_instance.get_changes_log(fname, entity_type="faction")
+    if changes:
+        changes_text = "; ".join(
+            " ".join(str(c.get("content", "") or "").split())[:250] for c in changes[:5]
+        )
+        parts.append(f"Последние изменения группировки: {changes_text}")
+
+    return "\n".join(parts)
+
+
+_PROPER_STOPWORDS = {
+    # Вопросительные и служебные слова
+    "что", "как", "кто", "где", "когда", "почему", "зачем", "сколько", "какой",
+    "какая", "какое", "какие", "каков", "какова", "каковы", "расскажи", "расскажите",
+    "покажи", "покажите", "объясни", "объясните", "скажи", "подскажи", "напиши",
+    "можно", "нельзя", "нужно", "есть", "ли", "или", "это", "этот", "эта", "эти",
+    "страна", "страны", "страну", "стране", "группировка", "группировки",
+    "группировку", "фракция", "фракции", "фракцию", "правила", "правило", "правил",
+    "новости", "новость", "новостей", "последние", "сейчас", "сегодня", "вообще",
+    # Игровые термины (не имена собственные)
+    "армия", "армии", "армию", "бюджет", "бюджета", "бюджету", "население",
+    "населения", "стабильность", "стабильности", "счастье", "счастья", "война",
+    "войны", "войну", "налог", "налоги", "налогов", "мобилизация", "мобилизации",
+    "анрег", "анрега", "экономика", "экономики", "доход", "дохода", "расход",
+    "расходы", "фабрика", "фабрики", "завод", "завода", "порт", "порта", "школа",
+    "школы", "больница", "больницы", "стадион", "стадиона", "технологии",
+    "технология", "ракета", "ракеты", "лимит", "лимита", "формула", "формулы",
+    "механика", "механики", "механизм", "механизма", "система", "системы",
+    "игра", "игры", "игре", "проект", "проекта", "warlord", "rp", "бот", "бота",
+    "объяснение", "пояснение", "данные", "база", "базы", "знаний", "список",
+    "статус", "статуса", "идеология", "идеологии", "правитель", "правителя",
+}
+
+
+def _variants_match_tokens(variants: list[list[str]], tokens: list[str]) -> bool:
+    from .news import _name_stems_match
+
+    for variant in variants:
+        size = len(variant)
+        if not size:
+            continue
+        for i in range(0, len(tokens) - size + 1):
+            ok = True
+            for j, vw in enumerate(variant):
+                tw = tokens[i + j]
+                if tw == vw:
+                    continue
+                if len(vw) >= 4 and _name_stems_match(tw, vw):
+                    continue
+                if len(vw) >= 5 and len(tw) >= 4 and (tw.startswith(vw[:5]) or vw.startswith(tw[:5]) and abs(len(tw) - len(vw)) <= 3):
+                    continue
+                if len(vw) >= 4 and tw.startswith(vw) and 0 < len(tw) - len(vw) <= 2:
+                    continue
+                ok = False
+                break
+            if ok and any(len(w) >= 3 for w in variant):
+                return True
+    return False
+
+
+async def detect_question_entity(question: str) -> dict[str, Any]:
+    """Block 7: определяет сущность вопроса (страна, группировка, правило, новость)
+    по имени/алиасу и данным БД."""
+    from .news import (
+        COUNTRY_ALIASES,
+        _country_name_variants,
+        _faction_name_variants,
+        _normalize_country_name,
+        _same_country_name,
+    )
+
+    raw_question = str(question or "").strip()
+    norm_question = _normalize_country_name(raw_question)
+    q_tokens = re.findall(r"\w+", norm_question, flags=re.UNICODE)
+    q_lower = raw_question.lower().replace("ё", "е")
+    countries = await db_instance.get_all_countries()
+    factions = await db_instance.get_all_factions()
+
+    def _check_quoted() -> Optional[dict[str, Any]]:
+        for q in re.findall(r'«([^»]+)»|"([^"]+)"', raw_question):
+            cand = (q[0] or q[1] or "").strip()
+            if not cand:
+                continue
+            for c in countries:
+                cname = str(c.get("name") or "")
+                if cname and (cand.casefold() == cname.casefold() or _same_country_name(cname, cand)):
+                    return {"type": "country", "name": cname}
+            for f in factions:
+                fname = str(f.get("name") or "")
+                if fname and (cand.casefold() == fname.casefold() or _variants_match_tokens(_faction_name_variants(fname), re.findall(r"\w+", _normalize_country_name(cand)))):
+                    return {"type": "faction", "name": fname}
+            return {"type": "unknown", "name": cand}
+        return None
+
+    quoted_entity = _check_quoted()
+    if quoted_entity:
+        return quoted_entity
+
+    # 1. Страны: имя, варианты, алиасы
+    for c in countries:
+        cname = str(c.get("name") or "").strip()
+        if not cname:
+            continue
+        norm_name = _normalize_country_name(cname)
+        variants = [norm_name.split()] + _country_name_variants(norm_name)
+        if _variants_match_tokens(variants, q_tokens) or norm_question.find(norm_name) != -1:
+            return {"type": "country", "name": cname}
+        for alias, targets in COUNTRY_ALIASES.items():
+            if alias in q_tokens and any(
+                _normalize_country_name(t) == norm_name or _same_country_name(t, cname)
+                for t in targets
+            ):
+                return {"type": "country", "name": cname}
+        if any(norm_question.startswith(v) for v in ("пао ", "рк ")) and norm_name in ("паониция", "руска краина"):
+            return {"type": "country", "name": cname}
+
+    # 2. Группировки: имя, префикс/значимое слово
+    for f in factions:
+        fname = str(f.get("name") or "").strip()
+        if not fname:
+            continue
+        variants = _faction_name_variants(fname)
+        full = _normalize_country_name(fname).split()
+        if full and full not in variants:
+            variants.append(full)
+        if _variants_match_tokens(variants, q_tokens) or _normalize_country_name(fname) in norm_question:
+            return {"type": "faction", "name": fname}
+
+    # 3. Нераспознанная сущность (имя собственное) -> не найдена в БД
+    proper_patterns = (
+        r"(?:что\s+такое|кто\s+так(?:ой|ая|ое)|расскажи(?:те)?\s+(?:о|об|про)|покажи(?:те)?\s+(?:о|об|про))\s+([А-ЯЁA-Z][\w-]+)",
+        r"\b(?:у|о|об|про|для|по)\s+([А-ЯЁA-Z][а-яёa-z-]{2,})",
+    )
+    for pat in proper_patterns:
+        for m in re.finditer(pat, raw_question):
+            cand = m.group(1).strip()
+            if cand.lower().replace("ё", "е") in _PROPER_STOPWORDS:
+                continue
+            return {"type": "unknown", "name": cand}
+    # Капитализированное слово, не являющееся вопросом/игровым термином
+    words_raw = re.findall(r"[А-ЯЁA-Z][а-яёa-z-]+", raw_question)
+    for w in words_raw:
+        low = w.lower().replace("ё", "е")
+        if low in _PROPER_STOPWORDS:
+            continue
+        if len(low) < 3:
+            continue
+        return {"type": "unknown", "name": w}
+
+    # 4. Правила / новости
+    rule_keywords = (
+        "правил", "как работает", "как рассчитывает", "сколько стоит", "механизм",
+        "разреш", "можно ли", "нельзя ли", "как построить", "как объявить",
+        "анрег", "мобилизац", "налог", "лимит", "формул", "указ", "закон",
+        "что делать", "как стать", "как создать", "как выйти", "как получить",
+        "какие есть", "что значит", "зачем нужн", "где найти",
+    )
+    news_keywords = ("новост", "последние событ", "что происходит", "сводка", "что нового")
+    if any(k in q_lower for k in news_keywords):
+        return {"type": "news", "name": None}
+    if any(k in q_lower for k in rule_keywords):
+        return {"type": "rule", "name": None}
+    return {"type": "rule", "name": None}
+
+
+async def build_ai_context(question: str) -> dict[str, Any]:
+    """Собирает факты из БД/правил под определённую сущность вопроса."""
+    entity = await detect_question_entity(question)
+    etype = entity.get("type")
+    ename = entity.get("name")
+    if etype == "unknown":
+        return {
+            "status": "unknown_entity",
+            "entity": entity,
+            "context": "",
+            "message": "Страна/группировка не найдена в БД",
+        }
+    if etype == "country" and ename:
+        context = await gather_country_context(str(ename))
+        if "не найдена в базе" in context:
+            return {
+                "status": "unknown_entity",
+                "entity": entity,
+                "context": "",
+                "message": "Страна/группировка не найдена в БД",
+            }
+        return {"status": "ok", "entity": entity, "context": context, "message": ""}
+    if etype == "faction" and ename:
+        context = await gather_faction_context(str(ename))
+        if "не найдена в базе" in context:
+            return {
+                "status": "unknown_entity",
+                "entity": entity,
+                "context": "",
+                "message": "Страна/группировка не найдена в БД",
+            }
+        return {"status": "ok", "entity": entity, "context": context, "message": ""}
+
+    parts: list[str] = []
+    rules_text = load_rules()
+    if etype == "news":
+        latest_news = await db_instance.get_latest_news(limit=5)
+        if latest_news:
+            news_text = "; ".join(
+                " ".join(str(n.get("content", "") or "").split())[:250] for n in latest_news
+            )
+            parts.append(f"Последние новости из БД: {news_text}")
+        latest_changes = await db_instance.get_latest_changes(limit=5)
+        if latest_changes:
+            changes_text = "; ".join(
+                " ".join(str(c.get("content", "") or "").split())[:250] for c in latest_changes
+            )
+            parts.append(f"Последние изменения: {changes_text}")
+        if not parts:
+            return {
+                "status": "no_data",
+                "entity": entity,
+                "context": "",
+                "message": "Этого нет в базе знаний",
+            }
+        return {"status": "ok", "entity": entity, "context": "\n".join(parts), "message": ""}
+
+    # Правила: ищем релевантные фрагменты rules.txt
+    if rules_text.strip():
+        q_words = [
+            w for w in re.findall(r"[а-яёa-z0-9]{4,}", question.lower().replace("ё", "е"))
+            if w not in _PROPER_STOPWORDS
+        ]
+        lines = rules_text.splitlines()
+        matched_chunks: list[str] = []
+        for idx, line in enumerate(lines):
+            low_line = line.lower().replace("ё", "е")
+            if any(w[:5] in low_line for w in q_words[:8]):
+                start = max(0, idx - 1)
+                end = min(len(lines), idx + 2)
+                chunk = "\n".join(lines[start:end]).strip()
+                if chunk and chunk not in matched_chunks:
+                    matched_chunks.append(chunk)
+                if len(matched_chunks) >= 14:
+                    break
+        if matched_chunks:
+            parts.append("Фрагменты правил:\n" + "\n---\n".join(matched_chunks))
+        else:
+            parts.append("Правила проекта:\n" + rules_text[:6000])
+    latest_changes = await db_instance.get_latest_changes(limit=5)
+    if etype == "rule" and latest_changes and not parts:
+        changes_text = "; ".join(
+            " ".join(str(c.get("content", "") or "").split())[:250] for c in latest_changes
+        )
+        parts.append(f"Последние изменения: {changes_text}")
+    if not parts:
+        return {
+            "status": "no_data",
+            "entity": entity,
+            "context": "",
+            "message": "Этого нет в базе знаний",
+        }
+    return {"status": "ok", "entity": entity, "context": "\n".join(parts), "message": ""}
 
 
 def format_response(question: str, answer: str) -> str:
@@ -198,8 +606,9 @@ LLM_SYSTEM_PROMPT = """Ты — ассистент проекта Warlord RP.
 6. Не пиши сплошным текстом — структурируй.
 
 СОДЕРЖАНИЕ:
-- Отвечай только по фактам из правил Warlord RP.
-- Если данных нет — "Этого нет в базе знаний. Уточни у админа".
+- Отвечай только по фактам из приведённых правил и данных БД.
+- Если данных нет — ответь ровно: "Этого нет в базе знаний".
+- Если сущность (страна/группировка) не найдена — ответь: "Страна/группировка не найдена в БД".
 - Не выдумывай цифры и события.
 """
 
@@ -217,17 +626,23 @@ def _is_complex_question(text: str) -> bool:
     return any(k in text_lower for k in complex_keywords)
 
 
-async def ask_llm_with_context(question: str, rules_text: str, context: str) -> str:
-    """Отправляет правила + факты в LLM для оформления ответа."""
+async def ask_llm_with_context(
+    question: str,
+    rules_text: str,
+    context: str,
+    user_id: object = None,
+) -> str:
+    """Отправляет правила + факты в LLM для оформления ответа (только по фактам)."""
     if not DEEPSEEK_API_KEY:
         return "❌ AI-ассистент не настроен: DEEPSEEK_API_KEY не задан в .env"
 
     user_prompt = (
-        f"Правила проекта:\n{rules_text}\n\n"
-        f"Данные из базы:\n{context}\n\n"
+        f"Правила проекта:\n{rules_text or '(правила не загружены)'}\n\n"
+        f"Факты из базы данных:\n{context}\n\n"
         f"Вопрос игрока: {question}\n\n"
-        "Ответь, используя только приведённые выше правила и данные. "
-        "Если информации недостаточно — напиши 'Этого нет в базе знаний. Уточни у админа'."
+        "Отвечай ТОЛЬКО по приведённым выше правилам и фактам из базы. "
+        "Не придумывай цифры, события и сущности. "
+        "Если информации нет в фактах — ответь ровно: «Этого нет в базе знаний»."
     )
 
     is_complex = _is_complex_question(question)
@@ -239,7 +654,86 @@ async def ask_llm_with_context(question: str, rules_text: str, context: str) -> 
         model=model,
         system_prompt=LLM_SYSTEM_PROMPT,
         max_tokens=300,
+        route="ai",
+        user_id=user_id,
+        reason=None,
     )
+
+
+async def prepare_ai_answer(question: str, user_id: object) -> dict[str, Any]:
+    """Block 7–8: rate limit, кэш повторов, поиск фактов в БД и ответ ассистента.
+    Используется и ботом (/ai), и веб-API (/api/ai)."""
+    from .ai import (
+        AI_RATE_LIMIT_MESSAGE,
+        check_ai_rate_limit,
+        get_ai_repeat_answer,
+        log_ai_usage,
+        set_ai_repeat_answer,
+        short_repeat_response,
+    )
+
+    question = str(question or "").strip()
+    if not check_ai_rate_limit(user_id):
+        log_ai_usage(user_id=user_id, cached=True, reason="rate_limit")
+        return {
+            "answer": AI_RATE_LIMIT_MESSAGE,
+            "plain_answer": AI_RATE_LIMIT_MESSAGE,
+            "cached": True,
+            "reason": "rate_limit",
+            "rate_limited": True,
+            "direct": True,
+        }
+
+    previous = get_ai_repeat_answer(user_id, question)
+    if previous is not None:
+        repeat_text = short_repeat_response(previous)
+        log_ai_usage(user_id=user_id, cached=True, reason="repeat", output_tokens=10)
+        return {
+            "answer": repeat_text,
+            "plain_answer": repeat_text,
+            "cached": True,
+            "reason": "repeat",
+            "rate_limited": False,
+            "direct": True,
+        }
+
+    ctx_info = await build_ai_context(question)
+    if ctx_info["status"] in ("unknown_entity", "no_data"):
+        direct_answer = ctx_info.get("message") or "Этого нет в базе знаний"
+        set_ai_repeat_answer(user_id, question, direct_answer)
+        log_ai_usage(
+            user_id=user_id,
+            cached=True,
+            reason="not_found" if ctx_info["status"] == "unknown_entity" else "no_data",
+        )
+        return {
+            "answer": direct_answer,
+            "plain_answer": direct_answer,
+            "cached": True,
+            "reason": ctx_info["status"],
+            "rate_limited": False,
+            "direct": True,
+            "entity": ctx_info.get("entity"),
+        }
+
+    rules_text = load_rules()
+    answer = await ask_llm_with_context(
+        question,
+        rules_text,
+        ctx_info.get("context") or "",
+        user_id=user_id,
+    )
+    if answer and not answer.startswith("❌"):
+        set_ai_repeat_answer(user_id, question, answer)
+    return {
+        "answer": answer,
+        "plain_answer": answer,
+        "cached": False,
+        "reason": None,
+        "rate_limited": False,
+        "direct": False,
+        "entity": ctx_info.get("entity"),
+    }
 
 
 async def process_ai_request(message: Message, question: str, bot: Bot) -> None:
@@ -254,33 +748,16 @@ async def process_ai_request(message: Message, question: str, bot: Bot) -> None:
         save_security_log(user_id=user_id, username=username, content=question[:1000], reason="offtopic")
         await message.answer("⛔ Вопрос не относится к WARLORD RP.")
         return
-    # 1. Загружаем правила
-    rules_text = load_rules()
-    if not rules_text:
-        await message.answer(
-            "❌ Файл правил rules.txt не найден. Обратитесь к админу."
-            + CANCEL_SUFFIX,
-            parse_mode=ParseMode.HTML,
-        )
+
+    result = await prepare_ai_answer(question, user_id)
+    if result.get("rate_limited"):
+        await message.answer(result["answer"])
         return
-
-    # 2. Собираем контекст из БД
-    context_parts: list[str] = []
-
-    # Проверяем, есть ли в вопросе название страны
-    country_name = find_country_in_text(question)
-    if country_name:
-        country_ctx = await gather_country_context(country_name)
-        context_parts.append(country_ctx)
-
-    context_parts = context_parts[-6:]
-    context = "\n".join(context_parts) if context_parts else "(данных из базы не найдено)"
-
-    # 3. LLM формирует ответ
-    answer = await ask_llm_with_context(question, rules_text, context)
-
-    # 4. Форматируем через format_response() и добавляем суффикс /cancel
-    final_text = format_response(question, answer)
+    if result.get("direct"):
+        await message.answer(result["answer"])
+        return
+    # Форматируем через format_response() и добавляем суффикс /cancel
+    final_text = format_response(question, result["answer"])
     await message.answer(final_text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 

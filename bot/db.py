@@ -130,8 +130,21 @@ def init_db() -> None:
             status TEXT DEFAULT 'active',
             owner_telegram_id INTEGER,
             description TEXT DEFAULT '',
+            commander TEXT DEFAULT '',
+            base TEXT DEFAULT '',
+            dependency TEXT DEFAULT '',
+            tasks TEXT DEFAULT '',
             created_at TEXT NOT NULL,
             card_message_id INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS top_tables (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            field TEXT NOT NULL,
+            order_type TEXT DEFAULT 'desc',
+            entity_type TEXT DEFAULT 'country',
+            created_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS pending_news (
@@ -150,6 +163,10 @@ def init_db() -> None:
             country_name TEXT,
             content TEXT,
             event_type TEXT,
+            field TEXT,
+            old_value TEXT,
+            new_value TEXT,
+            reason TEXT,
             created_at TEXT NOT NULL
         );
 
@@ -195,6 +212,8 @@ def init_db() -> None:
             output_tokens INTEGER NOT NULL DEFAULT 0,
             cached INTEGER NOT NULL DEFAULT 0,
             route TEXT NOT NULL,
+            user_id TEXT,
+            reason TEXT,
             timestamp TEXT NOT NULL
         );
 
@@ -238,14 +257,29 @@ def init_db() -> None:
     finally:
         conn.close()
 
-    # Миграция: добавить card_message_id в factions если нет
+    # Миграция: поля карточки группировки и служебные колонки логов/токенов
     try:
         conn = _connect()
-        try:
-            conn.execute("ALTER TABLE factions ADD COLUMN card_message_id INTEGER")
-            conn.commit()
-        except sqlite3.OperationalError:
-            pass
+        for ddl in (
+            "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
+            "ALTER TABLE factions ADD COLUMN commander TEXT DEFAULT ''",
+            "ALTER TABLE factions ADD COLUMN base TEXT DEFAULT ''",
+            "ALTER TABLE factions ADD COLUMN dependency TEXT DEFAULT ''",
+            "ALTER TABLE factions ADD COLUMN tasks TEXT DEFAULT ''",
+            "ALTER TABLE changes_log ADD COLUMN field TEXT",
+            "ALTER TABLE changes_log ADD COLUMN old_value TEXT",
+            "ALTER TABLE changes_log ADD COLUMN new_value TEXT",
+            "ALTER TABLE changes_log ADD COLUMN reason TEXT",
+            "ALTER TABLE token_usage ADD COLUMN user_id TEXT",
+            "ALTER TABLE token_usage ADD COLUMN reason TEXT",
+            "ALTER TABLE top_tables ADD COLUMN order_type TEXT DEFAULT 'desc'",
+            "ALTER TABLE top_tables ADD COLUMN entity_type TEXT DEFAULT 'country'",
+        ):
+            try:
+                conn.execute(ddl)
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass
     finally:
         conn.close()
 
@@ -665,15 +699,19 @@ def get_recent_country_news(
     finally:
         conn.close()
 
-    from .news import _find_countries_in_text, _find_country_by_name_or_alias
+    from .news import (
+        _country_news_subject_match,
+        _find_country_by_name_or_alias,
+    )
 
     target = str(country_name).strip()
     target_cf = target.casefold()
-    countries = get_active_countries()
     result: list[dict] = []
     for row in rows:
         item = dict(row)
         assigned = str(item.get("country_name") or "").strip()
+        content = str(item.get("content") or "")
+        matched = False
         if assigned:
             matched = assigned == target or assigned.casefold() == target_cf
             if not matched:
@@ -681,16 +719,59 @@ def get_recent_country_news(
                     matched = _find_country_by_name_or_alias(assigned) == target
                 except Exception:  # noqa: BLE001
                     matched = False
-        else:
-            content = str(item.get("content") or "")
+        if not matched:
             try:
-                mentioned = target in _find_countries_in_text(content, countries)
+                matched = bool(_country_news_subject_match(content, target))
             except Exception:  # noqa: BLE001
-                mentioned = False
-            if not mentioned:
-                mentioned = target_cf in content.casefold()
-            matched = mentioned
+                matched = False
         if matched:
+            result.append(item)
+            if len(result) >= limit:
+                break
+    return result
+
+
+def get_recent_faction_news(
+    faction_name: str,
+    limit: int = 3,
+    thread_id: int | None = None,
+) -> list[dict]:
+    """Последние новости группировки из pending_news по имени/алиасу."""
+    if not faction_name or not str(faction_name).strip():
+        return []
+    if thread_id is None:
+        from bot.config import NEWS_TOPIC_ID
+
+        thread_id = NEWS_TOPIC_ID
+    scan_limit = max(limit * 100, 5000)
+    conn = _connect()
+    try:
+        if thread_id:
+            cur = conn.execute(
+                "SELECT id, country_name, content, created_at, processed FROM pending_news "
+                "WHERE thread_id = ? AND content IS NOT NULL AND TRIM(content) != '' "
+                "ORDER BY id DESC LIMIT ?",
+                (thread_id, scan_limit),
+            )
+        else:
+            cur = conn.execute(
+                "SELECT id, country_name, content, created_at, processed FROM pending_news "
+                "WHERE content IS NOT NULL AND TRIM(content) != '' "
+                "ORDER BY id DESC LIMIT ?",
+                (scan_limit,),
+            )
+        rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    from .news import _faction_mentioned_in_text
+
+    target = str(faction_name).strip()
+    result: list[dict] = []
+    for row in rows:
+        item = dict(row)
+        content = str(item.get("content") or "")
+        if _faction_mentioned_in_text(content, target):
             result.append(item)
             if len(result) >= limit:
                 break
@@ -739,15 +820,37 @@ def save_change_log(
     country_name: str | None,
     content: str,
     event_type: str | None = None,
+    field: str | None = None,
+    old_value: object = None,
+    new_value: object = None,
+    reason: str | None = None,
 ) -> None:
-    """Записать событие в changes_log."""
+    """Записать событие в changes_log (в т.ч. структурированные field/old/new/reason)."""
     conn = _connect()
     try:
-        conn.execute(
-            """INSERT INTO changes_log (country_name, content, event_type, created_at)
-               VALUES (?, ?, ?, ?)""",
-            (country_name, content, event_type, _now_iso()),
-        )
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
+        if {"field", "old_value", "new_value", "reason"}.issubset(cols):
+            conn.execute(
+                """INSERT INTO changes_log
+                   (country_name, content, event_type, field, old_value, new_value, reason, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    country_name,
+                    content,
+                    event_type,
+                    field,
+                    None if old_value is None else str(old_value),
+                    None if new_value is None else str(new_value),
+                    reason,
+                    _now_iso(),
+                ),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO changes_log (country_name, content, event_type, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (country_name, content, event_type, _now_iso()),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -903,15 +1006,41 @@ def count_pending_news() -> int:
         conn.close()
 
 
-def save_token_usage(model: str, input_tokens: int, output_tokens: int, cached: int, route: str) -> None:
-    """Записать использование токенов в token_usage."""
+def save_token_usage(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cached: int,
+    route: str,
+    user_id: object = None,
+    reason: str | None = None,
+) -> None:
+    """Записать использование токенов в token_usage (с user_id/reason при наличии колонок)."""
     conn = _connect()
     try:
-        conn.execute(
-            """INSERT INTO token_usage (model, input_tokens, output_tokens, cached, route, timestamp)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (model, input_tokens, output_tokens, 1 if cached else 0, route, _now_iso()),
-        )
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(token_usage)").fetchall()}
+        if {"user_id", "reason"}.issubset(cols):
+            conn.execute(
+                """INSERT INTO token_usage
+                   (model, input_tokens, output_tokens, cached, route, user_id, reason, timestamp)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    model,
+                    input_tokens,
+                    output_tokens,
+                    1 if cached else 0,
+                    route,
+                    None if user_id is None else str(user_id),
+                    reason,
+                    _now_iso(),
+                ),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO token_usage (model, input_tokens, output_tokens, cached, route, timestamp)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (model, input_tokens, output_tokens, 1 if cached else 0, route, _now_iso()),
+            )
         conn.commit()
     finally:
         conn.close()

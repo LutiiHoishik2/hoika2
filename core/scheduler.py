@@ -29,10 +29,11 @@ from bot.config import (
     TOPIC_CARDS_COUNTRIES,
     TOPIC_CARDS_FACTIONS,
 )
-from bot.news import process_pending_news, summarize_country_news
+from bot.news import process_pending_news, summarize_country_news, summarize_faction_news
 from bot.db import get_admin_settings
 from bot.cards import (
     build_country_card,
+    build_faction_card,
     remember_country_stats,
     seed_previous_country_stats,
     get_previous_country_stats,
@@ -441,7 +442,7 @@ class Scheduler:
         """Публиковать/редактировать карточки группировок в теме карточек группировок."""
         async with self.db._connect() as conn:
             async with conn.execute(
-                "SELECT id, name, strength, budget, status, description, card_message_id FROM factions WHERE status = 'active' ORDER BY name"
+                "SELECT * FROM factions WHERE status = 'active' ORDER BY name"
             ) as cur:
                 factions = await cur.fetchall()
         published = 0
@@ -452,18 +453,13 @@ class Scheduler:
             if not name:
                 continue
             try:
-                card_text = (
-                    f"<b>🏛 ГРУППИРОВКА: {name}</b>\n"
-                    f"Сила: {row['strength'] if row['strength'] else 0}\n"
-                    f"Бюджет: {row['budget'] if row['budget'] else 0}\n"
-                    f"Статус: {row['status'] if row['status'] else 'active'}\n"
-                    f"Описание: {row['description'] if row['description'] else '—'}"
-                )
-                card_message_id = (
-                    row["card_message_id"]
-                    if row["card_message_id"] is not None
-                    else None
-                )
+                faction_data = dict(row)
+                summary = await summarize_faction_news(name)
+                card_text = build_faction_card(faction_data, summary=summary)
+                try:
+                    card_message_id = faction_data.get("card_message_id")
+                except Exception:  # noqa: BLE001
+                    card_message_id = None
                 if card_message_id:
                     updated = False
                     try:
