@@ -97,7 +97,8 @@ class CountryDB:
                     tasks TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
-
+            """)
+            await conn.execute("""
                 CREATE TABLE IF NOT EXISTS top_tables (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
