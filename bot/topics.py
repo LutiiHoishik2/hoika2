@@ -774,6 +774,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
         m = re.search(r"идеологи[яи][^\n:]*[:=]\s*([^\n,;.!?]+)", text, re.IGNORECASE)
         if m:
             ideology = _clean_anketa_field(m.group(1))
+    # Заглушки вместо идеологии не сохраняем (в карточке будет «—»)
+    if ideology.strip("—–- \t").lower() in ("", "нет", "нет данных", "не указано", "н/д"):
+        ideology = ""
 
     # --- Извлекаем флаг (file_id) ---
     flag_file_id = _extract_anketa_field(text, 0, ["флаг вашей страны", "флажок", "флаг"])

@@ -574,16 +574,199 @@ async def build_ai_context(question: str) -> dict[str, Any]:
     return {"status": "ok", "entity": entity, "context": "\n".join(parts), "message": ""}
 
 
+_LLM_PREFIX_RE = re.compile(
+    r"^(?P<open>(?:\s*<[^>]+>)*)\s*"
+    r"(?:"
+    r"(?:вопрос|ответ|обобщение|итог|резюме|вывод)\s*:\s*"
+    r"|"
+    r"(?:что\s+такое|кто\s+так(?:ой|ая|ое)|расскажи(?:те)?\s+(?:о|об|про))\s+[^<\n:]{1,120}:\s*"
+    r")"
+    r"(?P<close>(?:</[^>]+>\s*)*)",
+    re.IGNORECASE,
+)
+
+
+def _plain_for_compare(text: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", text or "")
+    s = html.unescape(s).lower().replace("ё", "е")
+    s = re.sub(r"[^\w\s]+", " ", s, flags=re.UNICODE)
+    return " ".join(s.split())
+
+
+def _is_heading_like(line: str) -> bool:
+    plain = _plain_for_compare(line)
+    if not plain:
+        return False
+    raw = re.sub(r"<[^>]+>", "", line).strip()
+    return raw.endswith(":") or len(plain.split()) <= 3
+
+
+def _clean_llm_answer(answer: str, question: str = "") -> str:
+    """Убирает из ответа LLM дубли префиксов «Ответ:/Вопрос:/Обобщение:»,
+    повтор вопроса и «обобщение обобщения», схлопывает лишние пустые строки."""
+    text = str(answer or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines: list[str] = []
+    for raw_line in text.split("\n"):
+        line = raw_line.rstrip()
+        prev = None
+        while line and line != prev:
+            prev = line
+            m = _LLM_PREFIX_RE.match(line)
+            if not m:
+                break
+            open_tags = m.group("open") or ""
+            close_tags = m.group("close") or ""
+            rest = line[m.end():].lstrip()
+            line = (open_tags + rest) if (open_tags and not close_tags) else rest
+
+        # Если строка начинается с самого вопроса («Что такое Паониция?») — убираем её
+        if not any(x.strip() for x in lines) and question:
+            plain_line = _plain_for_compare(line)
+            plain_q = _plain_for_compare(question)
+            if plain_line and plain_q and plain_line == plain_q:
+                continue
+
+        stripped = line.strip()
+        if not stripped:
+            if not lines or lines[-1] == "":
+                continue
+            lines.append("")
+            continue
+        # Два одинаковых/почти одинаковых заголовка подряд — оставляем один
+        if lines and lines[-1].strip():
+            prev_plain = _plain_for_compare(lines[-1])
+            cur_plain = _plain_for_compare(line)
+            if (
+                prev_plain
+                and prev_plain == cur_plain
+                and (_is_heading_like(lines[-1]) or _is_heading_like(line))
+            ):
+                continue
+        lines.append(line)
+
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    return "\n".join(lines).strip()
+
+
 def format_response(question: str, answer: str) -> str:
-    """Форматирует ответ в единый HTML-шаблон."""
+    """Форматирует ответ в единый HTML-шаблон (ровно один «Вопрос:» и один «Ответ:»)."""
+    clean_answer = _clean_llm_answer(answer, question)
+    if not clean_answer:
+        clean_answer = "Этого нет в базе знаний"
     return (
         "<b>🤖 БОТ WARLORD RP</b>\n"
         "<b>━━━━━━━━━━━━━━━━━━</b>\n\n"
-        f"<blockquote>📋 <b>Вопрос:</b> {html.escape(question)}</blockquote>\n\n"
-        f"<b>💡 Ответ:</b>\n{answer}\n\n"
+        f"<blockquote>📋 <b>Вопрос:</b> {html.escape(str(question or '').strip())}</blockquote>\n\n"
+        f"<b>💡 Ответ:</b>\n{clean_answer}\n\n"
         "<b>━━━━━━━━━━━━━━━━━━</b>\n"
         "<i>Чтобы выйти, нажмите /cancel</i>"
     )
+
+
+_INDICATOR_HINTS: dict[str, dict[str, Any]] = {
+    "stability": {
+        "title": "Стабильность",
+        "field": "stability",
+        "points": (
+            "🏗️ Стройте больницы, школы, спорткомплексы, проводите реформы, побеждайте, "
+            "устраивайте праздники и пропаганду, осваивайте территории.",
+            "📉 Повышенный налог, голод, антинародные законы, теракты и крупные поражения снижают стабильность.",
+            "⚠️ Пороги: 80+ — бонус, 25–49 — минус к производству, ниже 25 — риск бунта.",
+        ),
+    },
+    "happiness": {
+        "title": "Счастье",
+        "field": "happiness",
+        "points": (
+            "🏡 Растите стабильность и уровень жизни: соцобъекты, жильё, праздники.",
+            "🚫 Голод, террор, диктатура и ущемление прав сильно снижают счастье.",
+        ),
+    },
+    "support_gov": {
+        "title": "Поддержка правительства",
+        "field": "happiness",
+        "points": (
+            "🏆 Растёт от стабильности, побед, успешных реформ и соцобъектов.",
+            "📉 Падает от поражений, голода и репрессий.",
+        ),
+    },
+    "war_support": {
+        "title": "Поддержка войны",
+        "field": "war_support",
+        "points": (
+            "🎖️ Растёт от побед и пропаганды.",
+            "📉 Падает от поражений, тяжёлых потерь и затяжной войны.",
+        ),
+    },
+}
+
+
+def detect_indicator(question: str) -> Optional[str]:
+    """Определяет, о каком показателе спрашивает игрок (для блока «Как растить»)."""
+    q = str(question or "").lower().replace("ё", "е")
+    if "поддержк" in q and "войн" in q:
+        return "war_support"
+    if "поддержк" in q and ("правительств" in q or "власт" in q or "режим" in q):
+        return "support_gov"
+    if "стабильн" in q:
+        return "stability"
+    if "счасть" in q or "довольств" in q:
+        return "happiness"
+    if re.search(r"(?<!\w)пв(?!\w)", q):
+        return "war_support"
+    if re.search(r"(?<!\w)пп(?!\w)", q):
+        return "support_gov"
+    return None
+
+
+async def build_indicator_hint(question: str) -> str:
+    """Детерминированный HTML-блок: текущее значение показателя (если есть в БД)
+    + короткие подсказки «как растить» по правилам проекта."""
+    key = detect_indicator(question)
+    if not key:
+        return ""
+    info = _INDICATOR_HINTS[key]
+    current_line = ""
+    try:
+        entity = await detect_question_entity(question)
+        if entity.get("type") == "country" and entity.get("name"):
+            country = await db_instance.get_country_by_name(str(entity["name"]))
+            if not country:
+                from .news import _same_country_name
+
+                for c in await db_instance.get_all_countries():
+                    if _same_country_name(str(c.get("name") or ""), str(entity["name"])):
+                        country = c
+                        break
+            if country:
+                val = country.get(info["field"])
+                if val is not None and str(val).strip() != "":
+                    current_line = (
+                        f"<b>{info['title']}:</b> <code>{html.escape(str(val))}</code> "
+                        f"({html.escape(str(country.get('name') or ''))})"
+                    )
+    except Exception as e:  # noqa: BLE001
+        log.debug("Не удалось получить значение показателя: %s", e)
+
+    lines: list[str] = []
+    if current_line:
+        lines.append(current_line)
+    lines.append("<b>📈 Как растить:</b>")
+    for point in info["points"]:
+        lines.append(f"• {point}")
+    return "\n".join(lines)
+
+
+def _append_indicator_hint(answer: str, hint: str) -> str:
+    if not hint:
+        return answer
+    low = (answer or "").lower()
+    if "📈 как растить" in low or "как растить:" in low:
+        return answer
+    return f"{(answer or '').rstrip()}\n\n{hint}"
 
 
 # ----------------------------------------------------------------------
@@ -604,6 +787,9 @@ LLM_SYSTEM_PROMPT = """Ты — ассистент проекта Warlord RP.
    - Списки — через • с новой строки.
 5. Разбивай текст на абзацы через \n\n.
 6. Не пиши сплошным текстом — структурируй.
+7. НЕ пиши "Вопрос:" и "Ответ:" — их добавляет код. Начинай ответ сразу с факта. Не повторяй вопрос в начале ответа. Не используй фразы "Обобщение:", "Резюме:", "Итог:".
+8. Отвечай 2–5 предложениями, только факты из БД; если данных нет — "Этого нет в базе знаний".
+9. Блок «📈 Как растить» для показателей добавляет код — не дублируй его.
 
 СОДЕРЖАНИЕ:
 - Отвечай только по фактам из приведённых правил и данных БД.
@@ -642,6 +828,8 @@ async def ask_llm_with_context(
         f"Вопрос игрока: {question}\n\n"
         "Отвечай ТОЛЬКО по приведённым выше правилам и фактам из базы. "
         "Не придумывай цифры, события и сущности. "
+        "Не пиши «Вопрос:» и «Ответ:» — их добавляет код. Начинай сразу с факта, не повторяй вопрос. "
+        "Не используй «Обобщение:», «Резюме:», «Итог:». "
         "Если информации нет в фактах — ответь ровно: «Этого нет в базе знаний»."
     )
 
@@ -700,6 +888,9 @@ async def prepare_ai_answer(question: str, user_id: object) -> dict[str, Any]:
     ctx_info = await build_ai_context(question)
     if ctx_info["status"] in ("unknown_entity", "no_data"):
         direct_answer = ctx_info.get("message") or "Этого нет в базе знаний"
+        hint = await build_indicator_hint(question)
+        if hint:
+            direct_answer = _append_indicator_hint(direct_answer, hint)
         set_ai_repeat_answer(user_id, question, direct_answer)
         log_ai_usage(
             user_id=user_id,
@@ -724,6 +915,10 @@ async def prepare_ai_answer(question: str, user_id: object) -> dict[str, Any]:
         user_id=user_id,
     )
     if answer and not answer.startswith("❌"):
+        answer = _clean_llm_answer(answer, question)
+        hint = await build_indicator_hint(question)
+        if hint:
+            answer = _append_indicator_hint(answer, hint)
         set_ai_repeat_answer(user_id, question, answer)
     return {
         "answer": answer,
@@ -794,6 +989,11 @@ async def cmd_start(message: Message) -> None:
         "• /ai как рассчитывается доход фабрик?\n"
         "• /ai кто с кем воюет?\n"
         "• /ai каков лимит ракет очень высокой дальности?\n\n"
+        "<b>📈 Как растить показатели:</b>\n"
+        "• Стабильность: соцобъекты, реформы, праздники, победы; вредят налоги, голод, теракты.\n"
+        "• Счастье: стабильность, уровень жизни, соцобъекты, жильё, праздники; вредят голод, террор, диктатура.\n"
+        "• Поддержка правительства: стабильность, победы, реформы, соцобъекты; вредят поражения, голод, репрессии.\n"
+        "• Поддержка войны: победы и пропаганда; вредят поражения, потери, затяжная война.\n\n"
         "Используйте /ai <вопрос> или просто напишите свой вопрос.\n"
         "Чтобы выйти из любого режима — /cancel."
     )

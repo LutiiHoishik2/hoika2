@@ -14,8 +14,8 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 from core.db_manager import CountryDB
-from core.economy import apply_economy_tick, apply_bankruptcy
-from core.military import apply_stability_change, clamp_army
+from core.economy import apply_economy_tick
+from core.military import apply_stability_change, clamp_army, volunteer_growth
 from core.population import apply_population_tick, population_growth_components
 from bot.growth import calculate_capacity as calculate_growth_capacity
 
@@ -29,7 +29,12 @@ from bot.config import (
     TOPIC_CARDS_COUNTRIES,
     TOPIC_CARDS_FACTIONS,
 )
-from bot.news import process_pending_news, summarize_country_news, summarize_faction_news
+from bot.news import (
+    log_country_news_diagnostics,
+    process_pending_news,
+    summarize_country_news,
+    summarize_faction_news,
+)
 from bot.db import get_admin_settings
 from bot.cards import (
     build_country_card,
@@ -168,6 +173,11 @@ class Scheduler:
         for row in countries:
             cid = row["id"]
             name = row["name"] or "?"
+            # Block 1: одна строка диагностики по проблемным странам за цикл
+            try:
+                log_country_news_diagnostics(name)
+            except Exception as e:  # noqa: BLE001
+                log.debug("Диагностика новостей %s не удалась: %s", name, e)
 
             data = dict(row)
             seed_previous_country_stats(row)
@@ -191,8 +201,8 @@ class Scheduler:
             data["support_war"] = data.get("war_support", 50)
             data["support_gov"] = data.get("happiness", 50)
 
-            # 1. Стабильность (проверка бунтов при <25, штраф фабрик при 25-49)
-            data = apply_stability_change(data, delta_st=0)
+            # 1. Стабильность: только пересчёт флага штрафа фабрик; дезертирство — в блоке 4
+            data = apply_stability_change(data, delta_st=0, apply_rebellion=False)
             data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
             data["soldiers"] = data["army_infantry"]
 
@@ -237,41 +247,82 @@ class Scheduler:
                 )
                 pop_diag_logged = True
 
-            # 4. Добровольный рост армии: +5 солдат в день (аккумулятор, 12 тиков в сутках)
-            army_acc = data.get("army_accumulator", 0.0) + 5.0 / 12.0
-            army_growth = int(army_acc)
-            army_acc = army_acc - army_growth
-
-            # 5. Добровольцы из свободного населения.
-            # Автоматическая мобилизация в цикле отключена: она списывала население
-            # каждый тик и гасила рост Delta_Pop. Мобилизация — только по запросу
-            # (apply_mobilization); mob_accumulator сохраняем без изменений.
-            pop = max(0, int(data.get("population", 0) or 0))
-            army = max(0, int(data.get("army_infantry", 0) or 0))
-            free_pop = max(0, pop - army - 1)  # минимум 1 гражданин вне армии
-            voluntary = min(army_growth, free_pop)
-            army += voluntary
-            data["army_infantry"] = army
-            data["soldiers"] = army
-            data["army_accumulator"] = army_acc
-
-            # 6. Стабильность (если банкротство — применяем штрафы)
-            if int(data.get("budget", 0) or 0) < 0:
+            # 4. Дни отрицательного бюджета (используются в формуле добровольцев/дезертирства)
+            budget_now = float(data.get("budget", 0) or 0)
+            if budget_now < 0:
                 data["negative_budget_days"] = int(data.get("negative_budget_days", 0) or 0) + 1
             else:
                 data["negative_budget_days"] = 0
-            data = apply_bankruptcy(data)
-            data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
-            data["soldiers"] = data["army_infantry"]
+            neg_days = int(data.get("negative_budget_days", 0) or 0)
+
+            # 5. Динамический прирост армии (0..+5/сутки) и дезертирство (%), 12 тиков в сутках.
+            # Добровольцы переходят из населения в солдат; дезертиры возвращаются в население.
+            pop = max(0, int(data.get("population", 0) or 0))
+            army = max(0, int(data.get("army_infantry", 0) or 0))
+            old_army_before_transfer = army
+            old_pop_before_transfer = pop
+            transfer_count = 0
+            transfer_reason = ""
+            army_reason = ""
+            growth = volunteer_growth(
+                data.get("stability", 70),
+                data.get("happiness", 50),
+                data.get("war_support", 50),
+                data.get("happiness", 50),
+                budget_now,
+                neg_days,
+            )
+            army_acc = float(data.get("army_accumulator", 0.0) or 0.0)
+            if growth > 0:
+                if army_acc < 0:
+                    army_acc = 0.0
+                army_acc += float(growth) / 12.0
+                recruits = int(army_acc)
+                if recruits > 0:
+                    recruits = min(recruits, max(0, pop - army - 1))
+                    if recruits > 0:
+                        army_acc -= recruits
+                        pop -= recruits
+                        army += recruits
+                        transfer_count = recruits
+                        transfer_reason = "volunteer"
+                        army_reason = "volunteer"
+            elif growth < 0:
+                if army_acc > 0:
+                    army_acc = 0.0
+                if army > 0:
+                    pct = min(100.0, float(abs(growth)))
+                    # Отрицательный аккумулятор копит долю суток; раз в 12 тиков —
+                    # дезертирство floor(soldiers * pct%) за сутки.
+                    army_acc -= 1.0 / 12.0
+                    if army_acc <= -0.999:
+                        deserters = min(army, int(army * (pct / 100.0)))
+                        army_acc += 1.0
+                        if deserters > 0:
+                            army -= deserters
+                            pop += deserters
+                            transfer_count = deserters
+                            transfer_reason = "desertion"
+                            army_reason = "desertion"
+                else:
+                    army_acc = 0.0
+            data["army_infantry"] = army
+            data["soldiers"] = army
+            data["army_accumulator"] = army_acc
+            data["population"] = pop
 
             # Финальный clamp армии: только при реальном превышении population - 1
             # (мобилизационный лимит применяется только к приросту N при мобилизации)
             data = clamp_army(data)
             army_clamped = bool(data.pop("_army_clamped", False))
-            army_reason = str(data.pop("_army_reduction_reason", "") or "")
+            reduction_reason = str(data.pop("_army_reduction_reason", "") or "")
             data.pop("_army_reduction_reasons", None)
-            if army_clamped and not army_reason:
-                army_reason = "army_clamp"
+            if not army_reason:
+                if army_clamped and not reduction_reason:
+                    reduction_reason = "army_clamp"
+                army_reason = reduction_reason
+            elif army_clamped and reduction_reason and reduction_reason not in army_reason:
+                army_reason = f"{army_reason}+{reduction_reason}"
             data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
             data["soldiers"] = data["army_infantry"]
 
@@ -307,6 +358,9 @@ class Scheduler:
             ):
                 if field == "army_infantry" and army_reason:
                     continue
+                if field == "population" and transfer_count:
+                    # Перевод населения в солдат/обратно логируем отдельно с точными значениями
+                    continue
                 old_val = old_state[field]
                 new_val = data.get(field, 0)
                 if _value_changed(old_val, new_val):
@@ -316,7 +370,34 @@ class Scheduler:
                         f"{field}: {_fmt_change_value(old_val)} → {_fmt_change_value(new_val)} (reason=population{extra})",
                         "population",
                     )
-            if army_reason:
+            if transfer_count and transfer_reason:
+                old_army_log = old_state["army_infantry"]
+                new_army_log = data.get("army_infantry", 0)
+                if _value_changed(old_army_log, new_army_log):
+                    await self.db.save_change_log(
+                        name,
+                        f"army_infantry: {_fmt_change_value(old_army_log)} → {_fmt_change_value(new_army_log)} "
+                        f"(reason={transfer_reason}, transfer={transfer_count})",
+                        "population",
+                        field="army_infantry",
+                        old_value=old_army_log,
+                        new_value=new_army_log,
+                        reason=transfer_reason,
+                    )
+                new_pop_log = data.get("population", 0)
+                if _value_changed(old_pop_before_transfer, new_pop_log):
+                    sign = "+" if transfer_reason == "desertion" else "-"
+                    await self.db.save_change_log(
+                        name,
+                        f"population: {_fmt_change_value(old_pop_before_transfer)} → {_fmt_change_value(new_pop_log)} "
+                        f"(reason={transfer_reason}, transfer={sign}{transfer_count})",
+                        "population",
+                        field="population",
+                        old_value=old_pop_before_transfer,
+                        new_value=new_pop_log,
+                        reason=transfer_reason,
+                    )
+            elif army_reason:
                 old_army = old_state["army_infantry"]
                 new_army = data.get("army_infantry", 0)
                 if _value_changed(old_army, new_army):
@@ -324,6 +405,10 @@ class Scheduler:
                         name,
                         f"army_infantry: {_fmt_change_value(old_army)} → {_fmt_change_value(new_army)} (reason={army_reason})",
                         "population",
+                        field="army_infantry",
+                        old_value=old_army,
+                        new_value=new_army,
+                        reason=army_reason,
                     )
 
             # Предупреждение о стагнации населения

@@ -28,6 +28,52 @@ def mobilization_limit_percent(
     return 0.0
 
 
+def volunteer_growth(
+    stability: float | int,
+    happiness: float | int,
+    war_support: float | int,
+    support_gov: float | int,
+    budget: float | int,
+    negative_budget_days: int,
+) -> int:
+    """Суточный прирост добровольцев: 0..+5, отрицательное значение — процент
+    дезертирства за сутки (-5 при стабильности <25, -20 при минусе бюджета >=3 дней)."""
+    stab = float(stability if stability is not None else 0)
+    happy = float(happiness if happiness is not None else 0)
+    war = float(war_support if war_support is not None else 0)
+    gov = float(support_gov if support_gov is not None else 0)
+    budget_val = float(budget if budget is not None else 0)
+    neg_days = int(negative_budget_days or 0)
+
+    if budget_val < 0 and neg_days <= 0:
+        neg_days = 1
+    if neg_days >= 3:
+        return -20
+    if stab < 25:
+        return -5
+
+    if stab >= 80:
+        growth = 5 if happy >= 70 else 3
+    elif stab >= 60:
+        growth = 3
+    elif stab >= 40:
+        growth = 1
+    else:
+        growth = 0
+
+    # Поддержка войны/правительства: <20 — прироста нет; при >=80/80 верхняя граница +5
+    if war < 20 or gov < 20:
+        growth = 0
+    elif war >= 80 and gov >= 80:
+        growth = min(5, growth)
+
+    # Отрицательный бюджет: -1..-2 к приросту (до 0)
+    if growth > 0 and (budget_val < 0 or neg_days >= 1):
+        penalty = 1 if neg_days <= 1 else 2
+        growth = max(0, growth - penalty)
+    return max(-20, min(5, int(growth)))
+
+
 def mark_army_reduction(data: dict[str, Any], reason: str) -> None:
     """Запомнить причину уменьшения армии для changes_log."""
     reasons = data.get("_army_reduction_reasons")
@@ -67,25 +113,30 @@ def clamp_army(
 def apply_stability_change(
     data: dict[str, Any],
     delta_st: float,
+    *,
+    apply_rebellion: bool = True,
 ) -> dict[str, Any]:
     """
     new_stability = min(100, max(0, current_stability + Delta_ST)).
     If new_stability < 25: soldiers_to_rebels = floor(soldiers * 0.2), soldiers -= rebels.
     If 25 <= new_stability <= 49: factory income penalty applied by caller (income_factories * 0.5).
+    apply_rebellion=False — только пересчитать стабильность/флаг штрафа (дезертирство
+    применяет планировщик по суточной формуле).
     """
     data["stability"] = min(100, max(0, data.get("stability", 70) + delta_st))
 
     if data["stability"] < 25:
-        soldiers = max(
-            0, int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
-        )
-        rebels = math.floor(soldiers * 0.2)
-        new_soldiers = max(0, soldiers - rebels)
-        data["soldiers"] = new_soldiers
-        data["army_infantry"] = new_soldiers
-        if new_soldiers < soldiers:
-            mark_army_reduction(data, "desertion")
-        data["stability_penalty_active"] = False  # critical stability handled via rebels
+        if apply_rebellion:
+            soldiers = max(
+                0, int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
+            )
+            rebels = math.floor(soldiers * 0.2)
+            new_soldiers = max(0, soldiers - rebels)
+            data["soldiers"] = new_soldiers
+            data["army_infantry"] = new_soldiers
+            if new_soldiers < soldiers:
+                mark_army_reduction(data, "desertion")
+        data["stability_penalty_active"] = False  # critical stability handled via rebels/desertion
     elif 25 <= data["stability"] <= 49:
         data["stability_penalty_active"] = True  # caller halves factory income
     else:
