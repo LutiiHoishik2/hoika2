@@ -117,6 +117,8 @@ def init_db() -> None:
             army_accumulator REAL DEFAULT 0,
             mob_accumulator REAL DEFAULT 0,
             settlements_json TEXT DEFAULT '[]',
+            industry_json TEXT DEFAULT '[]',
+            research_json TEXT DEFAULT '[]',
             flag_file_id TEXT DEFAULT '',
             status TEXT DEFAULT 'active',
             created_at TEXT,
@@ -311,6 +313,8 @@ def init_db() -> None:
             "ALTER TABLE countries ADD COLUMN np_slots_used INTEGER DEFAULT 0",
             "ALTER TABLE countries ADD COLUMN res_slots_used INTEGER DEFAULT 0",
             "ALTER TABLE countries ADD COLUMN settlements_json TEXT DEFAULT '[]'",
+            "ALTER TABLE countries ADD COLUMN industry_json TEXT DEFAULT '[]'",
+            "ALTER TABLE countries ADD COLUMN research_json TEXT DEFAULT '[]'",
         ):
             try:
                 conn.execute(ddl)

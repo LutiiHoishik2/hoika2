@@ -1241,11 +1241,9 @@ async def process_news_from_queue(bot: Bot) -> int:
 # ОБЩАЯ ОБРАБОТКА ВСЕХ ТЕМ (вызывается админ-командой)
 # ---------------------------------------------------------------------------
 
+# Карточки (126109/172865) НЕ импортируются в pending_news — только публикация/редактирование
 NEWS_TOPICS = {
     TOPIC_NEWS_COUNTRIES,
-    TOPIC_CARDS_COUNTRIES,
-    TOPIC_CARDS_FACTIONS,
-    TOPIC_WARS,
 }
 
 
@@ -1323,16 +1321,38 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
 
 async def reimport_history_after_wipe() -> dict[str, int | str]:
     """Сбрасывает прогресс импорта (last_message_id) и переимпортирует историю
-    тем только с даты вайпа (WIPE_DATE). Вызывается только после явного
-    подтверждения администратора."""
-    from .db import count_topic_queue, count_pending_news
+    ТОЛЬКО тем анкет (65885) и войн (83064) с даты вайпа (WIPE_DATE).
+    Новости (65881) не трогаем — их проверяет кнопка «Проверить все новости».
+    Карточки (126109/172865) не импортируются."""
+    from .db import count_pending_news, _connect
 
-    # Очищаем старые записи (до вайпа) и сбрасываем прогресс импорта
-    cleared_queue = clear_topic_queue()
-    cleared_pending = clear_pending_news()
-    cleared_state = reset_import_state()
+    reimport_topics = [
+        int(t) for t in (ANKETA_TOPIC_ID, TOPIC_WARS) if t
+    ]
+    cleared_queue = 0
+    cleared_pending = 0
+    cleared_state = 0
+    conn = _connect()
+    try:
+        if reimport_topics:
+            placeholders = ",".join("?" for _ in reimport_topics)
+            cur = conn.execute(
+                f"DELETE FROM topic_queue WHERE topic_id IN ({placeholders})",
+                reimport_topics,
+            )
+            cleared_queue = cur.rowcount or 0
+            cur = conn.execute(
+                f"DELETE FROM pending_news WHERE thread_id IN ({placeholders})",
+                reimport_topics,
+            )
+            cleared_pending = cur.rowcount or 0
+            conn.commit()
+    finally:
+        conn.close()
+    for topic_id in reimport_topics:
+        cleared_state += reset_import_state(topic_id)
     log.info(
-        "Переимпорт после вайпа: очищено topic_queue=%s, pending_news=%s, import_state=%s",
+        "Переимпорт после вайпа (анкеты/войны): очищено topic_queue=%s, pending_news=%s, import_state=%s",
         cleared_queue,
         cleared_pending,
         cleared_state,
@@ -1354,12 +1374,12 @@ async def reimport_history_after_wipe() -> dict[str, int | str]:
             "reason": "userbot not configured",
         }
 
-    # Импортируем историю для каждой темы
+    # Импортируем историю только для тем анкет и войн
     total_imported = 0
     total_duplicates = 0
     total_skipped = 0
     for topic_id, topic_name in USERBOT_TOPICS.items():
-        if not topic_id:
+        if not topic_id or int(topic_id) not in reimport_topics:
             continue
         try:
             stats = await userbot._import_topic_history(topic_id, topic_name)
@@ -1462,8 +1482,8 @@ async def admin_process_topics_callback(cb, bot: Bot) -> None:
             f"• Отклонено: {app['отклонено']}\n"
             f"• Неизвестно: {app['неизвестно']}\n"
             f"• Ошибок: {app['ошибок']}\n\n"
-            f"<b>Новостей из очереди:</b> {result['news_from_queue']}\n"
-            f"<b>Из pending_news:</b> {result['pending_news_processed']}"
+            f"<b>Обработано сообщений:</b> {result.get('processed_messages', 0)}\n"
+            f"<b>Обновлено стран:</b> {result.get('updated_countries', 0)}"
         )
         try:
             await cb.message.edit_text(text, parse_mode=ParseMode.HTML)
@@ -1472,3 +1492,315 @@ async def admin_process_topics_callback(cb, bot: Bot) -> None:
     except Exception as e:  # noqa: BLE001
         log.exception("Ошибка обработки тем через кнопку: %s", e)
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
+
+
+# ---------------------------------------------------------------------------
+# Block 5: обработка темы войн/вердов (83064) и 2-часовой обход всех тем
+# ---------------------------------------------------------------------------
+
+def _war_extract_deltas(text: str) -> dict[str, int]:
+    """Извлекает из сводки/приказа только явные числовые итоги боя/потери.
+    Без самоверда: если чисел нет — возвращает пустой dict (будет note)."""
+    import re
+
+    lower = str(text or "").lower().replace("ё", "е")
+    deltas: dict[str, int] = {}
+
+    # --- Армия (потери/пополнение) ---
+    army_patterns = (
+        r"(?:потер[а-яё]*|погиб[а-яё]*|убит[а-яё]*|лишил[а-яё]*|дезертир[а-яё]*)[^.\n]{0,40}?(\d{1,6})\s*(?:солдат|бойц[а-яё]*|военнослужащ[а-яё]*|новобранц[а-яё]*)",
+        r"(\d{1,6})\s*(?:солдат|бойц[а-яё]*|военнослужащ[а-яё]*)[^.\n]{0,30}?(?:потер|погиб|убит|дезертир)",
+        r"(?:арми[а-яё]*|войск[а-яё]*)[^.\n]{0,25}?(?:потер[а-яё]*|погиб[а-яё]*|убит[а-яё]*|сократ[а-яё]*|уменьш[а-яё]*)[^.\n]{0,15}?(\d{1,6})",
+    )
+    for pat in army_patterns:
+        m = re.search(pat, lower, re.I)
+        if m:
+            try:
+                v = abs(int(m.group(1)))
+            except (TypeError, ValueError):
+                v = 0
+            if v > 0:
+                deltas["army_infantry"] = -v
+                break
+    if "army_infantry" not in deltas:
+        m = re.search(r"арми[а-яё]*\s*[:=]?\s*([+-]\s*\d{1,6})", lower)
+        if m:
+            try:
+                v = int(m.group(1).replace(" ", ""))
+            except ValueError:
+                v = 0
+            if v:
+                deltas["army_infantry"] = v
+        else:
+            m = re.search(r"арми[а-яё]*[^.\n]{0,20}?(увелич|пополн|прибыл)[^.\n]{0,15}?(\d{1,6})", lower)
+            if m:
+                deltas["army_infantry"] = abs(int(m.group(2)))
+
+    # --- Население (потери/прирост) ---
+    pop_patterns = (
+        r"(?:потер[а-яё]*|погиб[а-яё]*|убит[а-яё]*|лишил[а-яё]*)[^.\n]{0,40}?(\d{1,6})\s*(?:жител[а-яё]*|мирн[а-яё]*|человек|населени[а-яё]*)",
+        r"(\d{1,6})\s*(?:жител[а-яё]*|мирн[а-яё]*|человек)[^.\n]{0,30}?(?:потер|погиб|убит)",
+        r"населени[а-яё]*[^.\n]{0,25}?(?:потер[а-яё]*|уменьш[а-яё]*|сократ[а-яё]*)[^.\n]{0,15}?(\d{1,6})",
+    )
+    for pat in pop_patterns:
+        m = re.search(pat, lower, re.I)
+        if m:
+            try:
+                v = abs(int(m.group(1)))
+            except (TypeError, ValueError):
+                v = 0
+            if v > 0:
+                deltas["population"] = -v
+                break
+    if "population" not in deltas:
+        m = re.search(r"населени[а-яё]*\s*[:=]?\s*([+-]\s*\d{1,6})", lower)
+        if m:
+            try:
+                v = int(m.group(1).replace(" ", ""))
+            except ValueError:
+                v = 0
+            if v:
+                deltas["population"] = v
+
+    # --- Стабильность ---
+    m = re.search(r"стабильност[а-яё]*([^.\n]{0,45})", lower)
+    if m:
+        tail = m.group(1)
+        num = re.search(r"([+-]?\s*\d{1,3})", tail)
+        if num:
+            raw_num = num.group(1).replace(" ", "")
+            try:
+                val = int(raw_num)
+            except ValueError:
+                val = 0
+            if val != 0:
+                if re.search(r"сниз|упал|уменьш|потер|обвал|минус|[-–—]", tail[: num.start() + 1]):
+                    val = -abs(val) if not raw_num.startswith("+") else val
+                elif re.search(r"вырос|увелич|повыс|плюс|\+", tail[: num.start() + 1]):
+                    val = abs(val)
+                deltas["stability"] = max(-100, min(100, val))
+
+    return deltas
+
+
+async def _apply_war_report(text: str) -> tuple[bool, str | None]:
+    """Применяет распознаваемые итоги боя/потери; иначе сохраняет note. Без самоверда."""
+    from .db import update_country_field_by_id
+
+    countries = _find_countries_in_text(text)
+    country_name = countries[0] if countries else None
+    deltas = _war_extract_deltas(text)
+    if not country_name or not deltas:
+        save_change_log(
+            country_name=country_name,
+            content=f"[war_note] {str(text)[:500]}",
+            event_type="note",
+            field="war",
+            reason="war_note",
+        )
+        return True, country_name
+
+    country = get_country_by_name(country_name)
+    if not country:
+        save_change_log(
+            country_name=country_name,
+            content=f"[war_note] Страна не найдена в БД: {str(text)[:500]}",
+            event_type="note",
+            field="war",
+            reason="war_note",
+        )
+        return True, country_name
+
+    cid = int(country["id"])
+    parts: list[str] = []
+    for field, delta in deltas.items():
+        if not delta:
+            continue
+        try:
+            cur = float(country.get(field) or 0)
+        except (TypeError, ValueError):
+            cur = 0.0
+        if field == "stability":
+            new_val: float | int = round(max(0.0, min(100.0, cur + float(delta))), 2)
+            if new_val == cur:
+                continue
+        else:
+            new_val = max(0, int(round(cur)) + int(delta))
+            if new_val == int(round(cur)):
+                continue
+            cur = int(round(cur))
+        ok, _ = update_country_field_by_id(cid, field, str(new_val), admin_id=None)
+        if ok:
+            parts.append(f"{field}: {cur} -> {new_val}")
+            save_change_log(
+                country_name=country_name,
+                content=(
+                    f"[war_result] {field}: {cur} → {new_val} "
+                    f"(reason=war_result, summary={str(text)[:250]})"
+                ),
+                event_type="war_result",
+                field=field,
+                old_value=cur,
+                new_value=new_val,
+                reason="war_result",
+            )
+    if not parts:
+        save_change_log(
+            country_name=country_name,
+            content=f"[war_note] {str(text)[:500]}",
+            event_type="note",
+            field="war",
+            reason="war_note",
+        )
+    return True, country_name
+
+
+async def process_wars_topic(bot: Bot | None = None, limit: int = 200) -> dict[str, Any]:
+    """Обрабатывает новые сообщения темы войн/вердов (83064) из pending_news.
+    Распознаваемые потери/итоги боя применяются к army/population/stability,
+    остальное пишется как note. Возвращает {processed, applied, updated_countries, errors}."""
+    from .db import get_pending_news, mark_news_processed
+
+    stats: dict[str, Any] = {
+        "processed": 0,
+        "applied": 0,
+        "updated_countries": 0,
+        "errors": 0,
+    }
+    if not TOPIC_WARS:
+        return stats
+    items = get_pending_news(limit=limit, thread_id=TOPIC_WARS)
+    if not items:
+        return stats
+    seen_keys: set[tuple] = set()
+    updated_names: set[str] = set()
+    for news in items:
+        news_id = news["id"]
+        msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
+        if news.get("message_id") is not None:
+            if msg_key in seen_keys:
+                mark_news_processed(news_id)
+                continue
+            seen_keys.add(msg_key)
+        try:
+            text = str(news.get("content") or "").strip()
+            if text:
+                _ok, cname = await _apply_war_report(text)
+                stats["applied"] += 1
+                if cname:
+                    updated_names.add(cname)
+            stats["processed"] += 1
+        except Exception as e:  # noqa: BLE001
+            stats["errors"] = int(stats.get("errors", 0)) + 1
+            log.debug("Верды: ошибка обработки id=%s: %s", news_id, e)
+        finally:
+            mark_news_processed(news_id)
+    stats["updated_countries"] = len(updated_names)
+    return stats
+
+
+async def process_news_topic_cycle(
+    bot: Bot,
+    thread_id: int | None = None,
+    batch_size: int = 15,
+    max_batches: int = 40,
+) -> dict[str, Any]:
+    """Обрабатывает новые новости (65881) пачками через process_pending_news (мультисобытия)."""
+    tid = int(thread_id or NEWS_TOPIC_ID or 65881)
+    stats: dict[str, Any] = {
+        "processed": 0,
+        "events_applied": 0,
+        "updated_countries": 0,
+        "skipped": 0,
+        "changed_country_names": [],
+    }
+    changed_names: set[str] = set()
+    for _ in range(max(1, max_batches)):
+        batch_stats: dict[str, Any] = {}
+        processed, _updated = await process_pending_news(
+            bot, batch_size=batch_size, thread_id=tid, stats=batch_stats
+        )
+        if not processed:
+            break
+        stats["processed"] += int(batch_stats.get("processed", processed) or 0)
+        stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
+        stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
+        changed_names.update(batch_stats.get("changed_country_names") or [])
+        stats["updated_countries"] = len(changed_names)
+        if processed < batch_size:
+            break
+    stats["changed_country_names"] = sorted(changed_names)
+    return stats
+
+
+async def process_all_topics_cycle(bot: Bot) -> dict[str, Any]:
+    """Единый 2-часовой обход всех тем:
+    - 65881 новости → process_pending_news (мультисобытия)
+    - 83064 верды/войны → итоги боя/потери или note (без самоверда)
+    - 65885 анкеты → process_applications (создание/обновление стран и группировок)
+    - 126109/172865 карточки — не импортируются (только публикация/редактирование)
+    Без новых сообщений — тихий пропуск; ошибки — один warning на цикл."""
+    result: dict[str, Any] = {
+        "news": {"processed": 0, "events_applied": 0, "updated_countries": 0},
+        "wars": {"processed": 0, "applied": 0, "updated_countries": 0},
+        "applications": {"processed": 0, "created_or_updated": 0, "stats": {}},
+        "errors": [],
+    }
+
+    # 1. Новости (65881)
+    try:
+        news_stats = await process_news_topic_cycle(bot)
+        result["news"] = news_stats
+        if int(news_stats.get("processed", 0) or 0) > 0:
+            log.info(
+                "Проверка тем — новости: обработано %d, применено %d",
+                int(news_stats.get("processed", 0) or 0),
+                int(news_stats.get("events_applied", 0) or 0),
+            )
+    except Exception as e:  # noqa: BLE001
+        result["errors"].append(f"новости: {e}")
+
+    # 2. Верды/войны (83064)
+    try:
+        war_stats = await process_wars_topic(bot)
+        result["wars"] = war_stats
+        if int(war_stats.get("errors", 0) or 0) > 0:
+            result["errors"].append(f"верды: ошибок {war_stats.get('errors')}")
+        if int(war_stats.get("processed", 0) or 0) > 0:
+            log.info(
+                "Проверка тем — верды: обработано %d, применено %d",
+                int(war_stats.get("processed", 0) or 0),
+                int(war_stats.get("applied", 0) or 0),
+            )
+    except Exception as e:  # noqa: BLE001
+        result["errors"].append(f"верды: {e}")
+
+    # 3. Анкеты (65885)
+    try:
+        app_stats = await process_applications(bot)
+        app_processed = sum(
+            int(app_stats.get(k, 0) or 0)
+            for k in ("принято", "отклонено", "неизвестно", "ошибок")
+        )
+        created = int(app_stats.get("принято", 0) or 0)
+        result["applications"] = {
+            "processed": app_processed,
+            "created_or_updated": created,
+            "stats": app_stats,
+        }
+        if app_processed > 0:
+            log.info(
+                "Проверка тем — анкеты: обработано %d, создано/обновлено %d",
+                app_processed,
+                created,
+            )
+    except Exception as e:  # noqa: BLE001
+        result["errors"].append(f"анкеты: {e}")
+
+    if result["errors"]:
+        log.warning(
+            "Проверка тем: ошибок %d: %s",
+            len(result["errors"]),
+            "; ".join(str(x) for x in result["errors"][:3]),
+        )
+    return result

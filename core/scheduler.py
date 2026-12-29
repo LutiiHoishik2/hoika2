@@ -153,17 +153,27 @@ class Scheduler:
             except asyncio.CancelledError:
                 break
 
+    async def _check_all_topics(self) -> dict:
+        """Block 5: каждые 2 часа проверить ВСЕ темы (новости, верды, анкеты).
+        Карточки 126109/172865 не импортируются — только публикация/редактирование."""
+        try:
+            from bot.topics import process_all_topics_cycle
+        except Exception as e:  # noqa: BLE001
+            log.warning("Проверка тем: не удалось импортировать обработчик: %s", e)
+            return {}
+        try:
+            async with self._news_lock:
+                return await process_all_topics_cycle(self.bot)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Проверка тем: ошибка цикла: %s", e)
+            return {}
+
     async def run_cycle(self) -> None:
-        """Один тик: новости (пачками) + экономика + население + стабильность для всех стран."""
+        """Один тик: проверка всех тем (новости/верды/анкеты) + экономика + население + стабильность."""
         log.info("Цикл обновления начат: %s", datetime.now(timezone.utc).isoformat())
 
-        # 1. Обрабатываем pending_news пачками по 10, чтобы не перегружать LLM
-        try:
-            processed, updated = await self._process_news_batch(_NEWS_BATCH_SIZE)
-            if processed:
-                log.info("Новостей обработано в этом цикле: %d, обновлено стран: %d", processed, updated)
-        except Exception as e:  # noqa: BLE001
-            log.exception("Ошибка обработки новостей: %s", e)
+        # 1. Проверка ВСЕХ тем: 65881 новости, 83064 верды/войны, 65885 анкеты
+        await self._check_all_topics()
 
         countries = await self.db.get_all_countries()
         updated = 0

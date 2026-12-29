@@ -77,6 +77,8 @@ _SQL = [
         army_drones INTEGER DEFAULT 0,
         army_navy INTEGER DEFAULT 0,
         settlements_json TEXT DEFAULT '[]',
+        industry_json TEXT DEFAULT '[]',
+        research_json TEXT DEFAULT '[]',
         stability REAL DEFAULT 70,
         happiness REAL DEFAULT 50,
         war_support REAL DEFAULT 50,
@@ -303,6 +305,8 @@ def init_db() -> None:
             "np_slots_used": "INTEGER DEFAULT 0",
             "res_slots_used": "INTEGER DEFAULT 0",
             "settlements_json": "TEXT DEFAULT '[]'",
+            "industry_json": "TEXT DEFAULT '[]'",
+            "research_json": "TEXT DEFAULT '[]'",
             "created_at": "TEXT",
             "updated_at": "TEXT",
         }

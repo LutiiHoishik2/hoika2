@@ -161,6 +161,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
          InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
         [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests"),
          InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
+        [InlineKeyboardButton(text="🔍 Проверить все новости", callback_data="admin:check_all_news")],
         [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history_confirm"),
          InlineKeyboardButton(text="🃏 Выложить все карточки", callback_data="admin:publish_cards")],
         [InlineKeyboardButton(text="🃏 Выложить карточки группировок", callback_data="admin:publish_faction_cards")],
@@ -393,6 +394,57 @@ async def admin_process_topics(cb: CallbackQuery) -> None:
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 
+@router.callback_query(F.data == "admin:check_all_news")
+async def admin_check_all_news(cb: CallbackQuery) -> None:
+    """Block 4: ручная проверка ВСЕХ неприменённых новостей (тема 65881)."""
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.")
+        return
+    await cb.answer("Проверяю все новости...")
+    from .news import check_all_news
+
+    bot = cb.message.bot
+    status_msg = None
+    try:
+        status_msg = await cb.message.answer("🔄 Проверка новостей: начинаю...")
+    except Exception:  # noqa: BLE001
+        status_msg = None
+
+    async def _progress(stats: dict) -> None:
+        if status_msg is None:
+            return
+        try:
+            await status_msg.edit_text(
+                f"🔄 Проверка новостей: проверено {stats.get('checked', 0)}, "
+                f"применено событий {stats.get('events_applied', 0)}..."
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        stats = await check_all_news(bot, progress_cb=_progress)
+        if not stats.get("checked"):
+            text = "✅ Все новости уже обработаны"
+        else:
+            text = (
+                "✅ <b>Проверка новостей завершена</b>\n\n"
+                f"Проверено {stats.get('checked', 0)} новостей, "
+                f"применено {stats.get('events_applied', 0)} событий, "
+                f"обновлено {stats.get('updated_countries', 0)} стран, "
+                f"пропущено {stats.get('skipped', 0)}"
+            )
+        if status_msg is not None:
+            try:
+                await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
+            except Exception:  # noqa: BLE001
+                await cb.message.answer(text, parse_mode=ParseMode.HTML)
+        else:
+            await cb.message.answer(text, parse_mode=ParseMode.HTML)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Ошибка проверки всех новостей: %s", e)
+        await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
+
+
 @router.callback_query(F.data == "admin:publish_cards")
 async def admin_publish_cards(cb: CallbackQuery) -> None:
     """Кнопка админ-панели: выложить все карточки стран в тему."""
@@ -612,8 +664,8 @@ async def admin_reimport_history_confirm(cb: CallbackQuery) -> None:
         return
     text = (
         "<b>⚠️ Переимпорт истории после вайпа</b>\n\n"
-        "Будут очищены <code>topic_queue</code>, <code>pending_news</code> и сброшен "
-        "<code>last_message_id</code> для всех тем.\n"
+        "Будут очищены <code>topic_queue</code> и <code>pending_news</code> для тем "
+        "<b>анкет (65885)</b> и <b>войн (83064)</b>, сброшен их <code>last_message_id</code>.\n"
         f"История будет импортирована заново только с даты вайпа: <b>{WIPE_DATE}</b>.\n\n"
         "Подтвердите действие:"
     )
