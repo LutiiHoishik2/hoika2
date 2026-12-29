@@ -12,6 +12,7 @@ from typing import Any
 from core.economy import (
     resolve_tax_rate,
     calculate_income_bonus,
+    calculate_stability_income_bonus,
     calculate_factory_income,
     calculate_port_income,
     calculate_daily_income,
@@ -139,6 +140,7 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
 
     tax_rate = resolve_tax_rate(country)
     bonus = calculate_income_bonus(num_schools, stability)
+    stability_bonus = calculate_stability_income_bonus(stability)
     factory_raw = calculate_factory_income(num_factories, bonus)
     stability_penalty = 25 <= stability <= 49
     factory_income = math.floor(factory_raw * 0.5) if stability_penalty else factory_raw
@@ -147,7 +149,12 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
     trade_income = num_trade_deals * 250
     base_income = 1000
     income_daily = calculate_daily_income(
-        population, tax_rate, factory_income, port_income, num_trade_deals
+        population,
+        tax_rate,
+        factory_income,
+        port_income,
+        num_trade_deals,
+        stability_bonus=stability_bonus,
     )
 
     soldiers = max(0, _int(country.get("army_infantry")))
@@ -202,7 +209,7 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
         "expenses_daily": expenses_daily,
         "net_daily": net_daily,
         "tax_rate": tax_rate,
-        "income_bonus": round(bonus, 4),
+        "income_bonus": round(bonus + stability_bonus, 4),
         "num_schools": num_schools,
         "num_factories": num_factories,
         "num_ports": num_ports,

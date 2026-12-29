@@ -46,19 +46,32 @@ def resolve_tax_rate(data: dict[str, Any]) -> float:
         return 1.0
 
 
+def _stability_float(value: Any, default: float = 70.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def calculate_income_bonus(
     num_schools: int,
     stability: float,
 ) -> float:
     """
-    B = min(0.15, 0.05 * num_schools)
-        + (0.10 if stability >= 80 else 0)
+    B (для дохода фабрик/портов) = min(0.15, 0.05 * num_schools)
         - (0.50 if 25 <= stability <= 49 else 0)
+    Бонус стабильности 80+ (+10% ко всему доходу) считается отдельно:
+    calculate_stability_income_bonus().
     """
-    school_bonus = min(0.15, 0.05 * num_schools)
-    stability_bonus = 0.10 if stability >= 80 else 0.0
-    stability_penalty = 0.50 if 25 <= stability <= 49 else 0.0
-    return school_bonus + stability_bonus - stability_penalty
+    stab = _stability_float(stability)
+    school_bonus = min(0.15, 0.05 * max(0, int(num_schools or 0)))
+    stability_penalty = 0.50 if 25 <= stab <= 49 else 0.0
+    return school_bonus - stability_penalty
+
+
+def calculate_stability_income_bonus(stability: float) -> float:
+    """Стабильность 80–100%: +10% ко всему доходу страны."""
+    return 0.10 if _stability_float(stability) >= 80 else 0.0
 
 
 def calculate_factory_income(num_factories: int, bonus: float) -> int:
@@ -88,14 +101,17 @@ def calculate_daily_income(
     factory_income: int,
     port_income: int,
     num_trade_deals: int,
+    stability_bonus: float = 0.0,
 ) -> int:
     """
-    Income = 1000 + (population * (3 + tax_rate)) + F_sum + P + (num_trade_deals * 250)
+    Income = (1000 + population * (3 + tax_rate) + F_sum + P + num_trade_deals * 250)
+             * (1 + stability_bonus)
     """
-    return math.floor(
+    total = (
         1000 + population * (3 + tax_rate) + factory_income + port_income
         + num_trade_deals * 250
     )
+    return math.floor(total * (1 + stability_bonus))
 
 
 def calculate_daily_expense(
@@ -171,9 +187,10 @@ def apply_economy_tick(
     Apply one economy tick (1 of 12 per day) to country data.
     Returns updated data dict.
     """
+    stability = data.get("stability", 70)
     bonus = calculate_income_bonus(
         data.get("num_schools", 0),
-        data.get("stability", 70),
+        stability,
     )
 
     factory_income = calculate_factory_income(
@@ -194,6 +211,7 @@ def apply_economy_tick(
         factory_income,
         port_income,
         data.get("num_trade_deals", 0),
+        stability_bonus=calculate_stability_income_bonus(stability),
     )
 
     soldiers = data.get("soldiers")
