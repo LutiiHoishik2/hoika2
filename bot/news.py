@@ -3662,6 +3662,205 @@ def _record_news_checked(message_id: int | None, thread_id: int | None) -> None:
     )
 
 
+def _has_news_log_marker(message_id: int | None) -> bool:
+    """Есть ли в changes_log хоть одна запись по данному message_id (любая отметка/событие)."""
+    if message_id is None:
+        return False
+    from .db import _connect
+
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM changes_log WHERE content LIKE ? LIMIT 1",
+            (f"%message_id={int(message_id)} %",),
+        ).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
+NEWS_DB_AUDIT_PROMPT = """Ты — аудитор проекта Warlord RP. По БД определи, была ли новость уже применена к стране (использована и введена в стату/показатели), или её ещё нужно применить.
+
+Новость:
+{text}
+
+Страна из БД: {country_name}
+
+Текущие показатели страны из БД:
+{country_stats}
+
+Последние записи changes_log по стране:
+{changes}
+{markers}
+Правила:
+- already_applied = true только если события этой новости УЖЕ отражены в БД: бюджет списан, объект есть в industry_json/settlements_json/research_json, армия/население/стабильность уже изменены, производство/мобилизация/дипломатия/назначение/закон уже есть в changes_log.
+- Не считай новость применённой только потому, что она лежит в pending_news или есть служебная отметка о проверке.
+- Если в показателях/журнале нет следов события — already_applied = false.
+- Если новость без события (фото/шаблон/приветствие) — already_applied = false (её обработает извлечение как other).
+- reason — кратко, что именно найдено или чего не хватает.
+
+Верни ТОЛЬКО JSON без markdown:
+{{"already_applied": true, "reason": "кратко"}} или {{"already_applied": false, "reason": "кратко"}}"""
+
+
+def _news_audit_context(country_name: str | None, message_id: int | None = None) -> tuple[str, str, str]:
+    """Собирает из БД показатели страны и последние changes_log для AI-сверки новости."""
+    from .db import _connect
+
+    if not country_name:
+        return "не определена", "нет данных", ""
+    country_name = _find_country_by_name_or_alias(str(country_name)) or str(country_name)
+    country = get_country_by_name(country_name) or {}
+    fields = (
+        "budget", "population", "army_infantry", "stability", "happiness",
+        "war_support", "num_factories", "num_military_factories", "num_schools",
+        "num_ports", "tech_stock",
+    )
+    stats: dict[str, Any] = {}
+    for f in fields:
+        if country:
+            stats[f] = safe_get(country, f)
+    for col in ("research_json", "industry_json", "settlements_json"):
+        raw = safe_get(country, col) if country else None
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            data = []
+        names: list[Any] = []
+        if isinstance(data, dict):
+            data = data.get("objects") or data.get("items") or []
+        if isinstance(data, list):
+            for item in data[-30:]:
+                if isinstance(item, dict):
+                    names.append({
+                        "type": item.get("type") or item.get("object"),
+                        "name": item.get("name") or item.get("object_name"),
+                        "count": item.get("count"),
+                        "status": item.get("status"),
+                        "cost": item.get("cost"),
+                    })
+                else:
+                    names.append(str(item)[:120])
+        stats[col] = names[-30:]
+    stats_text = json.dumps(stats, ensure_ascii=False)[:3500]
+
+    changes: list[str] = []
+    markers: list[str] = []
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            """SELECT content, event_type, field, reason, created_at
+               FROM changes_log WHERE country_name = ?
+               ORDER BY id DESC LIMIT 35""",
+            (country_name,),
+        ).fetchall()
+        for r in rows:
+            content = str(r["content"] or "")[:220]
+            changes.append(
+                f"{r['created_at']} [{r['event_type']}/{r['field'] or '-'}/{r['reason'] or '-'}] {content}"
+            )
+        if message_id is not None:
+            mrows = conn.execute(
+                """SELECT content FROM changes_log
+                   WHERE content LIKE ? ORDER BY id DESC LIMIT 15""",
+                (f"%message_id={int(message_id)} %",),
+            ).fetchall()
+            markers = [str(r["content"] or "")[:220] for r in mrows]
+    finally:
+        conn.close()
+    changes_text = "\n".join(changes)[-4000:] if changes else "записей нет"
+    markers_text = ""
+    if markers:
+        markers_text = "\nСлужебные отметки по этой новости:\n" + "\n".join(markers)
+    return country_name, stats_text, changes_text + markers_text
+
+
+async def verify_news_applied_with_ai(
+    text: str,
+    country_name: str | list[str] | tuple[str, ...] | None,
+    message_id: int | None = None,
+) -> dict[str, Any] | None:
+    """Block 4: AI сверяет новость с текущим состоянием БД (показатели + changes_log).
+    country_name может быть строкой или списком упомянутых стран.
+    Возвращает {'already_applied': bool, 'reason': str} или None, если все LLM недоступны."""
+    global _llm_fail_count, _llm_skip_until
+
+    if time.monotonic() < _llm_skip_until:
+        return None
+    providers: list[tuple[str, Any]] = []
+    if DEEPSEEK_API_KEY:
+        providers.append(("deepseek", _llm_complete_deepseek))
+    if GROQ_API_KEY:
+        providers.append(("groq", _llm_complete_groq))
+    if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
+        providers.append(("cloudflare", _llm_complete_cloudflare))
+    if not providers:
+        return None
+
+    names: list[str] = []
+    if isinstance(country_name, (list, tuple, set)):
+        names = [str(x) for x in country_name if str(x or "").strip()][:3]
+    elif country_name and str(country_name).strip():
+        names = [str(country_name).strip()]
+    if names:
+        ctx_parts = [_news_audit_context(n, message_id) for n in names]
+        resolved_name = ", ".join(dict.fromkeys(p[0] for p in ctx_parts))
+        stats_text = " || ".join(p[1] for p in ctx_parts)[:5000]
+        changes_text = "\n".join(dict.fromkeys(p[2] for p in ctx_parts))[-5000:]
+    else:
+        resolved_name, stats_text, changes_text = _news_audit_context(None, message_id)
+    prompt = NEWS_DB_AUDIT_PROMPT.format(
+        text=str(text or "")[:2500],
+        country_name=resolved_name,
+        country_stats=stats_text,
+        changes=changes_text,
+    )
+    messages = [
+        {"role": "system", "content": "Ты сверяешь новости Warlord RP с БД. Отвечай только JSON."},
+        {"role": "user", "content": prompt},
+    ]
+    errors: list[str] = []
+    for name, complete in providers:
+        if time.monotonic() < _provider_down_until.get(name, 0.0):
+            continue
+        try:
+            raw = (
+                await _llm_complete_with_timeout_retry(name, complete, messages, 250)
+            ).strip()
+        except (TimeoutError, asyncio.TimeoutError, aiohttp.ClientError) as e:
+            _provider_down_until[name] = time.monotonic() + _PROVIDER_RETRY_SECONDS
+            errors.append(f"{name}:{type(e).__name__}")
+            continue
+        except Exception as e:  # noqa: BLE001
+            _provider_down_until[name] = time.monotonic() + _PROVIDER_RETRY_SECONDS
+            errors.append(f"{name}:{e}")
+            continue
+        if raw.startswith("```json"):
+            raw = raw[7:]
+        if raw.startswith("```"):
+            raw = raw[3:]
+        if raw.endswith("```"):
+            raw = raw[:-3]
+        raw = raw.strip()
+        parsed = _parse_json_safe(raw)
+        _provider_down_until.pop(name, None)
+        _llm_fail_count = 0
+        _llm_skip_until = 0.0
+        if not isinstance(parsed, dict) or "already_applied" not in parsed:
+            return {"already_applied": False, "reason": "AI не распознал ответ проверки"}
+        raw_flag = parsed.get("already_applied")
+        if isinstance(raw_flag, str):
+            flag = raw_flag.strip().lower() in ("true", "1", "yes", "да", "applied", "применено")
+        else:
+            flag = bool(raw_flag)
+        return {"already_applied": flag, "reason": str(parsed.get("reason") or "")[:300]}
+
+    _llm_record_failure(", ".join(errors) or "нет провайдеров")
+    return None
+
+
 def get_news_for_full_check(thread_id: int, limit: int = 1000) -> list[dict[str, Any]]:
     """Неприменённые новости темы: processed=0 ИЛИ нет ни одной записи changes_log по message_id."""
     from .db import _connect
@@ -3935,6 +4134,31 @@ async def process_pending_news(
     return processed, updated_countries
 
 
+def _mark_news_already_applied(
+    news_id: int,
+    message_id: int | None,
+    thread_id: int | None,
+    country_name: str | None,
+    reason: str | None,
+) -> None:
+    """Новость по сверке ИИ уже отражена в БД: помечаем processed=1 и пишем маркер
+    с message_id, чтобы повторная проверка не брала её снова и не дублировала события."""
+    mark_news_processed(news_id)
+    if message_id is None:
+        return
+    marker = (
+        f"[news_checked] message_id={int(message_id)} thread_id={int(thread_id or 0)} "
+        f"already_applied=true reason={str(reason or '')[:200]}"
+    )
+    save_change_log(
+        country_name=country_name,
+        content=marker,
+        event_type="news_checked",
+        field="news",
+        reason="already_applied",
+    )
+
+
 async def check_all_news(
     bot: Bot,
     thread_id: int | None = None,
@@ -3942,15 +4166,26 @@ async def check_all_news(
     batch_size: int = 10,
     progress_cb=None,
 ) -> dict[str, Any]:
-    """Block 4: проверяет ВСЕ неприменённые новости темы (65881) и применяет мультисобытия.
-    Повторный вызов не дублирует применённые события (processed=1 + отметки в changes_log).
-    Возвращает статистику: checked, events_applied, updated_countries, skipped."""
+    """Block 4: проверяет ВСЕ неприменённые новости темы (65881).
+
+    Для КАЖДОЙ новости ИИ сверяет её с БД (показатели страны + industry/research/
+    settlements + changes_log): использована ли новость и введена ли она в стату.
+    - ИИ ответил already_applied=true → новость не применяем повторно, помечаем
+      processed=1 и пишем маркер с message_id (повторное нажатие её не возьмёт).
+    - ИИ ответил false / ИИ недоступен → применяем мультисобытия через
+      process_pending_news (дедуп message_id + индекс события).
+    Возвращает статистику: checked, total, audited, ai_verified, already_applied,
+    events_applied, updated_countries, skipped, changed_country_names."""
     from .db import _connect
     from .config import NEWS_TOPIC_ID as _DEFAULT_NEWS_TOPIC_ID
 
     tid = int(thread_id or _DEFAULT_NEWS_TOPIC_ID or 65881)
-    stats = {
+    stats: dict[str, Any] = {
         "checked": 0,
+        "total": 0,
+        "audited": 0,
+        "ai_verified": 0,
+        "already_applied": 0,
         "events_applied": 0,
         "updated_countries": 0,
         "skipped": 0,
@@ -3959,50 +4194,110 @@ async def check_all_news(
     rows = get_news_for_full_check(tid, limit=limit)
     if not rows:
         return stats
+    stats["total"] = len(rows)
 
-    ids = [int(r["id"]) for r in rows if r.get("id") is not None]
-    if not ids:
-        return stats
-    # Снимаем processed для отобранных неприменённых записей, чтобы их обработал
-    # единый конвейер process_pending_news (с дедупом message_id + индекс события).
-    conn = _connect()
-    try:
-        placeholders = ",".join("?" for _ in ids)
-        conn.execute(
-            f"UPDATE pending_news SET processed = 0 WHERE id IN ({placeholders})",
-            ids,
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    notify_step = max(1, min(5, len(rows)))
 
-    changed_names: set[str] = set()
-    total_selected = len(ids)
-    done = 0
-    while done < total_selected:
-        batch = min(max(1, batch_size), total_selected - done)
-        batch_stats: dict[str, Any] = {}
+    async def _notify() -> None:
+        if progress_cb is None:
+            return
         try:
-            processed, _updated = await process_pending_news(
-                bot, batch_size=batch, thread_id=tid, stats=batch_stats
-            )
-        except Exception as e:  # noqa: BLE001
-            log.warning("Проверка всех новостей: ошибка батча: %s", e)
-            break
-        if not processed:
-            break
-        done += processed
-        stats["checked"] += int(batch_stats.get("processed", processed) or 0)
-        stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
-        stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
-        changed_names.update(batch_stats.get("changed_country_names") or [])
-        stats["updated_countries"] = len(changed_names)
-        stats["changed_country_names"] = sorted(changed_names)
-        if progress_cb is not None:
+            await progress_cb(dict(stats))
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Этап 1: ИИ сверяет каждую новость с БД — применена ли она уже.
+    to_apply_ids: list[int] = []
+    for idx, row in enumerate(rows):
+        news_id = int(row["id"])
+        text = str(row.get("content") or "").strip()
+        message_id = row.get("message_id")
+        country_names: list[str] = []
+        if text:
             try:
-                await progress_cb(dict(stats))
+                country_names = _find_countries_in_text(text)
             except Exception:  # noqa: BLE001
-                pass
-        if processed < batch:
-            break
+                country_names = []
+        row_country = safe_get(row, "country_name")
+        if row_country and row_country not in country_names:
+            country_names.insert(0, str(row_country))
+
+        ai_result: dict[str, Any] | None = None
+        if text:
+            try:
+                ai_result = await verify_news_applied_with_ai(
+                    text, country_names or None, message_id
+                )
+            except Exception as e:  # noqa: BLE001
+                log.warning("Проверка новостей: ошибка ИИ-сверки id=%s: %s", news_id, e)
+                ai_result = None
+        stats["audited"] += 1
+        if ai_result is not None:
+            stats["ai_verified"] += 1
+
+        if ai_result and ai_result.get("already_applied"):
+            _mark_news_already_applied(
+                news_id,
+                message_id,
+                row.get("thread_id"),
+                country_names[0] if country_names else None,
+                ai_result.get("reason"),
+            )
+            stats["already_applied"] += 1
+            stats["skipped"] += 1
+            log.info(
+                "Проверка новостей: id=%s (message_id=%s) уже применена по сверке ИИ: %s",
+                news_id, message_id, str(ai_result.get("reason") or "")[:200],
+            )
+        else:
+            to_apply_ids.append(news_id)
+
+        if (idx + 1) % notify_step == 0 or idx + 1 == len(rows):
+            await _notify()
+
+    # Этап 2: применяем новости, которые ИИ признал неприменёнными.
+    if to_apply_ids:
+        conn = _connect()
+        try:
+            placeholders = ",".join("?" for _ in to_apply_ids)
+            conn.execute(
+                f"UPDATE pending_news SET processed = 0 WHERE id IN ({placeholders})",
+                to_apply_ids,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        changed_names: set[str] = set()
+        total_selected = len(to_apply_ids)
+        done = 0
+        while done < total_selected:
+            batch = min(max(1, batch_size), total_selected - done)
+            batch_stats: dict[str, Any] = {}
+            try:
+                processed, _updated = await process_pending_news(
+                    bot, batch_size=batch, thread_id=tid, stats=batch_stats
+                )
+            except Exception as e:  # noqa: BLE001
+                log.warning("Проверка всех новостей: ошибка батча: %s", e)
+                break
+            if not processed:
+                break
+            done += processed
+            stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
+            stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
+            changed_names.update(batch_stats.get("changed_country_names") or [])
+            stats["updated_countries"] = len(changed_names)
+            stats["changed_country_names"] = sorted(changed_names)
+            await _notify()
+            if processed < batch:
+                break
+
+    stats["checked"] = stats["total"]
+    log.info(
+        "Проверка всех новостей завершена: проверено %d, ИИ сверил %d, уже применено %d, "
+        "применено событий %d, обновлено стран %d, пропущено %d",
+        stats["checked"], stats["ai_verified"], stats["already_applied"],
+        stats["events_applied"], stats["updated_countries"], stats["skipped"],
+    )
     return stats

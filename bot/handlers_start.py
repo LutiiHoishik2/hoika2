@@ -400,13 +400,13 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.")
         return
-    await cb.answer("Проверяю все новости...")
+    await cb.answer("ИИ сверяет каждую новость с БД...")
     from .news import check_all_news
 
     bot = cb.message.bot
     status_msg = None
     try:
-        status_msg = await cb.message.answer("🔄 Проверка новостей: начинаю...")
+        status_msg = await cb.message.answer("🔄 Проверка новостей: ИИ сверяет каждую новость с БД...")
     except Exception:  # noqa: BLE001
         status_msg = None
 
@@ -415,7 +415,8 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
             return
         try:
             await status_msg.edit_text(
-                f"🔄 Проверка новостей: проверено {stats.get('checked', 0)}, "
+                f"🔄 Проверка новостей: ИИ сверил с БД {stats.get('audited', 0)}/{stats.get('total', 0)}, "
+                f"уже применено {stats.get('already_applied', 0)}, "
                 f"применено событий {stats.get('events_applied', 0)}..."
             )
         except Exception:  # noqa: BLE001
@@ -431,7 +432,9 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
                 f"Проверено {stats.get('checked', 0)} новостей, "
                 f"применено {stats.get('events_applied', 0)} событий, "
                 f"обновлено {stats.get('updated_countries', 0)} стран, "
-                f"пропущено {stats.get('skipped', 0)}"
+                f"пропущено {stats.get('skipped', 0)}\n"
+                f"ИИ сверил с БД: {stats.get('ai_verified', 0)}; "
+                f"уже были применены: {stats.get('already_applied', 0)}"
             )
         if status_msg is not None:
             try:
