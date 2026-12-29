@@ -3,7 +3,14 @@
 """
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from core.population import (
+    calculate_capacity_from_settlements,
+    parse_settlements,
+    start_settlements_json,
+)
 
 
 def _connect():
@@ -153,27 +160,28 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         except (TypeError, ValueError):
             army_value = 50
         army_value = max(0, min(army_value, 50, max(0, pop_value - 1)))
-        try:
-            cap_value = int(data.get("population_capacity", 0) or 0)
-        except (TypeError, ValueError):
-            cap_value = 0
-        if cap_value <= 0:
-            cap_value = max(300, pop_value * 3)
+        settlements_items = parse_settlements(data.get("settlements_json"))
+        if not settlements_items:
+            settlements_value = start_settlements_json()
+        else:
+            settlements_value = json.dumps(settlements_items, ensure_ascii=False)
+        cap_value = calculate_capacity_from_settlements(settlements_value)
 
         now = _now_iso()
         conn.execute(
             """INSERT INTO countries (
-                name, status, population, population_capacity, budget,
+                name, status, population, population_capacity, settlements_json, budget,
                 income_daily, expenses_daily, army_infantry, army_light_vehicles,
                 army_heavy_wheeled, army_artillery, army_drones, army_navy,
                 stability, happiness, war_support, tax_level, ruler, party,
                 ideology, color, ruler_user_id, flag_file_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 data["name"],
                 data.get("status", "active"),
                 pop_value,
                 cap_value,
+                settlements_value,
                 data.get("budget", 100000),
                 data.get("income_daily", 0),
                 data.get("expenses_daily", 0),

@@ -6,11 +6,94 @@ Strictly follows the approved formulas. No approximations.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from typing import Any
 
 from .military import clamp_army, mobilization_limit_percent
+
+
+SETTLEMENT_CAPACITY: dict[str, int] = {
+    "столица": 200,
+    "город": 120,
+    "пгт": 90,
+    "посёлок": 70,
+    "село": 50,
+    "деревня": 30,
+}
+START_SETTLEMENTS: list[dict[str, str]] = [
+    {"type": "столица", "name": "Столица"},
+    {"type": "пгт", "name": "ПГТ 1"},
+    {"type": "пгт", "name": "ПГТ 2"},
+]
+START_CAPACITY: int = 380
+
+
+def parse_settlements(value: Any) -> list[Any]:
+    """Нормализовать settlements_json (строка/список/объект) в список НП."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return []
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+    if isinstance(value, dict):
+        for key in ("objects", "settlements", "items"):
+            if isinstance(value.get(key), list):
+                return list(value[key])
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return []
+
+
+def _settlement_kind(value: Any) -> str:
+    if isinstance(value, dict):
+        sources = [
+            str(value.get("type") or value.get("kind") or "").strip().lower(),
+            str(value.get("name") or "").strip().lower(),
+        ]
+    else:
+        sources = [str(value or "").strip().lower()]
+    for raw in sources:
+        if not raw:
+            continue
+        if "столиц" in raw or raw in ("capital", "столица"):
+            return "столица"
+        if "пгт" in raw or ("посёл" in raw and "городск" in raw) or ("посел" in raw and "городск" in raw):
+            return "пгт"
+        if "деревн" in raw or raw in ("derevnya", "derevnia"):
+            return "деревня"
+        if "посёл" in raw or "посел" in raw or raw in ("poselok", "settlement"):
+            return "посёлок"
+        if "село" in raw or raw in ("selo", "village"):
+            return "село"
+        if "город" in raw or raw in ("city", "town", "мегаполис"):
+            return "город"
+    return ""
+
+
+def settlement_capacity(value: Any) -> int:
+    """Вместимость одного НП по правилам; неизвестный НП считаем посёлком (70)."""
+    kind = _settlement_kind(value)
+    return SETTLEMENT_CAPACITY.get(kind, SETTLEMENT_CAPACITY["посёлок"])
+
+
+def calculate_capacity_from_settlements(value: Any) -> int:
+    """Сумма вместимости НП; если НП нет — стартовый набор (столица + 2 ПГТ = 380)."""
+    items = parse_settlements(value)
+    if not items:
+        return START_CAPACITY
+    return sum(settlement_capacity(item) for item in items)
+
+
+def start_settlements_json() -> str:
+    return json.dumps(START_SETTLEMENTS, ensure_ascii=False)
 
 
 def calculate_delta_pop(

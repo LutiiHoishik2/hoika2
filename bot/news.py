@@ -817,7 +817,7 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 6. faction_action — патруль, операция, рейд, заявление или иное действие группировки/отряда/бойцов. Поля: faction_name (если есть), country_name (если есть), summary.
 7. faction_production — производство/выпуск техники или оружия группировкой. Поля: faction_name, count (число единиц, если есть), summary.
 8. faction_budget — доход, расход, контракт, сделка или бюджетное событие группировки. Поля: faction_name, amount (сумма), direction (income/expense), summary.
-9. build — строительство объекта страной: hospital (больница), school (школа/детсад), factory (фабрика/завод), military_factory (военный завод), port (порт), stadium (стадион/спорткомплекс), other (иной объект, например круговая оборона). Поля: object, object_name, cost (сумма если указана, иначе null), country_name, summary.
+9. build — строительство объекта страной: hospital (больница), school (школа/детсад), factory (фабрика/завод), military_factory (военный завод), port (порт), stadium (стадион/спорткомплекс), pgt (ПГТ), city (город), poselok (посёлок), selo (село), derevnya (деревня), other (иной объект, например круговая оборона). Поля: object, object_name, cost (сумма если указана, иначе null), country_name, summary.
 10. note — осмысленное действие/событие без чисел, не подходящее под типы выше. Поля: country_name (если есть), summary.
 11. other — ТОЛЬКО пост без события: фото, картинка, форма/шаблон, анкета, приветствие, оффтоп, пустой пост.
 
@@ -825,7 +825,7 @@ NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP.
 - НИКОГДА не используй other для новостей о дипломатии, союзах, договорах, торговле, валютном обмене, производстве/вооружении, строительстве, патрулях/наборах/операциях/бюджете группировок или иных осмысленных действиях — используй diplomacy/trade/production/build/faction_action/faction_recruit/faction_production/faction_budget/note.
 - Если в тексте есть название страны и изменение цифр (население, бюджет, армия, стабильность и т.п.) — это country_event. Исключение: строительство объекта страной с суммой или без — всегда build, а не country_event/production/note.
 - Если в тексте есть набор в группу/фракцию с числом — faction_recruit.
-- Если страна строит объект (больница, школа, завод, порт, стадион, оборона и т.п.) — build; cost указывай только если сумма явно есть в тексте.
+- Если страна строит объект (больница, школа, завод, порт, стадион, оборона, ПГТ, город, посёлок, село, деревня и т.п.) — build; cost указывай только если сумма явно есть в тексте.
 - Названия стран могут быть сокращениями (ПАО, РК, Рейх, СФ, Шуань) — возвращай их как в тексте.
 - Если событие осмысленное, но чисел нет и тип не ясен — note, а не other.
 - other — только для постов без события (фото, форма, шаблон, приветствие, оффтоп).
@@ -1399,6 +1399,25 @@ BUILD_PRICES: dict[str, int] = {
     "hospital": 5000,
     "school": 5000,
     "kindergarten": 5000,
+    "derevnya": 5000,
+    "selo": 10000,
+    "poselok": 15000,
+    "pgt": 20000,
+    "city": 24500,
+}
+SETTLEMENT_BUILD_CAPACITY: dict[str, int] = {
+    "derevnya": 30,
+    "selo": 50,
+    "poselok": 70,
+    "pgt": 90,
+    "city": 120,
+}
+SETTLEMENT_BUILD_TYPES: dict[str, str] = {
+    "derevnya": "деревня",
+    "selo": "село",
+    "poselok": "посёлок",
+    "pgt": "пгт",
+    "city": "город",
 }
 _BUILD_ESTIMATE_MIN_COST = 3000
 _BUILD_ESTIMATE_MAX_COST = 50000
@@ -1473,9 +1492,37 @@ def _extract_build_cost(text: str) -> int | None:
     return None
 
 
+_SETTLEMENT_BUILD_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("pgt", r"\bпгт\b|пос[её]л[а-яё]*\s+городск[а-яё]*\s+тип[а-яё]*"),
+    ("city", r"\bгород(?:а|у|ом|е|ов|ам|ами|ах)?\b"),
+    ("poselok", r"пос[её]л(?:ок|ка|ки|ке|ком|ков)\b"),
+    ("selo", r"\bс[её]л(?:о|а|е|ом|ах)\b"),
+    ("derevnya", r"деревн[а-яё]*"),
+)
+_SETTLEMENT_BUILD_VERBS_RE = re.compile(
+    r"(?:постро[а-яё]*|строит[а-яё]*|возвед[а-яё]*|сооруж[а-яё]*|основа[а-яё]*|"
+    r"образован[а-яё]*|расшир[а-яё]*|открыт[а-яё]*)"
+)
+
+
+def _detect_settlement_build(text: str) -> str | None:
+    """НП в новости о строительстве (строительный глагол рядом с названием НП)."""
+    lower = (text or "").lower()
+    for obj, pat in _SETTLEMENT_BUILD_PATTERNS:
+        m = re.search(pat, lower)
+        if not m:
+            continue
+        window = lower[max(0, m.start() - 60): m.end() + 60]
+        if _SETTLEMENT_BUILD_VERBS_RE.search(window):
+            return obj
+    return None
+
+
 def _detect_build_object(text: str) -> str | None:
     objects = _detect_build_objects(text)
-    return objects[0] if objects else None
+    if objects:
+        return objects[0]
+    return _detect_settlement_build(text)
 
 
 def _detect_build_objects(text: str) -> list[str]:
@@ -2177,6 +2224,12 @@ _BUILD_OBJECT_ALIASES: dict[str, str] = {
     "спорткомплекс": "stadium",
     "спортивный комплекс": "stadium",
     "круговая оборона": "other",
+    "деревня": "derevnya",
+    "село": "selo",
+    "посёлок": "poselok",
+    "поселок": "poselok",
+    "пгт": "pgt",
+    "город": "city",
 }
 
 
@@ -2230,6 +2283,17 @@ def _append_country_json_object(cid: int, column: str, item: dict[str, Any]) -> 
             data = _json.loads(raw) if raw else []
         except (TypeError, ValueError):
             data = []
+        if column == "settlements_json":
+            from core.population import START_SETTLEMENTS
+            start_items = [dict(s) for s in START_SETTLEMENTS]
+            if isinstance(data, dict):
+                if not isinstance(data.get("objects"), list) or not data.get("objects"):
+                    data["objects"] = start_items
+            elif isinstance(data, list):
+                if not data:
+                    data.extend(start_items)
+            else:
+                data = start_items
         if isinstance(data, dict):
             data.setdefault("objects", [])
             if isinstance(data["objects"], list):
@@ -2434,6 +2498,29 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
                 reason="build",
             )
 
+    # НП: вместимость растёт только при постройке НП (+90 ПГТ, +120 город, +70 посёлок, +50 село, +30 деревня)
+    if obj in SETTLEMENT_BUILD_CAPACITY:
+        cap_delta = SETTLEMENT_BUILD_CAPACITY[obj]
+        try:
+            from bot.growth import calculate_capacity as _calc_capacity
+            old_capacity = int(_calc_capacity(country) or 0)
+        except Exception:  # noqa: BLE001
+            old_capacity = int(float(country.get("population_capacity") or 0) or 0) or 380
+        new_capacity = old_capacity + cap_delta
+        if await _apply_country_field_direct(cid, "population_capacity", new_capacity, allow=("population_capacity",)):
+            save_change_log(
+                country_name=country_name,
+                content=(
+                    f"population_capacity: {old_capacity} → {new_capacity} "
+                    f"(+{cap_delta}, object={obj}, object_name={obj_name}, reason=build_settlement)"
+                ),
+                event_type="build",
+                field="population_capacity",
+                old_value=old_capacity,
+                new_value=new_capacity,
+                reason="build_settlement",
+            )
+
     # +5% стабильности (или оценка ИИ) для больницы/школы/детсада/стадиона/иного объекта
     if bonus_int > 0 and obj in ("hospital", "school", "kindergarten", "stadium", "other"):
         obj_key = obj if obj != "other" else (obj_name or "other")
@@ -2470,7 +2557,7 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
     # --- industry_json / settlements_json (если колонки есть в БД) ---
     json_column = "industry_json" if obj in ("factory", "military_factory", "port") else "settlements_json"
     item_record = {
-        "type": obj,
+        "type": SETTLEMENT_BUILD_TYPES.get(obj, obj),
         "name": obj_name,
         "cost": cost_int,
         "stability_bonus": bonus_int,

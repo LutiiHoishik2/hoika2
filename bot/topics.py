@@ -912,16 +912,15 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             new_soldiers = max(0, min(int(new_soldiers), 50, max(0, int(new_population) - 1)))
             new_budget = budget if budget is not None else 100000
             new_stability = stability if stability is not None else 70
-            try:
-                start_capacity = max(300, int(new_population) * 3)
-            except (TypeError, ValueError):
-                start_capacity = 300
+            from core.population import START_CAPACITY, start_settlements_json
+            start_capacity = START_CAPACITY
+            start_settlements = start_settlements_json()
             now_iso = _now_iso()
             conn.execute(
                 """INSERT INTO countries
-                   (name, status, ruler, party, color, flag_file_id, ideology, population, population_capacity, army_infantry, budget, stability, created_at, updated_at)
-                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (country_name, ruler, government_type, color, flag_file_id, ideology, new_population, start_capacity, new_soldiers, new_budget, new_stability, now_iso, now_iso),
+                   (name, status, ruler, party, color, flag_file_id, ideology, population, population_capacity, settlements_json, army_infantry, budget, stability, created_at, updated_at)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, government_type, color, flag_file_id, ideology, new_population, start_capacity, start_settlements, new_soldiers, new_budget, new_stability, now_iso, now_iso),
             )
             conn.commit()
 

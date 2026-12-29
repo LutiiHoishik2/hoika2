@@ -35,9 +35,13 @@ def volunteer_growth(
     support_gov: float | int,
     budget: float | int,
     negative_budget_days: int,
-) -> int:
-    """Суточный прирост добровольцев: 0..+5, отрицательное значение — процент
-    дезертирства за сутки (-5 при стабильности <25, -20 при минусе бюджета >=3 дней)."""
+) -> float:
+    """Суточная ставка добровольцев (дробная, 0..+1) или отрицательный процент
+    дезертирства за сутки (-5 при стабильности <25, -20 при минусе бюджета >=3 дней).
+
+    Рост намеренно редкий: планировщик копит дробную ставку в army_accumulator
+    (по /12 за тик) и переводит в солдат только целые единицы.
+    """
     stab = float(stability if stability is not None else 0)
     happy = float(happiness if happiness is not None else 0)
     war = float(war_support if war_support is not None else 0)
@@ -48,30 +52,30 @@ def volunteer_growth(
     if budget_val < 0 and neg_days <= 0:
         neg_days = 1
     if neg_days >= 3:
-        return -20
+        return -20.0
     if stab < 25:
-        return -5
+        return -5.0
+
+    # Отрицательный бюджет: добровольцев нет
+    if budget_val < 0 or neg_days >= 1:
+        return 0.0
+    # Низкая поддержка войны/правительства: добровольцев нет
+    if war < 20 or gov < 20:
+        return 0.0
 
     if stab >= 80:
-        growth = 5 if happy >= 70 else 3
+        if happy >= 70:
+            if war >= 80 and gov >= 80:
+                rate = 1.0   # верхняя граница: не больше +1/сутки
+            else:
+                rate = 0.5   # +1 раз в 2 суток
+        else:
+            rate = 0.25      # +1 раз в 4 суток
     elif stab >= 60:
-        growth = 3
-    elif stab >= 40:
-        growth = 1
+        rate = 0.25          # +1 раз в 3–5 суток (в среднем раз в 4 суток)
     else:
-        growth = 0
-
-    # Поддержка войны/правительства: <20 — прироста нет; при >=80/80 верхняя граница +5
-    if war < 20 or gov < 20:
-        growth = 0
-    elif war >= 80 and gov >= 80:
-        growth = min(5, growth)
-
-    # Отрицательный бюджет: -1..-2 к приросту (до 0)
-    if growth > 0 and (budget_val < 0 or neg_days >= 1):
-        penalty = 1 if neg_days <= 1 else 2
-        growth = max(0, growth - penalty)
-    return max(-20, min(5, int(growth)))
+        rate = 0.0           # стабильность 25–59: прироста нет
+    return max(0.0, min(1.0, rate))
 
 
 def mark_army_reduction(data: dict[str, Any], reason: str) -> None:

@@ -66,11 +66,13 @@ def _infra_capacity(country: dict[str, Any]) -> int:
 
 def calculate_capacity(country: dict[str, Any]) -> int:
     """
-    population_capacity = max(300, population * 3 + сумма_вместимости_НП + бонусы_зданий).
+    population_capacity = сумма вместимости только НП (без зависимости от населения).
+    Столица 200, город 120, ПГТ 90, посёлок 70, село 50, деревня 30.
+    Если settlements_json пуст — стартовый набор: столица + 2 ПГТ = 380.
     """
-    pop = int(safe_get(country, "population") or 0)
-    base = max(300, pop * 3 + _infra_capacity(country))
-    return base
+    from core.population import calculate_capacity_from_settlements
+
+    return calculate_capacity_from_settlements(safe_get(country, "settlements_json"))
 
 
 def calculate_growth(country: dict[str, Any]) -> int:

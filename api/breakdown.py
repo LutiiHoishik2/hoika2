@@ -18,10 +18,10 @@ from core.economy import (
     calculate_daily_income,
     calculate_daily_expense,
 )
+from core.military import volunteer_growth
 from core.population import calculate_delta_pop, population_growth_components
 
 TICKS_PER_DAY = 12
-VOLUNTEERS_PER_DAY = 5
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -86,7 +86,7 @@ def _population_breakdown(country: dict[str, Any]) -> dict[str, Any]:
             from bot.growth import calculate_capacity
             capacity = int(calculate_capacity(country) or 0)
         except Exception:  # noqa: BLE001
-            capacity = max(300, population * 3)
+            capacity = 380
     status = str(country.get("status") or "active").strip().lower()
     components = population_growth_components(country)
     act = int(components.get("act", 0))
@@ -248,10 +248,30 @@ def _army_breakdown(country: dict[str, Any], war_support: float, support_gov: fl
     else:
         clamp_reason = _last_army_clamp_reason(str(country.get("name") or ""))
 
+    stability = _float(country.get("stability"), 70.0)
+    happiness = _float(country.get("happiness"), support_gov)
+    budget = _float(country.get("budget"), 0.0)
+    neg_days = _int(country.get("negative_budget_days"))
+    volunteer_rate = volunteer_growth(
+        stability, happiness, war_support, support_gov, budget, neg_days
+    )
+    army_cap = int(population * 0.40) if population > 0 else 0
+    over_cap = population > 0 and army > army_cap
+    if over_cap and volunteer_rate >= 0:
+        volunteer_rate = -1.0
+    volunteers_per_day = round(max(0.0, volunteer_rate), 2)
+
+    if volunteer_rate < 0:
+        volunteer_note = f"Дезертирство: {abs(volunteer_rate):.0f}%/сутки."
+    else:
+        volunteer_note = (
+            f"Добровольцы: {volunteer_rate:.2f}/сутки (накопитель {volunteer_rate:.2f}/12 за тик); "
+            f"лимит доли армии 40% населения (сейчас {army}/{population or 0}, максимум {army_cap})."
+        )
     note = (
         f"Лимит мобилизации: {limit_percent:.0f}% (ПВ {war_support:.0f}%, ПП {support_gov:.0f}%; "
-        "пороги 80/60/40/20%). Добровольцы: +5/сутки (аккумулятор 5/12 за тик), "
-        f"пока есть свободное население (сейчас свободно {free_pop})."
+        f"пороги 80/60/40/20%). {volunteer_note} "
+        f"Свободно населения: {free_pop}."
     )
     if clamp_active:
         note += " Сейчас действует ограничение армии по населению (population − 1)."
@@ -262,7 +282,9 @@ def _army_breakdown(country: dict[str, Any], war_support: float, support_gov: fl
         "max_by_population": max_by_pop,
         "free_population": free_pop,
         "mobilization_limit_percent": limit_percent,
-        "volunteers_per_day": VOLUNTEERS_PER_DAY,
+        "volunteers_per_day": volunteers_per_day,
+        "army_share_percent": round(100.0 * army / population, 1) if population > 0 else 0.0,
+        "army_cap_40_percent": army_cap,
         "army_accumulator": round(_float(country.get("army_accumulator")), 4),
         "clamped": clamp_active,
         "clamp_reason": clamp_reason,

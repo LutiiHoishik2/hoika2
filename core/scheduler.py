@@ -213,12 +213,9 @@ class Scheduler:
             #    Delta_Pop = clamp(Act+LS+Mood+Ev, -10..+10), 12 тиков в сутки,
             #    накопитель pop_accumulator += Delta_Pop / 12
             population_before = max(0, int(data.get("population", 0) or 0))
+            # Вместимость зависит ТОЛЬКО от построенных НП (не от населения).
+            # Если settlements_json пуст — calculate_capacity считает по стартовому набору (380).
             cap_total = calculate_growth_capacity(data)
-            if population_before >= cap_total:
-                # Пересчёт вместимости: max(300, population*3 + НП + больницы/школы)
-                cap_total = calculate_growth_capacity(
-                    {**data, "population": population_before}
-                )
             data["population_capacity"] = cap_total
             components = population_growth_components(data)
             data = apply_population_tick(
@@ -255,8 +252,9 @@ class Scheduler:
                 data["negative_budget_days"] = 0
             neg_days = int(data.get("negative_budget_days", 0) or 0)
 
-            # 5. Динамический прирост армии (0..+5/сутки) и дезертирство (%), 12 тиков в сутках.
-            # Добровольцы переходят из населения в солдат; дезертиры возвращаются в население.
+            # 5. Редкий прирост добровольцев (дробная ставка 0..+1/сутки) и дезертирство (%),
+            #    12 тиков в сутках. Добровольцы переходят из населения в солдат;
+            #    дезертиры возвращаются в население.
             pop = max(0, int(data.get("population", 0) or 0))
             army = max(0, int(data.get("army_infantry", 0) or 0))
             old_army_before_transfer = army
@@ -272,16 +270,31 @@ class Scheduler:
                 budget_now,
                 neg_days,
             )
+            # Лимит доли армии: не выше 40% населения. При превышении добровольцев нет,
+            # включается лёгкое дезертирство 1%/сутки; сильное дезертирство (стабильность/бюджет)
+            # не ослабляем.
+            max_army_by_pop = int(pop * 0.40) if pop > 0 else 0
+            if growth >= 0 and pop > 0 and army > max_army_by_pop:
+                growth = -1.0
+            elif growth > 0 and pop > 0 and army >= max_army_by_pop:
+                growth = 0.0
             army_acc = float(data.get("army_accumulator", 0.0) or 0.0)
             if growth > 0:
                 if army_acc < 0:
                     army_acc = 0.0
                 army_acc += float(growth) / 12.0
-                recruits = int(army_acc)
+                # Точность накопителя: 0.5/12 * 24 может быть чуть меньше 1.0
+                recruits = int(army_acc + 1e-9)
                 if recruits > 0:
-                    recruits = min(recruits, max(0, pop - army - 1))
+                    recruits = min(
+                        recruits,
+                        max(0, max_army_by_pop - army),
+                        max(0, pop - army - 1),
+                    )
                     if recruits > 0:
                         army_acc -= recruits
+                        if army_acc < 1e-9:
+                            army_acc = 0.0
                         pop -= recruits
                         army += recruits
                         transfer_count = recruits
@@ -293,10 +306,13 @@ class Scheduler:
                 if army > 0:
                     pct = min(100.0, float(abs(growth)))
                     # Отрицательный аккумулятор копит долю суток; раз в 12 тиков —
-                    # дезертирство floor(soldiers * pct%) за сутки.
+                    # дезертирство floor(soldiers * pct%) за сутки (минимум 1 при pct > 0).
                     army_acc -= 1.0 / 12.0
                     if army_acc <= -0.999:
-                        deserters = min(army, int(army * (pct / 100.0)))
+                        deserters = min(
+                            army,
+                            max(1, int(army * (pct / 100.0))) if pct > 0 else 0,
+                        )
                         army_acc += 1.0
                         if deserters > 0:
                             army -= deserters

@@ -159,7 +159,13 @@ def build_country_card(
 
     cap = int(safe_get(country, "population_capacity") or 0)
     if cap <= 0:
-        cap = max(300, pop * 3)
+        try:
+            from .growth import calculate_capacity
+            cap = int(calculate_capacity(country) or 0)
+        except Exception:  # noqa: BLE001
+            cap = 0
+        if cap <= 0:
+            cap = 380
 
     budget = float(safe_get(country, "budget") or 0)
     budget_prev = float(safe_get(prev, "budget") or 0) if prev else None
@@ -217,6 +223,14 @@ def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | Non
 
     pop = int(safe_get(country, "population") or 0)
     cap = int(safe_get(country, "population_capacity") or 0)
+    if cap <= 0:
+        try:
+            from .growth import calculate_capacity
+            cap = int(calculate_capacity(country) or 0)
+        except Exception:  # noqa: BLE001
+            cap = 0
+        if cap <= 0:
+            cap = 380
     budget = float(safe_get(country, "budget") or 0)
     income = float(safe_get(country, "income_daily") or 0)
     expenses = float(safe_get(country, "expenses_daily") or 0)
