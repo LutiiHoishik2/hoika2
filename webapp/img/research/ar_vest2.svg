@@ -10,6 +10,6 @@
   <circle cx="520" cy="80" r="120" fill="#ffffff" opacity="0.08"/>
   <circle cx="120" cy="300" r="150" fill="#ffffff" opacity="0.06"/>
   <text x="320" y="160" text-anchor="middle" font-size="88">🛡</text>
-  <text x="320" y="235" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#f8fafc">Бронежилеты 2 класса</text>
+  <text x="320" y="235" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#f8fafc">Лёгкие бронежилеты</text>
   <text x="320" y="275" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#e2e8f0" opacity="0.75">Броня и снаряжение · Warlord RP</text>
 </svg>

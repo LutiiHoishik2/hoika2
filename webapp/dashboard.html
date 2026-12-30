@@ -1333,7 +1333,7 @@
             document.getElementById('d-army').textContent=(f.strength||0).toLocaleString();
             clearDeltas();
             clearArmy();
-            renderSummary(f.description || '—');
+            renderSummary(f.summary || f.description || '—');
             document.getElementById('d-army-infantry').textContent=(f.strength||0).toLocaleString();
             document.getElementById('d-updated').textContent=tr("updated_template",{v:new Date().toLocaleTimeString(UI&&UI.getLang()==='en'?'en-US':'ru-RU')});
             updateAdminCountryButton(null);
@@ -1770,7 +1770,7 @@
             var branches=(data && data.branches) || [];
             wrap.innerHTML=branches.map(function(b){
                 var active=b.id===RESEARCH.branch;
-                return '<button type="button" class="research-branch-btn'+(active?' active':'')+'" role="tab" aria-selected="'+(active?'true':'false')+'" data-branch="'+esc(b.id)+'" onclick="selectResearchBranch(this.dataset.branch)">'+esc((b.icon||'')+' '+(b.name||b.id))+'<span class="research-branch-count">'+esc(String(b.completed_count||0))+'/'+esc(String(b.total||0))+'</span></button>';
+                return '<button type="button" class="research-branch-btn'+(active?' active':'')+(b.secret?' research-branch-secret':'')+'" role="tab" aria-selected="'+(active?'true':'false')+'" data-branch="'+esc(b.id)+'" onclick="selectResearchBranch(this.dataset.branch)"'+(b.secret?' style="border-color:#7f1d1d;"':'')+'>'+esc((b.secret?'🔒 ':'')+(b.icon||'')+' '+(b.name||b.id))+'<span class="research-branch-count">'+esc(String(b.completed_count||0))+'/'+esc(String(b.total||0))+'</span></button>';
             }).join('');
         }
         function renderResearchNodes(){
@@ -1788,7 +1788,7 @@
                 html+='<button type="button" class="research-node-card" data-tech="'+esc(n.id)+'" onclick="openResearchModal(this.dataset.tech)">'+
                     '<div class="research-node-media">'+researchImage(n,'research-node-img','')+'</div>'+
                     '<div class="research-node-body">'+
-                        '<div class="research-node-top"><span class="research-node-name">'+esc(n.name||'')+'</span><span class="research-status-badge research-status-'+esc(n.status||'locked')+'">'+esc(n.status_label||n.status||'')+'</span></div>'+
+                        '<div class="research-node-top"><span class="research-node-name">'+esc(n.name||'')+'</span>'+(n.secret?'<span class="research-status-badge" style="background:#7f1d1d;color:#fecaca;">Секретно</span>':'')+'<span class="research-status-badge research-status-'+esc(n.status||'locked')+'">'+esc(n.status_label||n.status||'')+'</span></div>'+
                         '<div class="research-node-desc">'+esc(n.description||'')+'</div>'+
                         (n.status==='in_progress'?'<div class="research-node-progress"><div class="research-progress-fill" style="width:'+pct+'%"></div></div>':'')+
                         '<div class="research-node-foot"><span>'+esc(String(n.hours||0))+' ч</span><span>'+esc(fmtNum(n.cost||0))+' ₽</span></div>'+
@@ -1839,9 +1839,10 @@
             if(!found) return;
             RESEARCH.modalTechId=techId;
             var n=found.node;
-            document.getElementById('rm-title').textContent=n.name||'Исследование';
+            document.getElementById('rm-title').textContent=(n.name||'Исследование')+(n.secret?' 🔒 Секретно':'');
             var html='<div class="research-modal-media">'+researchImage(n,'research-modal-photo','research-modal-placeholder')+'</div>';
             html+='<div class="research-modal-desc">'+esc(n.description||'')+'</div>';
+            if(n.secret){ html+='<div class="research-lock-reason" style="border-color:#7f1d1d;background:rgba(127,29,29,.18);color:#fecaca;">🔒 Секретное исследование — не публикуется и доступно только администрации.</div>'; }
             if(n.status==='in_progress' && n.active){
                 var pct=researchProgressPercent(n.active);
                 html+='<div class="research-modal-section"><h4>Прогресс</h4><div class="research-progress-track"><div class="research-progress-fill" style="width:'+pct+'%"></div></div><div class="research-progress-meta">'+esc(String(Math.round(pct)))+'% · осталось '+esc(formatRemaining(n.active.remaining_seconds))+' · до '+esc(formatDateTime(n.active.ends_at))+'</div></div>';
