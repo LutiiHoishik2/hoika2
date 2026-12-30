@@ -1571,12 +1571,14 @@
                     [tr("budget_ports"), fmtNum(inc.ports)+' ₽'],
                     [tr("budget_trade"), fmtNum(inc.trade)+' ₽']
                 ], tr("total_income",{v:fmtNum(m.income_daily)}));
-                html+=breakdownSection(tr("budget_expenses"),[
+                var expRows = [
                     [tr("exp_soldiers"), fmtNum(exp.soldiers)+' ₽'],
                     [tr("exp_light"), fmtNum(exp.light_tech)+' ₽'],
                     [tr("exp_heavy"), fmtNum(exp.heavy_tech)+' ₽'],
                     [tr("exp_rockets"), fmtNum(exp.rockets)+' ₽']
-                ], tr("total_expenses",{v:fmtNum(m.expenses_daily)}));
+                ];
+                if(exp.military_factories!==undefined){ expRows.push([tr("exp_military_factories"), fmtNum(exp.military_factories)+' ₽']); }
+                html+=breakdownSection(tr("budget_expenses"), expRows, tr("total_expenses",{v:fmtNum(m.expenses_daily)}));
                 html+='<div class="breakdown-total">'+esc(tr("net_total",{v:fmtSigned(m.net_daily)}))+'</div>';
                 html+=breakdownNote(m.note||m.why);
             } else if(metric==='army'){
@@ -1737,7 +1739,7 @@
         }
         function researchImage(node, imgClass, phClass){
             var cls='research-node-placeholder'+(phClass?' '+phClass:'');
-            var ph='<div class="'+cls+'" style="display:'+(node.image?'none':'flex')+'"><span class="research-ph-icon">'+esc(node.icon||'🔬')+'</span><span class="research-ph-name">'+esc(node.name||'')+'</span></div>';
+            var ph='<div class="'+cls+'" style="display:'+(node.image?'none':'flex')+'"><span class="research-ph-name">'+esc(node.name||'')+'</span></div>';
             if(!node.image) return ph;
             return '<img class="'+imgClass+'" src="'+esc(node.image)+'" alt="'+esc(node.name||'')+'" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';">'+ph;
         }
@@ -1773,6 +1775,68 @@
                 return '<button type="button" class="research-branch-btn'+(active?' active':'')+(b.secret?' research-branch-secret':'')+'" role="tab" aria-selected="'+(active?'true':'false')+'" data-branch="'+esc(b.id)+'" onclick="selectResearchBranch(this.dataset.branch)"'+(b.secret?' style="border-color:#7f1d1d;"':'')+'>'+esc((b.secret?'🔒 ':'')+(b.icon||'')+' '+(b.name||b.id))+'<span class="research-branch-count">'+esc(String(b.completed_count||0))+'/'+esc(String(b.total||0))+'</span></button>';
             }).join('');
         }
+        function renderRocketsSection(){
+            var data=RESEARCH.data||{};
+            var rockets=(data && data.rockets) || [];
+            var html='<div class="research-rocket-tools"><button type="button" class="research-action-btn primary" onclick="createNamedRocket()">Создать ракету</button>';
+            if(!rockets.length){ html+='<div class="research-node-desc">Именные ракеты нет</div>'; return html+'</div>'; }
+            html+='<div class="research-rocket-list">';
+            rockets.forEach(function(r){
+                var rangeTxt=(r.range===null||r.range===undefined)?'вся карта':(r.range+' кв');
+                var warheadTxt=(r.warhead===null||r.warhead===undefined)?'—':(r.warhead+' кг');
+                html+='<div class="research-active-item" data-tech="'+esc(r.id)+'">'+
+                    '<span class="research-active-name">'+esc(r.name||'')+' <span>['+esc(r.class||'')+']</span>'+
+                    (r.secret?'<span class="research-status-badge" style="background:#7f1d1d;color:#fecaca;">Секретно</span>':'')+
+                    '</span>'+
+                    '<span>range: '+esc(rangeTxt)+' · БЧ: '+esc(warheadTxt)+' · статус: '+esc(r.status||'—')+'</span>'+
+                    (r.status==='completed'?'<button type="button" class="research-action-btn" onclick="upgradeNamedRocket(this.dataset.tech)">Модернизировать</button>':'')+
+                    '</div>';
+            });
+            html+='</div></div>';
+            return html;
+        }
+        async function createNamedRocket(){
+            var name=(prompt('Имя ракеты:')||'').trim();
+            if(!name) return;
+            var cls=prompt('Класс (small/medium/high/vh):','small');
+            if(!cls) return;
+            var body={name:name, class:cls};
+            if(AUTH.isAdmin && confirm('Создать секретную ракету?')){
+                body.secret=true;
+                if(confirm('Известно всем?')) body.known_to_all=true;
+            }
+            try{
+                var res=await api("/api/research/rocket/create","POST",body);
+                toastMessage((res&&res.message)||'Ракета создана','success');
+                await loadResearchTree();
+            }catch(err){
+                toastMessage((err&&err.message)||'Ошибка','error');
+            }
+        }
+        async function upgradeNamedRocket(id){
+            var r=(RESEARCH.data&&RESEARCH.data.rockets)||[];
+            r=r.find(function(x){return x.id===id;});
+            if(!r) return;
+            var curClass=r.class||'';
+            var curRange=(r.range===null||r.range===undefined)?'':String(r.range);
+            var curWarhead=(r.warhead===null||r.warhead===undefined)?'':String(r.warhead);
+            var cls=prompt('Новый класс (small/medium/high/vh):', curClass);
+            if(cls===null) return;
+            var range=prompt('Новый дальность (кв) [оставить пустым = без изменений]:', curRange);
+            var warhead=prompt('Новый БЧ (кг) [оставить пустым = без изменений]:', curWarhead);
+            var body={};
+            if(range!==null && range.trim()!=='') body.range=Number(range);
+            if(warhead!==null && warhead.trim()!=='') body.warhead=Number(warhead);
+            if(cls!==null) body.class=cls;
+            if(!body.class&&!body.range&&!body.warhead) return;
+            try{
+                var res=await api("/api/research/rocket/"+encodeURIComponent(id)+"/upgrade","POST",body);
+                toastMessage((res&&res.message)||'Модернизация применена','success');
+                await loadResearchTree();
+            }catch(err){
+                toastMessage((err&&err.message)||'Ошибка','error');
+            }
+        }
         function renderResearchNodes(){
             var wrap=document.getElementById('research-list'); if(!wrap) return;
             var data=RESEARCH.data;
@@ -1783,6 +1847,7 @@
             var nodes=branch.nodes||[];
             if(!nodes.length){ wrap.innerHTML=emptyState('🔬','Нет исследований в этой отрасли',''); return; }
             var html='<div class="research-grid">';
+            if(branch.id==='missiles'){ html+=renderRocketsSection(); }
             nodes.forEach(function(n){
                 var pct=(n.status==='in_progress' && n.active)?researchProgressPercent(n.active):0;
                 html+='<button type="button" class="research-node-card" data-tech="'+esc(n.id)+'" onclick="openResearchModal(this.dataset.tech)">'+
