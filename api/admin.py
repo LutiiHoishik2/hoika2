@@ -485,7 +485,7 @@ def api_admin_edit_country(
 
 
 @router.post("/country/{name}/research/start")
-def api_admin_research_start(
+async def api_admin_research_start(
     name: str,
     body: dict[str, Any],
     user: dict[str, Any] = Depends(get_admin_user),
@@ -497,10 +497,16 @@ def api_admin_research_start(
     from .research_service import start_research
 
     ok, msg, data = start_research(
-        name, tech_id, actor_id=user.get("id") or user.get("telegram_id")
+        name, tech_id, actor_id=user.get("id") or user.get("telegram_id"), allow_secret=True
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
+    if not (data or {}).get("secret"):
+        try:
+            from core.research_publish import publish_research_start
+            await publish_research_start(None, name, tech_id)
+        except Exception:  # noqa: BLE001
+            pass
     return {"ok": True, "message": msg, "country": name, **(data or {})}
 
 
@@ -517,7 +523,7 @@ def api_admin_research_cancel(
     from .research_service import cancel_research
 
     ok, msg, data = cancel_research(
-        name, tech_id, actor_id=user.get("id") or user.get("telegram_id")
+        name, tech_id, actor_id=user.get("id") or user.get("telegram_id"), allow_secret=True
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)

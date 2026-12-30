@@ -200,6 +200,25 @@ def validate_country_field(
     if field in _STRING_FIELDS:
         return True, str(value if value is not None else "").strip(), ""
 
+    if field == "research_json":
+        # Состояние исследований: объект {"active": [...], "completed": [...]} или старый список
+        from core.research import normalize_state, serialize_state
+
+        raw_data: Any = value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                raw_data = {}
+            else:
+                try:
+                    raw_data = json.loads(text)
+                except (TypeError, ValueError):
+                    return False, value, "research_json: нужен корректный JSON-объект или массив"
+        if not isinstance(raw_data, (dict, list)):
+            return False, value, "research_json: ожидается JSON-объект или массив"
+        state = normalize_state(raw_data)
+        return True, serialize_state(state), ""
+
     if field in _JSON_LIST_FIELDS:
         ok, data, err = _parse_json_list(field, value)
         if not ok:
@@ -352,7 +371,10 @@ def explain_country_field(country: dict[str, Any], field: str) -> str:
         if field == "industry_json":
             return "Промышленность (JSON-список объектов: фабрики/заводы/порты). Влияет на доход и расходы."
         if field == "research_json":
-            return "Исследования (JSON-список). Учитывается в технологиях и событиях исследований."
+            return (
+                "Исследования (JSON-объект: active — активные с tech_id/started_at/ends_at/cost/hours, "
+                "completed — список tech_id). Старый формат-список тоже принимается и нормализуется."
+            )
         return "Ресурсы страны (JSON-список). Учитывается в экономике и событиях."
     if field == "ruler":
         return "Правитель страны — отображается в карточке и дашборде."

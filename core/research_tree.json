@@ -1,0 +1,1332 @@
+{
+  "version": 2,
+  "branches": [
+    {
+      "id": "firearm",
+      "name": "Стрелковое вооружение",
+      "icon": "🔫",
+      "color": "#3b82f6",
+      "secret": false
+    },
+    {
+      "id": "armor",
+      "name": "Броня и снаряжение",
+      "icon": "🛡",
+      "color": "#64748b",
+      "secret": false
+    },
+    {
+      "id": "vehicles",
+      "name": "Бронетехника и транспорт",
+      "icon": "🚙",
+      "color": "#0d9488",
+      "secret": false
+    },
+    {
+      "id": "drones",
+      "name": "Дроны",
+      "icon": "🛩",
+      "color": "#8b5cf6",
+      "secret": false
+    },
+    {
+      "id": "missiles",
+      "name": "Ракеты",
+      "icon": "🚀",
+      "color": "#ef4444",
+      "secret": false
+    },
+    {
+      "id": "pvo",
+      "name": "ПВО и РЭБ",
+      "icon": "📡",
+      "color": "#f59e0b",
+      "secret": false
+    },
+    {
+      "id": "navy",
+      "name": "Флот",
+      "icon": "⚓",
+      "color": "#0284c7",
+      "secret": false
+    },
+    {
+      "id": "infrastructure",
+      "name": "Инфраструктура",
+      "icon": "🏗",
+      "color": "#a16207",
+      "secret": false
+    },
+    {
+      "id": "secret",
+      "name": "Секретно",
+      "icon": "🔒",
+      "color": "#991b1b",
+      "secret": true
+    }
+  ],
+  "nodes": [
+    {
+      "id": "fa_collimator",
+      "name": "Коллиматорные прицелы",
+      "branch": "firearm",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Точность стрелкового оружия в ближнем бою",
+      "image": "/img/research/fa_collimator.svg",
+      "description": "Компактные коллиматорные прицелы для стрелкового оружия.",
+      "stats": [
+        "Тип: коллиматор",
+        "Ускорение прицеливания",
+        "Применение: автоматы и пулемёты"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_improved_barrel",
+      "name": "Улучшенные стволы",
+      "branch": "firearm",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Надёжность и точность стрелкового оружия",
+      "image": "/img/research/fa_improved_barrel.svg",
+      "description": "Улучшенные стволы с повышенным ресурсом и кучностью.",
+      "stats": [
+        "Ресурс ствола: +30%",
+        "Кучность: +15%"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_tactical_scope",
+      "name": "Тактические прицелы",
+      "branch": "firearm",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_collimator"
+        ]
+      },
+      "effects": "Точная стрельба на средних дистанциях",
+      "image": "/img/research/fa_tactical_scope.svg",
+      "description": "Оптические прицелы переменной кратности для тактических подразделений.",
+      "stats": [
+        "Кратность: 1–6x",
+        "Дальность прицельной стрельбы: до 600 м"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_lmg",
+      "name": "Лёгкие пулемёты",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_improved_barrel"
+        ]
+      },
+      "effects": "Усиление пехотных подразделений",
+      "image": "/img/research/fa_lmg.svg",
+      "description": "Лёгкие пулемёты калибра до 12.7 мм для отделений и взводов.",
+      "stats": [
+        "Калибр: до 12.7 мм",
+        "Темп стрельбы: до 600 выстр./мин"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_gl",
+      "name": "Гранатомёты",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Противопехотная поддержка",
+      "image": "/img/research/fa_gl.svg",
+      "description": "Ручные и станковые гранатомёты для поддержки пехоты.",
+      "stats": [
+        "Калибр: 40–73 мм",
+        "Дальность: до 500 м"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_sniper",
+      "name": "Снайперские винтовки",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_tactical_scope"
+        ]
+      },
+      "effects": "Снайперская точность",
+      "image": "/img/research/fa_sniper.svg",
+      "description": "Снайперские винтовки для точной стрельбы на большие дистанции.",
+      "stats": [
+        "Калибр: 7.62–12.7 мм",
+        "Дальность: до 1500 м"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_night_optics",
+      "name": "Ночные прицелы",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_tactical_scope"
+        ]
+      },
+      "effects": "Бой в тёмное время суток",
+      "image": "/img/research/fa_night_optics.svg",
+      "description": "Ночные и тепловизионные прицелы для стрелкового оружия.",
+      "stats": [
+        "Дистанция обнаружения: до 800 м",
+        "Режимы: ночь и тепловизор"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_atgm_manpads",
+      "name": "Лёгкие ПТРК и ПЗРК",
+      "branch": "firearm",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "fa_collimator"
+        ]
+      },
+      "effects": "Борьба с бронёй и воздушными целями",
+      "image": "/img/research/fa_atgm_manpads.svg",
+      "description": "Лёгкие противотанковые ракетные комплексы и переносные зенитные комплексы.",
+      "stats": [
+        "Дальность ПТРК: до 4 км",
+        "Дальность ПЗРК: до 6 км",
+        "Расчёт: 2–3 человека"
+      ],
+      "secret": false
+    },
+    {
+      "id": "fa_mortar120",
+      "name": "Миномёты до 120 мм",
+      "branch": "firearm",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "fa_gl"
+        ]
+      },
+      "effects": "Навесной огонь поддержки",
+      "image": "/img/research/fa_mortar120.svg",
+      "description": "Миномёты калибром до 120 мм для артиллерийской поддержки пехоты.",
+      "stats": [
+        "Калибр: до 120 мм",
+        "Дальность: до 7 км",
+        "Расчёт: 3–5 человек"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_uniform",
+      "name": "Униформа и экипировка",
+      "branch": "armor",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Базовая экипировка армии",
+      "image": "/img/research/ar_uniform.svg",
+      "description": "Полевая униформа, разгрузочные системы и базовая экипировка бойца.",
+      "stats": [
+        "Комплект: форма и разгрузка",
+        "Защита: базовая"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_medkit",
+      "name": "Аптечки",
+      "branch": "armor",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Снижение потерь ранеными",
+      "image": "/img/research/ar_medkit.svg",
+      "description": "Индивидуальные и войсковые аптечки первой помощи.",
+      "stats": [
+        "Состав: перевязка, жгут, обезболивающее"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_vest2",
+      "name": "Лёгкие бронежилеты",
+      "branch": "armor",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_uniform"
+        ]
+      },
+      "effects": "Защита от пистолетных пуль и осколков",
+      "image": "/img/research/ar_vest2.svg",
+      "description": "Лёгкие бронежилеты скрытого ношения 2 класса защиты.",
+      "stats": [
+        "Класс защиты: 2",
+        "Вес: до 5 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_vest4",
+      "name": "Полноценные бронежилеты 4 класса",
+      "branch": "armor",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_vest2"
+        ]
+      },
+      "effects": "Защита от винтовочных пуль",
+      "image": "/img/research/ar_vest4.svg",
+      "description": "Бронежилеты 4 класса с усиленными бронеплитами.",
+      "stats": [
+        "Класс защиты: 4",
+        "Вес: до 11 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_bv2k",
+      "name": "Шлемы BV-2K и аналоги",
+      "branch": "armor",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_uniform"
+        ]
+      },
+      "effects": "Защита головы личного состава",
+      "image": "/img/research/ar_bv2k.svg",
+      "description": "Баллистические шлемы уровня BV-2K и аналогичные модели.",
+      "stats": [
+        "Класс защиты: 2–3",
+        "Вес: 1.2–1.5 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_helmet_comm",
+      "name": "Шлемы со связью",
+      "branch": "armor",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_bv2k"
+        ]
+      },
+      "effects": "Управление подразделениями в бою",
+      "image": "/img/research/ar_helmet_comm.svg",
+      "description": "Шлемы с интегрированной гарнитурой и радиосвязью.",
+      "stats": [
+        "Связь: гарнитура и рация",
+        "Защита: класс 2–3"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_light_armor",
+      "name": "Лёгкая броня",
+      "branch": "armor",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_vest2"
+        ]
+      },
+      "effects": "База для бронирования транспорта",
+      "image": "/img/research/ar_light_armor.svg",
+      "description": "Лёгкая противопульная броня для техники и укрытий.",
+      "stats": [
+        "Класс: противопульная",
+        "Толщина: 4–8 мм"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ar_vest5",
+      "name": "Тяжёлые бронежилеты 5 класса",
+      "branch": "armor",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "ar_vest4"
+        ]
+      },
+      "effects": "Максимальная индивидуальная защита",
+      "image": "/img/research/ar_vest5.svg",
+      "description": "Тяжёлые бронежилеты 5 класса для штурмовых подразделений.",
+      "stats": [
+        "Класс защиты: 5",
+        "Вес: до 15 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ve_truck_lmtv",
+      "name": "Грузовик LMTV-1",
+      "branch": "vehicles",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Перевозка личного состава и грузов",
+      "image": "/img/research/ve_truck_lmtv.svg",
+      "description": "Лёгкий армейский грузовик повышенной проходимости LMTV-1.",
+      "stats": [
+        "Грузоподъёмность: 2.5 т",
+        "Колёсная формула: 4×4",
+        "Экипаж: 2 + 12 десант"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ve_modular_lvv",
+      "name": "Модульная платформа LVV-61",
+      "branch": "vehicles",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ve_truck_lmtv"
+        ]
+      },
+      "effects": "Многоцелевые платформы обеспечения",
+      "image": "/img/research/ve_modular_lvv.svg",
+      "description": "Модульная колёсная платформа LVV-61 под установку оборудования.",
+      "stats": [
+        "Грузоподъёмность: 5 т",
+        "Колёсная формула: 6×6",
+        "Модули: связь, мастерская, госпиталь"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ve_armored_pickup",
+      "name": "Бронепикапы",
+      "branch": "vehicles",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_light_armor"
+        ]
+      },
+      "effects": "Мобильные огневые группы",
+      "image": "/img/research/ve_armored_pickup.svg",
+      "description": "Бронепикапы с противопульной защитой и турелью.",
+      "stats": [
+        "Броня: противопульная",
+        "Вооружение: пулемёт до 12.7 мм"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ve_uvs8i",
+      "name": "Колёсная платформа UVS-8I",
+      "branch": "vehicles",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ve_modular_lvv"
+        ]
+      },
+      "effects": "Патрульные и разведывательные машины",
+      "image": "/img/research/ve_uvs8i.svg",
+      "description": "Лёгкая колёсная платформа UVS-8I для патрульных и разведывательных задач.",
+      "stats": [
+        "Колёсная формула: 4×4",
+        "Экипаж: до 6 человек",
+        "Скорость: до 110 км/ч"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ve_brdm",
+      "name": "Колёсная бронемашина уровня БРДМ",
+      "branch": "vehicles",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "ve_armored_pickup"
+        ]
+      },
+      "effects": "Разведка и огневая поддержка",
+      "image": "/img/research/ve_brdm.svg",
+      "description": "Колёсная бронемашина уровня БРДМ с пулемётным вооружением.",
+      "stats": [
+        "Броня: до 14 мм",
+        "Вооружение: пулемёт до 14.5 мм",
+        "Экипаж: 4–5 человек"
+      ],
+      "secret": false
+    },
+    {
+      "id": "dr_control",
+      "name": "Станция управления дронами",
+      "branch": "drones",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Устойчивое управление дронами",
+      "image": "/img/research/dr_control.svg",
+      "description": "Мобильные станции управления и ретрансляции для дронов.",
+      "stats": [
+        "Радиус связи: до 15 км",
+        "Каналов: 4"
+      ],
+      "secret": false
+    },
+    {
+      "id": "dr_fpv",
+      "name": "FPV-дроны",
+      "branch": "drones",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": []
+      },
+      "effects": "Точные удары по позициям и технике",
+      "image": "/img/research/dr_fpv.svg",
+      "description": "FPV-дроны для точных ударов по технике и позициям.",
+      "stats": [
+        "Дальность: до 10 км",
+        "Боевая часть: до 3 кг",
+        "Управление: видео FPV"
+      ],
+      "secret": false
+    },
+    {
+      "id": "dr_recon",
+      "name": "Разведывательные дроны",
+      "branch": "drones",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": []
+      },
+      "effects": "Разведка и целеуказание",
+      "image": "/img/research/dr_recon.svg",
+      "description": "Разведывательные дроны с оптикой и передачей данных.",
+      "stats": [
+        "Дальность: до 50 км",
+        "Время полёта: до 3 ч",
+        "Оптика: камера и тепловизор"
+      ],
+      "secret": false
+    },
+    {
+      "id": "dr_strike",
+      "name": "Ударные дроны",
+      "branch": "drones",
+      "level": "superheavy",
+      "cost": 30000,
+      "hours": 72,
+      "requires": {
+        "building": "research_center",
+        "buildings": {
+          "research_center": 1
+        },
+        "previous": [
+          "dr_recon",
+          "dr_fpv"
+        ]
+      },
+      "effects": "Удары по целям в оперативной глубине",
+      "image": "/img/research/dr_strike.svg",
+      "description": "Ударные дроны большой дальности с управляемыми боеприпасами.",
+      "stats": [
+        "Дальность: до 300 км",
+        "Время полёта: до 6 ч",
+        "Нагрузка: до 50 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ms_short",
+      "name": "Ракеты малой дальности",
+      "branch": "missiles",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": []
+      },
+      "effects": "Удары по ближним целям",
+      "image": "/img/research/ms_short.svg",
+      "description": "Управляемые ракеты малой дальности для ударов на 1 квадрат.",
+      "stats": [
+        "Дальность: 1 квадрат",
+        "Боевая часть: до 100 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ms_medium",
+      "name": "Ракеты средней дальности",
+      "branch": "missiles",
+      "level": "superheavy",
+      "cost": 30000,
+      "hours": 72,
+      "requires": {
+        "building": "research_center",
+        "buildings": {
+          "research_center": 1
+        },
+        "previous": [
+          "ms_short"
+        ]
+      },
+      "effects": "Удары по оперативным целям",
+      "image": "/img/research/ms_medium.svg",
+      "description": "Ракеты средней дальности для ударов на 3 квадрата.",
+      "stats": [
+        "Дальность: 3 квадрата",
+        "Боевая часть: до 350 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ms_long",
+      "name": "Ракеты высокой дальности",
+      "branch": "missiles",
+      "level": "special",
+      "cost": 45000,
+      "hours": 96,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 1,
+          "military_factory": 1
+        },
+        "previous": [
+          "ms_medium"
+        ]
+      },
+      "effects": "Удары в глубине территории",
+      "image": "/img/research/ms_long.svg",
+      "description": "Ракеты высокой дальности для ударов на 6 квадратов.",
+      "stats": [
+        "Дальность: 6 квадратов",
+        "Боевая часть: до 750 кг"
+      ],
+      "secret": false
+    },
+    {
+      "id": "ms_vlong",
+      "name": "Ракеты очень высокой дальности",
+      "branch": "missiles",
+      "level": "strategic",
+      "cost": 60000,
+      "hours": 120,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 2,
+          "military_factory": 1
+        },
+        "previous": [
+          "ms_long"
+        ]
+      },
+      "effects": "Стратегическое сдерживание; запас до 20 шт",
+      "image": "/img/research/ms_vlong.svg",
+      "description": "Ракеты очень высокой дальности с дальностью по всей карте.",
+      "stats": [
+        "Дальность: вся карта",
+        "Боевая часть: до 2000 кг",
+        "Лимит запаса: не более 20 шт"
+      ],
+      "secret": false
+    },
+    {
+      "id": "pv_gun30",
+      "name": "Зенитные установки до 30 мм",
+      "branch": "pvo",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Борьба с низколетящими целями",
+      "image": "/img/research/pv_gun30.svg",
+      "description": "Зенитные пушки и установки калибром до 30 мм.",
+      "stats": [
+        "Калибр: до 30 мм",
+        "Дальность: до 3 км",
+        "Высота: до 2 км"
+      ],
+      "secret": false
+    },
+    {
+      "id": "pv_radar",
+      "name": "Радары",
+      "branch": "pvo",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Раннее обнаружение целей",
+      "image": "/img/research/pv_radar.svg",
+      "description": "Радиолокационные станции обнаружения воздушных и надводных целей.",
+      "stats": [
+        "Дальность обнаружения: до 150 км",
+        "Сектор: 360°"
+      ],
+      "secret": false
+    },
+    {
+      "id": "pv_ew",
+      "name": "РЭБ",
+      "branch": "pvo",
+      "level": "superheavy",
+      "cost": 30000,
+      "hours": 72,
+      "requires": {
+        "building": "research_center",
+        "buildings": {
+          "research_center": 1
+        },
+        "previous": [
+          "pv_radar"
+        ]
+      },
+      "effects": "Подавление связи и дронов противника",
+      "image": "/img/research/pv_ew.svg",
+      "description": "Комплексы радиоэлектронной борьбы и подавления связи.",
+      "stats": [
+        "Радиус подавления: до 30 км",
+        "Диапазоны: связь, навигация, дроны"
+      ],
+      "secret": false
+    },
+    {
+      "id": "pv_sam",
+      "name": "Зенитные управляемые ракеты",
+      "branch": "pvo",
+      "level": "superheavy",
+      "cost": 30000,
+      "hours": 72,
+      "requires": {
+        "building": "research_center",
+        "buildings": {
+          "research_center": 1
+        },
+        "previous": [
+          "pv_radar"
+        ]
+      },
+      "effects": "Прикрытие войск и объектов от воздушных ударов",
+      "image": "/img/research/pv_sam.svg",
+      "description": "Зенитные ракетные комплексы для прикрытия войск и объектов.",
+      "stats": [
+        "Дальность: до 30 км",
+        "Высота: до 15 км",
+        "Цели: дроны, ракеты, воздушные цели"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_motorboat",
+      "name": "Моторные лодки",
+      "branch": "navy",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Патруль прибрежной зоны",
+      "image": "/img/research/nv_motorboat.svg",
+      "description": "Быстрые моторные лодки для патрулирования и переброски групп.",
+      "stats": [
+        "Скорость: до 60 км/ч",
+        "Экипаж: до 8 человек"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_mines",
+      "name": "Морские мины",
+      "branch": "navy",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Защита акватории и блокада",
+      "image": "/img/research/nv_mines.svg",
+      "description": "Морские мины для минирования подходов и фарватеров.",
+      "stats": [
+        "Тип: контактные и неконтактные",
+        "Установка: с катеров и судов"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_patrol_boat",
+      "name": "Патрульные катера",
+      "branch": "navy",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "nv_motorboat"
+        ]
+      },
+      "effects": "Охрана водных рубежей",
+      "image": "/img/research/nv_patrol_boat.svg",
+      "description": "Патрульные катера с лёгким вооружением и РЛС.",
+      "stats": [
+        "Длина: до 12 м",
+        "Вооружение: пулемёт до 12.7 мм",
+        "Скорость: до 50 узлов"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_landing_boat",
+      "name": "Десантные катера",
+      "branch": "navy",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "nv_motorboat"
+        ]
+      },
+      "effects": "Морские десантные операции",
+      "image": "/img/research/nv_landing_boat.svg",
+      "description": "Десантные катера для переброски личного состава и техники.",
+      "stats": [
+        "Вместимость: до 30 человек",
+        "Скорость: до 35 узлов"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_armored_launch",
+      "name": "Бронелодки",
+      "branch": "navy",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "nv_motorboat"
+        ]
+      },
+      "effects": "Защищённые лодки для десанта",
+      "image": "/img/research/nv_armored_launch.svg",
+      "description": "Бронированные лодки для десантных и патрульных операций.",
+      "stats": [
+        "Броня: противопульная",
+        "Экипаж: до 10 человек",
+        "Скорость: до 45 км/ч"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_small_ship",
+      "name": "Малые суда",
+      "branch": "navy",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "nv_patrol_boat"
+        ]
+      },
+      "effects": "Боевые корабли прибрежной зоны",
+      "image": "/img/research/nv_small_ship.svg",
+      "description": "Малые суда прибрежной зоны с пулемётным вооружением.",
+      "stats": [
+        "Водоизмещение: до 100 т",
+        "Вооружение: пулемёты и малокалиберная артиллерия"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_trade_ship",
+      "name": "Торговые суда",
+      "branch": "navy",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "nv_small_ship"
+        ]
+      },
+      "effects": "Морская торговля и снабжение",
+      "image": "/img/research/nv_trade_ship.svg",
+      "description": "Торговые суда для морских перевозок и снабжения.",
+      "stats": [
+        "Дедвейт: 300–1000 т",
+        "Дальность: морские маршруты"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_armored_boat",
+      "name": "Бронекатера",
+      "branch": "navy",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "nv_patrol_boat",
+          "nv_armored_launch"
+        ]
+      },
+      "effects": "Огневая поддержка на воде",
+      "image": "/img/research/nv_armored_boat.svg",
+      "description": "Бронекатера с усиленной бронёй и вооружением для боёв на реках и в прибрежье.",
+      "stats": [
+        "Броня: до 20 мм",
+        "Вооружение: пулемёты до 14.5 мм и автоматические пушки",
+        "Экипаж: до 12 человек"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_sea_drone",
+      "name": "Морские дроны",
+      "branch": "navy",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "nv_motorboat"
+        ]
+      },
+      "effects": "Удары по морским и береговым целям",
+      "image": "/img/research/nv_sea_drone.svg",
+      "description": "Надводные морские дроны для ударов по кораблям и портам.",
+      "stats": [
+        "Дальность: до 200 км",
+        "Боевая часть: до 200 кг",
+        "Скорость: до 60 км/ч"
+      ],
+      "secret": false
+    },
+    {
+      "id": "nv_medium_ship",
+      "name": "Средние корабли",
+      "branch": "navy",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "nv_small_ship",
+          "nv_trade_ship"
+        ]
+      },
+      "effects": "Корабли дальней морской зоны",
+      "image": "/img/research/nv_medium_ship.svg",
+      "description": "Средние корабли для действий в дальней морской зоне.",
+      "stats": [
+        "Водоизмещение: до 1500 т",
+        "Вооружение: пушки до 76 мм и зенитные установки",
+        "Автономность: до 30 суток"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_polygon",
+      "name": "Полигон",
+      "branch": "infrastructure",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Ускорение подготовки личного состава",
+      "image": "/img/research/in_polygon.svg",
+      "description": "Учебный полигон для подготовки подразделений и испытаний.",
+      "stats": [
+        "Площадь: до 50 га",
+        "Назначение: боевая подготовка"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_mil_base",
+      "name": "Военная база",
+      "branch": "infrastructure",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Размещение и снабжение войск",
+      "image": "/img/research/in_mil_base.svg",
+      "description": "Военная база для размещения гарнизона и складов.",
+      "stats": [
+        "Личный состав: до 500 человек",
+        "Склады: оружие, боеприпасы, ГСМ"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_radar",
+      "name": "Радарная станция",
+      "branch": "infrastructure",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Контроль воздушного пространства",
+      "image": "/img/research/in_radar.svg",
+      "description": "Стационарная радарная станция для контроля территории и воздушного пространства.",
+      "stats": [
+        "Дальность: до 200 км",
+        "Режим: круглосуточный"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_bunker",
+      "name": "Бункер",
+      "branch": "infrastructure",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Защищённые командные пункты",
+      "image": "/img/research/in_bunker.svg",
+      "description": "Защищённый бункер для командных пунктов и складов.",
+      "stats": [
+        "Защита: противоартиллерийская",
+        "Автономность: до 14 суток"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_port",
+      "name": "Порт",
+      "branch": "infrastructure",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Морские перевозки и базирование",
+      "image": "/img/research/in_port.svg",
+      "description": "Порт для приёма судов, разгрузки и морских перевозок.",
+      "stats": [
+        "Причалов: до 3",
+        "Обработка судов: до 500 т/сутки",
+        "Условие: только у воды"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_shipyard",
+      "name": "Верфь",
+      "branch": "infrastructure",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "in_port"
+        ]
+      },
+      "effects": "Строительство и ремонт флота",
+      "image": "/img/research/in_shipyard.svg",
+      "description": "Верфь для строительства и ремонта катеров и судов.",
+      "stats": [
+        "Доков: до 2",
+        "Ремонт и постройка судов до 1500 т"
+      ],
+      "secret": false
+    },
+    {
+      "id": "in_research_center",
+      "name": "Исследовательский центр",
+      "branch": "infrastructure",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": []
+      },
+      "effects": "Открывает сверхтяжёлые и стратегические исследования",
+      "image": "/img/research/in_research_center.svg",
+      "description": "Исследовательский центр для прорывных разработок.",
+      "stats": [
+        "Лабораторий: до 6",
+        "Доступ: сверхтяжёлые исследования"
+      ],
+      "secret": false
+    },
+    {
+      "id": "sec_incendiary",
+      "name": "Зажигательные боеприпасы",
+      "branch": "secret",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Усиление огневого воздействия по позициям",
+      "image": "/img/research/sec_incendiary.svg",
+      "description": "Зажигательные боеприпасы для подавления позиций и уничтожения техники.",
+      "stats": [
+        "Тип: зажигательный",
+        "Носители: пехота, миномёты"
+      ],
+      "secret": true
+    },
+    {
+      "id": "sec_thermobaric",
+      "name": "Термобарические боеприпасы",
+      "branch": "secret",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "sec_incendiary"
+        ]
+      },
+      "effects": "Мощное огневое подавление укреплённых позиций",
+      "image": "/img/research/sec_thermobaric.svg",
+      "description": "Термобарические боеприпасы повышенной эффективности для тактических задач.",
+      "stats": [
+        "Тип: термобарический",
+        "Применение: пехота и бронетехника"
+      ],
+      "secret": true
+    },
+    {
+      "id": "sec_chem",
+      "name": "Химические боеприпасы",
+      "branch": "secret",
+      "level": "special",
+      "cost": 45000,
+      "hours": 96,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 1,
+          "military_factory": 1
+        },
+        "previous": [
+          "sec_thermobaric"
+        ]
+      },
+      "effects": "Специальные задачи повышенной сложности",
+      "image": "/img/research/sec_chem.svg",
+      "description": "Химические боеприпасы тактического назначения для специальных операций.",
+      "stats": [
+        "Тип: химический",
+        "Применение: специальные операции"
+      ],
+      "secret": true
+    }
+  ]
+}

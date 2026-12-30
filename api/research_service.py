@@ -44,12 +44,13 @@ def _write_research_log(
     old_value: Any,
     new_value: Any,
     admin_id: int | None = None,
+    secret: bool = False,
 ) -> None:
     """Записать старт/отмену исследования в changes_log (country + tech_id)."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
     content = (
         f"[{reason}] {country_name}: {action} tech_id={tech_id} ({tech_name}), "
-        f"reason={reason}"
+        f"reason={reason}" + (", secret=true" if secret else "")
     )
     names = [
         "country_name", "content", "event_type", "field", "old_value",
@@ -76,13 +77,13 @@ def _write_research_log(
     )
 
 
-def get_research_tree(country_name: str) -> dict[str, Any] | None:
+def get_research_tree(country_name: str, include_secret: bool = False) -> dict[str, Any] | None:
     conn = _connect()
     try:
         row = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,)).fetchone()
         if not row:
             return None
-        return research_tree_for_country(dict(row))
+        return research_tree_for_country(dict(row), include_secret=include_secret)
     finally:
         conn.close()
 
@@ -91,12 +92,16 @@ def start_research(
     country_name: str,
     tech_id: str,
     actor_id: int | None = None,
+    allow_secret: bool = False,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Запустить исследование: проверки, списание бюджета, слотирование, changes_log."""
     tech_id = str(tech_id or "").strip()
     tech = get_tech(tech_id)
     if not tech:
         return False, "Исследование не найдено", None
+    if tech.get("secret") and not allow_secret:
+        return False, "Исследование не найдено", None
+    secret = bool(tech.get("secret"))
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -106,7 +111,7 @@ def start_research(
             return False, f"Страна '{country_name}' не найдена", None
         row = dict(row_obj)
         state = normalize_state(row.get("research_json"))
-        ok, err = validate_start(tech_id, state, row)
+        ok, err = validate_start(tech_id, state, row, allow_secret=allow_secret)
         if not ok:
             conn.rollback()
             return False, err, None
@@ -137,10 +142,11 @@ def start_research(
             tech_id,
             tech["name"],
             action=f"старт исследования (стоимость {cost}, {tech['hours']} ч)",
-            reason="research",
+            reason="research_start",
             old_value=f"{tech_id}: not_started",
             new_value=f"{tech_id}: in_progress ends_at={active_item['ends_at']}",
             admin_id=actor_id,
+            secret=secret,
         )
         conn.commit()
         return True, f"Исследование запущено: {tech['name']}", {
@@ -152,6 +158,7 @@ def start_research(
             "hours": int(tech["hours"]),
             "slots_used": slots_used,
             "slots_max": MAX_RESEARCH_SLOTS,
+            "secret": secret,
         }
     except Exception:  # noqa: BLE001
         try:
@@ -167,11 +174,15 @@ def cancel_research(
     country_name: str,
     tech_id: str,
     actor_id: int | None = None,
+    allow_secret: bool = False,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Отменить исследование: прогресс сбрасывается, деньги не возвращаются."""
     tech_id = str(tech_id or "").strip()
     tech = get_tech(tech_id)
+    if tech and tech.get("secret") and not allow_secret:
+        return False, "Исследование не найдено", None
     tech_name = (tech or {}).get("name") or tech_id
+    secret = bool((tech or {}).get("secret"))
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -207,6 +218,7 @@ def cancel_research(
             old_value=f"{tech_id}: in_progress",
             new_value=f"{tech_id}: cancelled",
             admin_id=actor_id,
+            secret=secret,
         )
         conn.commit()
         return True, f"Исследование отменено: {tech_name}", {

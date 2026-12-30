@@ -16,7 +16,8 @@ from typing import Any
 log = logging.getLogger("warlord.research")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-CATALOG_PATH = ROOT_DIR / "research_tree.json"
+CATALOG_PATH = ROOT_DIR / "core" / "research_tree.json"
+LEGACY_CATALOG_PATH = ROOT_DIR / "research_tree.json"
 
 MAX_RESEARCH_SLOTS = 2
 
@@ -43,17 +44,27 @@ RESEARCH_LEVELS: dict[str, dict[str, Any]] = {
     },
 }
 
-BRANCHES: tuple[dict[str, str], ...] = (
-    {"id": "firearm", "name": "Стрелковое вооружение", "icon": "🔫"},
-    {"id": "armor", "name": "Броня и снаряжение", "icon": "🛡"},
-    {"id": "vehicles", "name": "Бронетехника и транспорт", "icon": "🚙"},
-    {"id": "drones", "name": "Дроны", "icon": "🛩"},
-    {"id": "missiles", "name": "Ракеты", "icon": "🚀"},
-    {"id": "pvo", "name": "ПВО и РЭБ", "icon": "📡"},
-    {"id": "navy", "name": "Флот", "icon": "⚓"},
-    {"id": "infrastructure", "name": "Инфраструктура", "icon": "🏗"},
+BRANCHES: tuple[dict[str, Any], ...] = (
+    {"id": "firearm", "name": "Стрелковое вооружение", "icon": "🔫", "secret": False},
+    {"id": "armor", "name": "Броня и снаряжение", "icon": "🛡", "secret": False},
+    {"id": "vehicles", "name": "Бронетехника и транспорт", "icon": "🚙", "secret": False},
+    {"id": "drones", "name": "Дроны", "icon": "🛩", "secret": False},
+    {"id": "missiles", "name": "Ракеты", "icon": "🚀", "secret": False},
+    {"id": "pvo", "name": "ПВО и РЭБ", "icon": "📡", "secret": False},
+    {"id": "navy", "name": "Флот", "icon": "⚓", "secret": False},
+    {"id": "infrastructure", "name": "Инфраструктура", "icon": "🏗", "secret": False},
+    {"id": "secret", "name": "Секретно", "icon": "🔒", "secret": True},
 )
-_BRANCH_BY_ID = {b["id"]: b for b in BRANCHES}
+_BRANCH_BY_ID: dict[str, dict[str, Any]] = {b["id"]: b for b in BRANCHES}
+_LEVEL_BUILDING: dict[str, str | None] = {
+    "superlight": None,
+    "light": None,
+    "medium": None,
+    "heavy": "military_factory",
+    "superheavy": "research_center",
+    "special": "research_center+military_factory",
+    "strategic": "research_center+military_factory",
+}
 
 # Запрещённое к исследованию (rules.txt [3], [8]).
 # Короткие аббревиатуры ищем отдельными словами, основы — с начала слова,
@@ -103,16 +114,17 @@ def is_forbidden_text(text: str) -> bool:
 
 @lru_cache(maxsize=1)
 def get_catalog() -> dict[str, Any]:
-    """Загрузить research_tree.json и нормализовать по уровням правил."""
+    """Загрузить core/research_tree.json и нормализовать по уровням правил."""
     nodes: dict[str, dict[str, Any]] = {}
     order: dict[str, list[str]] = {b["id"]: [] for b in BRANCHES}
-    if not CATALOG_PATH.exists():
+    catalog_path = CATALOG_PATH if CATALOG_PATH.exists() else LEGACY_CATALOG_PATH
+    if not catalog_path.exists():
         log.warning("Справочник исследований не найден: %s", CATALOG_PATH)
         return {"branches": [dict(b) for b in BRANCHES], "nodes": nodes, "order": order}
     try:
-        raw = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
-        log.error("Ошибка чтения %s: %s", CATALOG_PATH, e)
+        log.error("Ошибка чтения %s: %s", catalog_path, e)
         return {"branches": [dict(b) for b in BRANCHES], "nodes": nodes, "order": order}
 
     raw_nodes = raw.get("nodes") if isinstance(raw, dict) else raw
@@ -142,10 +154,20 @@ def get_catalog() -> dict[str, Any]:
                     buildings[str(k)] = max(int(buildings.get(str(k), 0)), int(v or 0))
                 except (TypeError, ValueError):
                     continue
+        extra_building = requires_raw.get("building")
+        if not buildings and isinstance(extra_building, str) and extra_building.strip():
+            for part in extra_building.split("+"):
+                key = part.strip()
+                if key in _BUILDING_ALIASES:
+                    buildings[key] = max(int(buildings.get(key, 0)), 1)
+        building_name = requires_raw.get("building")
+        if not isinstance(building_name, str) or not building_name.strip():
+            building_name = _LEVEL_BUILDING.get(level)
         stats = item.get("stats")
         if not isinstance(stats, list):
             stats = [str(stats)] if stats else []
         image = item.get("image")
+        is_secret = bool(item.get("secret")) or branch == "secret"
         node = {
             "id": tech_id,
             "name": name,
@@ -155,11 +177,16 @@ def get_catalog() -> dict[str, Any]:
             "level_name": lvl["name"],
             "cost": int(lvl["cost"]),
             "hours": int(lvl["hours"]),
-            "requires": {"buildings": buildings, "previous": previous},
+            "requires": {
+                "building": building_name,
+                "buildings": buildings,
+                "previous": previous,
+            },
             "effects": str(item.get("effects") or ""),
             "image": str(image) if image else None,
             "description": str(item.get("description") or ""),
             "stats": [str(s) for s in stats if s],
+            "secret": is_secret,
         }
         nodes[tech_id] = node
         if tech_id not in order[branch]:
@@ -415,10 +442,13 @@ def validate_start(
     state: dict[str, Any],
     country: dict[str, Any] | None,
     now: datetime | None = None,
+    allow_secret: bool = False,
 ) -> tuple[bool, str]:
     """Проверить возможность старта исследования (без списания денег)."""
     tech = get_tech(tech_id)
     if not tech:
+        return False, "Исследование не найдено"
+    if tech.get("secret") and not allow_secret:
         return False, "Исследование не найдено"
     if is_forbidden_text(tech.get("name", "") + " " + tech.get("description", "")):
         return False, "Запрещено исследовать"
@@ -489,14 +519,24 @@ def node_status(
 # ---------------------------------------------------------------------------
 # Дерево для API/фронта
 # ---------------------------------------------------------------------------
-def research_tree_for_country(country: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """Построить дерево исследований со статусом для конкретной страны."""
+def research_tree_for_country(
+    country: dict[str, Any],
+    now: datetime | None = None,
+    include_secret: bool = False,
+) -> dict[str, Any]:
+    """Построить дерево исследований со статусом для конкретной страны.
+
+    Узлы/ветки с secret=true возвращаются только при include_secret=True (админ).
+    """
     moment = _now_utc(now)
     c = dict(country or {})
     state = normalize_state(c.get("research_json"), moment)
     catalog = get_catalog()
     nodes_by_id = catalog["nodes"]
     active_by_id = {a["tech_id"]: a for a in state["active"]}
+
+    def visible(tech: dict[str, Any]) -> bool:
+        return bool(include_secret or not tech.get("secret"))
 
     def enrich(tech: dict[str, Any]) -> dict[str, Any]:
         status, reason, req_ok = node_status(tech, state, c, moment)
@@ -512,6 +552,7 @@ def research_tree_for_country(country: dict[str, Any], now: datetime | None = No
         out["lock_reason"] = reason
         out["requirements_text"] = requirements_text(tech)
         out["icon"] = branch_icon(tech["branch"])
+        out["secret"] = bool(tech.get("secret"))
         active_item = active_by_id.get(tech["id"])
         if status == "in_progress" and active_item:
             ends = _parse_dt(active_item.get("ends_at"))
@@ -531,29 +572,41 @@ def research_tree_for_country(country: dict[str, Any], now: datetime | None = No
     branches_out: list[dict[str, Any]] = []
     completed_set = set(state.get("completed") or [])
     for branch in catalog["branches"]:
+        if branch.get("secret") and not include_secret:
+            continue
         ids = catalog["order"].get(branch["id"]) or []
-        nodes = [enrich(nodes_by_id[i]) for i in ids if i in nodes_by_id]
+        nodes = [
+            enrich(nodes_by_id[i])
+            for i in ids
+            if i in nodes_by_id and visible(nodes_by_id[i])
+        ]
         branches_out.append({
             **branch,
+            "secret": bool(branch.get("secret")),
             "nodes": nodes,
             "total": len(nodes),
             "completed_count": sum(1 for n in nodes if n["id"] in completed_set),
             "available_count": sum(1 for n in nodes if n["status"] == "available"),
         })
+    active_out: list[dict[str, Any]] = []
+    for a in state["active"]:
+        tech = nodes_by_id.get(a["tech_id"]) or {}
+        if not include_secret and tech.get("secret"):
+            continue
+        active_out.append({**a, "name": tech.get("name", a["tech_id"])})
+    completed_out = [
+        tid for tid in state["completed"]
+        if include_secret or not (nodes_by_id.get(tid) or {}).get("secret")
+    ]
     return {
         "country": c.get("name"),
         "budget": c.get("budget", 0),
-        "slots": {"used": len(state["active"]), "max": MAX_RESEARCH_SLOTS},
-        "active": [
-            {
-                **a,
-                "name": (nodes_by_id.get(a["tech_id"]) or {}).get("name", a["tech_id"]),
-            }
-            for a in state["active"]
-        ],
-        "completed": state["completed"],
+        "slots": {"used": len(active_out), "max": MAX_RESEARCH_SLOTS},
+        "active": active_out,
+        "completed": completed_out,
         "unlocked": state["unlocked"],
         "branches": branches_out,
+        "include_secret": bool(include_secret),
         "now": _iso(moment),
     }
 
@@ -595,12 +648,19 @@ def complete_due_research(country_data: dict[str, Any], now: datetime | None = N
                 "effects": tech.get("effects") or "",
                 "cost": int(item.get("cost") if item.get("cost") is not None else tech["cost"]),
                 "hours": int(item.get("hours") if item.get("hours") is not None else tech["hours"]),
+                "secret": bool(tech.get("secret")),
             })
         completed_now.append({
             "tech_id": tech_id,
             "name": tech["name"],
             "branch": tech["branch"],
+            "branch_name": tech.get("branch_name", ""),
+            "level": tech.get("level", ""),
+            "level_name": tech.get("level_name", ""),
             "effects": tech.get("effects") or "",
+            "description": tech.get("description", ""),
+            "stats": list(tech.get("stats") or []),
+            "secret": bool(tech.get("secret")),
         })
     if not completed_now:
         return []

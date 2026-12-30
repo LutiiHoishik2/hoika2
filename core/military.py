@@ -36,11 +36,11 @@ def volunteer_growth(
     budget: float | int,
     negative_budget_days: int,
 ) -> float:
-    """Суточная ставка добровольцев (дробная, 0..+1) или отрицательный процент
-    дезертирства за сутки (-5 при стабильности <25, -20 при минусе бюджета >=3 дней).
+    """Суточная ставка добровольцев (дробная, 0..+5) или отрицательный процент
+    дезертирства за сутки (-5 при стабильности <25, -20 при минусе бюджета >3 дней).
 
-    Рост намеренно редкий: планировщик копит дробную ставку в army_accumulator
-    (по /12 за тик) и переводит в солдат только целые единицы.
+    Планировщик копит дробную ставку в army_accumulator (по /12 за тик)
+    и переводит в солдат только целые единицы.
     """
     stab = float(stability if stability is not None else 0)
     happy = float(happiness if happiness is not None else 0)
@@ -51,7 +51,7 @@ def volunteer_growth(
 
     if budget_val < 0 and neg_days <= 0:
         neg_days = 1
-    if neg_days >= 3:
+    if neg_days > 3:
         return -20.0
     if stab < 25:
         return -5.0
@@ -66,16 +66,16 @@ def volunteer_growth(
     if stab >= 80:
         if happy >= 70:
             if war >= 80 and gov >= 80:
-                rate = 1.0   # верхняя граница: не больше +1/сутки
+                rate = 5.0   # верхняя граница: не больше +5/сутки
             else:
-                rate = 0.5   # +1 раз в 2 суток
+                rate = 2.5   # +2.5/сутки
         else:
-            rate = 0.25      # +1 раз в 4 суток
+            rate = 1.0       # +1/сутки
     elif stab >= 60:
-        rate = 0.25          # +1 раз в 3–5 суток (в среднем раз в 4 суток)
+        rate = 0.5           # +0.5/сутки
     else:
         rate = 0.0           # стабильность 25–59: прироста нет
-    return max(0.0, min(1.0, rate))
+    return max(0.0, min(5.0, rate))
 
 
 def mark_army_reduction(data: dict[str, Any], reason: str) -> None:

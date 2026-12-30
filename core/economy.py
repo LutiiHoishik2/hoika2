@@ -253,7 +253,7 @@ def apply_bankruptcy(data: dict[str, Any]) -> dict[str, Any]:
       soldiers = floor(soldiers * 0.5)
       population = floor(population * 0.9)
     """
-    if data.get("negative_budget_days", 0) >= 3:
+    if data.get("negative_budget_days", 0) > 3:
         data["stability"] = min(data.get("stability", 70), 25)
         raw_soldiers = data.get("soldiers")
         if raw_soldiers is None:

@@ -65,12 +65,20 @@ def _extract_request_token(request: Request) -> str | None:
     return token or None
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
+def _request_is_https(request: Request | None) -> bool:
+    """HTTPS-запрос напрямую или через прокси (Railway X-Forwarded-Proto)."""
+    if request is None:
+        return True
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or proto == "https"
+
+
+def _set_session_cookie(response: Response, token: str, request: Request | None = None) -> None:
     response.set_cookie(
         key="session_token",
         value=token,
         httponly=True,
-        secure=False,  # True в продакшене с HTTPS
+        secure=_request_is_https(request),
         samesite="lax",
         max_age=SESSION_TTL_SECONDS,
         path="/",
@@ -87,7 +95,7 @@ async def sliding_session_middleware(request: Request, call_next):
             if response.status_code == 401:
                 response.delete_cookie("session_token", path="/")
             elif response.status_code < 400 and verify_session(token):
-                _set_session_cookie(response, token)
+                _set_session_cookie(response, token, request)
     return response
 
 # Инициализация таблиц БД
@@ -138,7 +146,7 @@ async def notify_admin(text: str) -> None:
 
 
 @app.post("/api/login")
-def api_login(body: dict, response: Response):
+def api_login(body: dict, response: Response, request: Request):
     """Вход пользователя по login (telegram_id или @username) и паролю."""
     login = body.get("login", "").strip()
     password = body.get("password", "")
@@ -151,7 +159,7 @@ def api_login(body: dict, response: Response):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
     # Устанавливаем httpOnly cookie с токеном (TTL 24 часа, продлевается при активности)
-    _set_session_cookie(response, data["token"])
+    _set_session_cookie(response, data["token"], request)
     return {
         "ok": True,
         "user_id": data["user_id"],
@@ -235,7 +243,7 @@ async def api_register(body: dict):
 
 
 @app.post("/api/admin/login")
-def api_admin_login(body: dict, response: Response):
+def api_admin_login(body: dict, response: Response, request: Request):
     """Вход администратора по паролю из .env (WARLORD_ADMIN_PASSWORD)."""
     password = body.get("password", "")
     if not password:
@@ -246,7 +254,7 @@ def api_admin_login(body: dict, response: Response):
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Внутренняя ошибка сервера: {str(e)}")
-    _set_session_cookie(response, data["token"])
+    _set_session_cookie(response, data["token"], request)
     return {
         "ok": True,
         "role": data["role"],
@@ -358,33 +366,44 @@ def api_research_tree(request: Request, country: str | None = None):
     target = _resolve_target_country(user, country)
     from api.research_service import get_research_tree
 
-    tree = get_research_tree(str(target["name"]))
+    tree = get_research_tree(str(target["name"]), include_secret=is_admin(user))
     if not tree:
         raise HTTPException(status_code=404, detail="Страна не найдена")
     return tree
 
 
 @app.post("/api/research/start")
-def api_research_start(request: Request, body: dict | None = None):
-    """Запустить исследование: слоты < 2, бюджет, требования; changes_log reason=research."""
+async def api_research_start(request: Request, body: dict | None = None):
+    """Запустить исследование: слоты < 2, бюджет, требования; changes_log reason=research_start."""
     user = _get_request_user(request)
     body = body or {}
     tech_id = str(body.get("tech_id") or "").strip()
     if not tech_id:
         raise HTTPException(status_code=400, detail="Нужен tech_id")
     target = _resolve_target_country(user, body.get("country"))
+    admin_user = is_admin(user)
     from api.research_service import start_research
 
     ok, msg, data = start_research(
-        str(target["name"]), tech_id, actor_id=user.get("id") or user.get("telegram_id")
+        str(target["name"]),
+        tech_id,
+        actor_id=user.get("id") or user.get("telegram_id"),
+        allow_secret=admin_user,
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
+    if not (data or {}).get("secret"):
+        try:
+            from core.research_publish import publish_research_start
+            await publish_research_start(None, str(target["name"]), tech_id)
+        except Exception as exc:  # noqa: BLE001
+            import logging
+            logging.getLogger("api.research").warning("Публикация старта исследования: %s", exc)
     return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
 
 
 @app.post("/api/research/cancel")
-def api_research_cancel(request: Request, body: dict | None = None):
+async def api_research_cancel(request: Request, body: dict | None = None):
     """Отменить исследование: прогресс сбрасывается, деньги не возвращаются."""
     user = _get_request_user(request)
     body = body or {}
@@ -395,7 +414,10 @@ def api_research_cancel(request: Request, body: dict | None = None):
     from api.research_service import cancel_research
 
     ok, msg, data = cancel_research(
-        str(target["name"]), tech_id, actor_id=user.get("id") or user.get("telegram_id")
+        str(target["name"]),
+        tech_id,
+        actor_id=user.get("id") or user.get("telegram_id"),
+        allow_secret=is_admin(user),
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
@@ -404,13 +426,26 @@ def api_research_cancel(request: Request, body: dict | None = None):
 
 @app.get("/api/my_faction")
 @app.get("/api/faction/my")
-def api_my_faction(request: Request):
+async def api_my_faction(request: Request):
     """Вернуть группировку текущего пользователя (по faction_name или owner_telegram_id)."""
     user = _get_request_user(request)
     faction = get_faction_for_user(user)
     if not faction:
         raise HTTPException(status_code=404, detail="Группировка не привязана")
-    return faction
+    result = dict(faction)
+    try:
+        from bot.news import summarize_faction_news
+
+        summary = await summarize_faction_news(str(result.get("name") or ""))
+    except Exception as e:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("warlord.api").warning("Не удалось получить пересказ группировки: %s", e)
+        summary = ""
+    if not summary or summary == "пересказ недоступен":
+        summary = str(result.get("description") or "").strip() or "нет новых новостей"
+    result["summary"] = summary
+    return result
 
 
 @app.get("/api/factions")

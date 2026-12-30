@@ -14,7 +14,7 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 
 from core.db_manager import CountryDB
-from core.economy import apply_economy_tick
+from core.economy import apply_bankruptcy, apply_economy_tick
 from core.military import apply_stability_change, clamp_army, volunteer_growth
 from core.population import apply_population_tick, population_growth_components
 from core.research import complete_due_research
@@ -114,6 +114,10 @@ def _apply_manual_overrides(data: dict, overrides: dict) -> dict:
         except (TypeError, ValueError):
             continue
     return data
+
+
+_NEG_BUDGET_TICKS_PER_DAY = 12
+_negative_budget_partial_ticks: dict[int, int] = {}
 
 
 class Scheduler:
@@ -304,15 +308,22 @@ class Scheduler:
                 )
                 pop_diag_logged = True
 
-            # 4. Дни отрицательного бюджета (используются в формуле добровольцев/дезертирства)
+            # 4. Дни отрицательного бюджета (12 тиков = 1 сутки; >3 суток — банкротство)
             budget_now = float(data.get("budget", 0) or 0)
             if budget_now < 0:
-                data["negative_budget_days"] = int(data.get("negative_budget_days", 0) or 0) + 1
+                partial = _negative_budget_partial_ticks.get(cid, 0) + 1
+                if partial >= _NEG_BUDGET_TICKS_PER_DAY:
+                    partial = 0
+                    data["negative_budget_days"] = int(data.get("negative_budget_days", 0) or 0) + 1
+                _negative_budget_partial_ticks[cid] = partial
             else:
                 data["negative_budget_days"] = 0
+                _negative_budget_partial_ticks.pop(cid, None)
             neg_days = int(data.get("negative_budget_days", 0) or 0)
+            if neg_days > 3:
+                data = apply_bankruptcy(data)
 
-            # 5. Редкий прирост добровольцев (дробная ставка 0..+1/сутки) и дезертирство (%),
+            # 5. Прирост добровольцев (дробная ставка 0..+5/сутки) и дезертирство (%),
             #    12 тиков в сутках. Добровольцы переходят из населения в солдат;
             #    дезертиры возвращаются в население.
             pop = max(0, int(data.get("population", 0) or 0))
@@ -326,7 +337,7 @@ class Scheduler:
                 data.get("stability", 70),
                 data.get("happiness", 50),
                 data.get("war_support", 50),
-                data.get("happiness", 50),
+                data.get("support_gov", 50),
                 budget_now,
                 neg_days,
             )
@@ -421,10 +432,11 @@ class Scheduler:
 
             # changes_log reason=research_done с country и tech_id
             for comp in completed_research:
+                secret_mark = ", secret=true" if comp.get("secret") else ""
                 await self.db.save_change_log(
                     name,
                     f"[research_done] {name}: исследование завершено "
-                    f"tech_id={comp['tech_id']} ({comp.get('name', '')}), reason=research_done",
+                    f"tech_id={comp['tech_id']} ({comp.get('name', '')}), reason=research_done{secret_mark}",
                     event_type="research_done",
                     field="research_json",
                     old_value=f"{comp['tech_id']}: in_progress",
@@ -432,6 +444,12 @@ class Scheduler:
                     reason="research_done",
                     entity="country",
                 )
+                if not comp.get("secret"):
+                    try:
+                        from core.research_publish import publish_research_finish
+                        await publish_research_finish(self.bot, name, comp["tech_id"])
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("Публикация завершения исследования %s: %s", comp["tech_id"], e)
 
             # Логируем каждое изменённое формулами поле с причиной economy/population
             for field in (
