@@ -555,3 +555,163 @@ def start_fuel_research(country_name: str, tech_id: str | None = None) -> tuple[
         return True, msg, data
     finally:
         conn.close()
+
+
+def assign_research(
+    country_name: str,
+    tech_id: str,
+    state: str = "started",  # "started" or "completed"
+    allow_secret: bool = False,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Админ-функция: назначить исследование стране (старт или завершение).
+
+    Бypass normal validation for admin use cases.
+    state="started": начинает исследование (списывает бюджет, выделяет слот)
+    state="completed": сразу завершает исследование (без ожидания таймера)
+    """
+    tech_id = str(tech_id or "").strip()
+    tech = get_tech(tech_id)
+    if not tech:
+        return False, "Исследование не найдено", None
+
+    secret = bool(tech.get("secret"))
+    if secret and not (allow_secret or _secret_allowed_by_country(tech, country_name)):
+        return False, "Секретное исследование доступно только админу/Паониции", None
+
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _fetch_country(conn, country_name)
+        if not row:
+            conn.rollback()
+            return False, f"Страна '{country_name}' не найдена", None
+
+        state_obj = normalize_state(row.get("research_json"))
+
+        if state == "started":
+            # Начинаем исследование (с проверкой требований, но без жесткого бюджета)
+            ok, err = validate_start(tech_id, state_obj, row, allow_secret=allow_secret)
+            if not ok:
+                conn.rollback()
+                return False, err, None
+
+            # Добавляем как активное
+            active_item = add_active_item(state_obj, tech)
+            cost = int(tech["cost"])
+            try:
+                budget_old = float(row.get("budget") or 0)
+            except (TypeError, ValueError):
+                budget_old = 0.0
+            budget_new = budget_old - cost
+            if abs(budget_new - round(budget_new)) < 1e-9:
+                budget_new = int(round(budget_new))
+            new_json = serialize_state(state_obj)
+            try:
+                conn.execute(
+                    "UPDATE countries SET budget = ?, research_json = ?, res_slots_used = ?, updated_at = ? WHERE id = ?",
+                    (budget_new, new_json, active_slots_used(state_obj), _now_iso(), row["id"]),
+                )
+            except sqlite3.OperationalError:
+                conn.execute(
+                    "UPDATE countries SET budget = ?, research_json = ?, updated_at = ? WHERE id = ?",
+                    (budget_new, new_json, _now_iso(), row["id"]),
+                )
+            _write_research_log(
+                conn,
+                country_name,
+                tech_id,
+                tech["name"],
+                action=f"админ-назначение исследования (стоимость {cost}, {tech['hours']} ч)",
+                reason="admin_research_assign",
+                old_value=f"{tech_id}: not_started",
+                new_value=f"{tech_id}: in_progress ends_at={active_item['ends_at']}",
+                admin_id=None,
+                secret=secret,
+            )
+            conn.commit()
+            return True, f"Исследование начато: {tech['name']}", {
+                "budget": budget_new,
+                "tech_id": tech_id,
+                "started_at": active_item["started_at"],
+                "ends_at": active_item["ends_at"],
+                "cost": cost,
+                "hours": int(tech["hours"]),
+                "slots_used": active_slots_used(state_obj),
+                "slots_max": MAX_RESEARCH_SLOTS,
+                "secret": secret,
+                "known_to_all": bool(tech.get("known_to_all", False)),
+            }
+
+        elif state == "completed":
+            # Мгновенно завершаем исследование
+            # Находим активное исследование или добавляем в завершенные
+            completed_now = []
+            for item in state_obj.get("active", []):
+                if item.get("tech_id") == tech_id:
+                    # Помечаем как завершенное
+                    item["ended_at"] = _now_iso()
+                    completed_now.append(item)
+                    # Убираем из активных
+                    state_obj["active"] = [a for a in state_obj.get("active", []) if a.get("tech_id") != tech_id]
+                    # Добавляем в завершенные
+                    if tech_id not in set(state_obj.get("completed", [])):
+                        state_obj.setdefault("completed", []).append(tech_id)
+                    # Добавляем в unlocked если еще нет
+                    tech_name = tech.get("name", tech_id)
+                    already = any(u.get("tech_id") == tech_id for u in state_obj.get("unlocked", []))
+                    if not already:
+                        state_obj.setdefault("unlocked", []).append({
+                            "tech_id": tech_id,
+                            "name": tech_name,
+                            "branch": tech.get("branch", ""),
+                            "applied_at": _now_iso(),
+                            "effects": tech.get("effects", ""),
+                            "cost": int(item.get("cost", tech["cost"])),
+                            "hours": int(item.get("hours", tech["hours"])),
+                            "secret": secret,
+                        })
+                    break
+
+            new_json = serialize_state(state_obj)
+            try:
+                conn.execute("UPDATE countries SET research_json = ?, updated_at = ? WHERE id = ?",
+                    (new_json, _now_iso(), row["id"]))
+            except sqlite3.OperationalError:
+                conn.execute("UPDATE countries SET research_json = ?, updated_at = ? WHERE id = ?",
+                    (new_json, _now_iso(), row["id"]))
+
+            _write_research_log(
+                conn,
+                country_name,
+                tech_id,
+                tech.get("name", tech_id),
+                action="админ-завершение исследования",
+                reason="admin_research_complete",
+                old_value=f"{tech_id}: in_progress" if any(a.get("tech_id") == tech_id for a in state_obj.get("active", [])) else f"{tech_id}: not_started",
+                new_value=f"{tech_id}: completed",
+                admin_id=None,
+                secret=secret,
+            )
+            conn.commit()
+            return True, f"Исследование завершено: {tech.get('name', tech_id)}", {
+                "tech_id": tech_id,
+                "name": tech.get("name", tech_id),
+                "completed_at": _now_iso(),
+                "secret": secret,
+                "known_to_all": bool(tech.get("known_to_all", False)),
+            }
+
+        else:
+            conn.rollback()
+            return False, f"Неверное состояние: {state}, ожидается 'started' или 'completed'", None
+
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+

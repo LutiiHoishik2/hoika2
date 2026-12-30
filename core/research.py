@@ -896,24 +896,4 @@ def complete_due_research(country_data: dict[str, Any], now: datetime | None = N
         return []
     state["active"] = still_active
     country_data["research_json"] = serialize_state(state)
-
-    # Применение эффектов: инфраструктурные исследования добавляются в реестр industry_json
-    infra = [c for c in completed_now if c["branch"] == "infrastructure"]
-    if infra:
-        industry = _industry_list(country_data)
-        changed = False
-        for comp in infra:
-            if any(isinstance(x, dict) and x.get("tech_id") == comp["tech_id"] for x in industry):
-                continue
-            industry.append({
-                "type": "research_unlock",
-                "object": comp["tech_id"],
-                "tech_id": comp["tech_id"],
-                "name": comp["name"],
-                "source": "research",
-                "count": 1,
-            })
-            changed = True
-        if changed:
-            country_data["industry_json"] = json.dumps(industry, ensure_ascii=False)
     return completed_now
