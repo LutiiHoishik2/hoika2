@@ -412,6 +412,8 @@ class CountryDB:
                     afk_budget_start = ?, afk_income_daily = ?,
                     build_slots_used = ?, np_slots_used = ?, res_slots_used = ?,
                     army_accumulator = ?, mob_accumulator = ?,
+                    industry_json = COALESCE(?, industry_json),
+                    research_json = COALESCE(?, research_json),
                     status = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -450,6 +452,8 @@ class CountryDB:
                     data.get("res_slots_used", 0),
                     data.get("army_accumulator", 0.0),
                     data.get("mob_accumulator", 0.0),
+                    data.get("industry_json"),
+                    data.get("research_json"),
                     data.get("status", "active"),
                     self._now_iso(),
                     country_id,

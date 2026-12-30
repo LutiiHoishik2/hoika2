@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#a16207"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" rx="28" fill="url(#g)"/>
+  <circle cx="520" cy="80" r="120" fill="#ffffff" opacity="0.08"/>
+  <circle cx="120" cy="300" r="150" fill="#ffffff" opacity="0.06"/>
+  <text x="320" y="160" text-anchor="middle" font-size="88">🏗</text>
+  <text x="320" y="235" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" fill="#f8fafc">Полигон</text>
+  <text x="320" y="275" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#e2e8f0" opacity="0.75">Инфраструктура · Warlord RP</text>
+</svg>

@@ -17,6 +17,7 @@ from core.db_manager import CountryDB
 from core.economy import apply_economy_tick
 from core.military import apply_stability_change, clamp_army, volunteer_growth
 from core.population import apply_population_tick, population_growth_components
+from core.research import complete_due_research
 from bot.growth import calculate_capacity as calculate_growth_capacity
 
 from bot.config import (
@@ -407,9 +408,30 @@ class Scheduler:
                 data["soldiers"] = int(data.get("army_infantry", 0) or 0)
                 data["support_war"] = data.get("war_support", 50)
 
+            # Block 5: завершение исследований по времени (research_json.active → completed)
+            completed_research: list[dict] = []
+            try:
+                completed_research = complete_due_research(data)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Завершение исследований %s: ошибка: %s", name, e)
+
             # Сохраняем в БД
             await self.db.save_country(cid, data)
             updated += 1
+
+            # changes_log reason=research_done с country и tech_id
+            for comp in completed_research:
+                await self.db.save_change_log(
+                    name,
+                    f"[research_done] {name}: исследование завершено "
+                    f"tech_id={comp['tech_id']} ({comp.get('name', '')}), reason=research_done",
+                    event_type="research_done",
+                    field="research_json",
+                    old_value=f"{comp['tech_id']}: in_progress",
+                    new_value=f"{comp['tech_id']}: completed",
+                    reason="research_done",
+                    entity="country",
+                )
 
             # Логируем каждое изменённое формулами поле с причиной economy/population
             for field in (

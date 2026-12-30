@@ -684,6 +684,7 @@
                     '<td><span class="status-chip status-'+c.status+'">'+escapeHtml(UI ? UI.statusLabel(c.status,true) : c.status)+'</span></td>'+
                     '<td>'+
                     '<button class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" onclick="openEditCountryModal(this.dataset.name)">'+escapeHtml(tr("edit_short"))+'</button> '+
+                    '<a class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" href="/dashboard.html?country='+encodeURIComponent(c.name)+'" title="Открыть дашборд этой страны с правами редактирования">✏️ Редактировать как страну</a> '+
                     '<button class="btn btn-sm btn-danger" data-name="'+escapeHtml(c.name)+'" onclick="deleteCountryConfirm(this.dataset.name)">'+escapeHtml(tr("delete_short"))+'</button>'+
                     '</td></tr>';
             }).join('');

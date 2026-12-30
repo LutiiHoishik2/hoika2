@@ -1,0 +1,629 @@
+"""
+core/research.py
+Справочник исследований Warlord RP: уровни, требования, состояние research_json,
+старт/отмена/завершение. Все формулы (стоимость, время, слоты, требования) — Python.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("warlord.research")
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+CATALOG_PATH = ROOT_DIR / "research_tree.json"
+
+MAX_RESEARCH_SLOTS = 2
+
+# Уровни из rules.txt [8] ИССЛЕДОВАНИЯ
+RESEARCH_LEVELS: dict[str, dict[str, Any]] = {
+    "superlight": {"name": "Сверхлёгкое", "hours": 6, "cost": 1000, "buildings": {}},
+    "light": {"name": "Лёгкое", "hours": 12, "cost": 3000, "buildings": {}},
+    "medium": {"name": "Среднее", "hours": 24, "cost": 7000, "buildings": {}},
+    "heavy": {
+        "name": "Тяжёлое", "hours": 48, "cost": 15000,
+        "buildings": {"military_factory": 1},
+    },
+    "superheavy": {
+        "name": "Сверхтяжёлое", "hours": 72, "cost": 30000,
+        "buildings": {"research_center": 1},
+    },
+    "special": {
+        "name": "Особое", "hours": 96, "cost": 45000,
+        "buildings": {"research_center": 1, "military_factory": 1},
+    },
+    "strategic": {
+        "name": "Стратегическое", "hours": 120, "cost": 60000,
+        "buildings": {"research_center": 2, "military_factory": 1},
+    },
+}
+
+BRANCHES: tuple[dict[str, str], ...] = (
+    {"id": "firearm", "name": "Стрелковое вооружение", "icon": "🔫"},
+    {"id": "armor", "name": "Броня и снаряжение", "icon": "🛡"},
+    {"id": "vehicles", "name": "Бронетехника и транспорт", "icon": "🚙"},
+    {"id": "drones", "name": "Дроны", "icon": "🛩"},
+    {"id": "missiles", "name": "Ракеты", "icon": "🚀"},
+    {"id": "pvo", "name": "ПВО и РЭБ", "icon": "📡"},
+    {"id": "navy", "name": "Флот", "icon": "⚓"},
+    {"id": "infrastructure", "name": "Инфраструктура", "icon": "🏗"},
+)
+_BRANCH_BY_ID = {b["id"]: b for b in BRANCHES}
+
+# Запрещённое к исследованию (rules.txt [3], [8]).
+# Короткие аббревиатуры ищем отдельными словами, основы — с начала слова,
+# чтобы не ловить «комплексы» на «омп» и т.п.
+FORBIDDEN_PATTERNS: tuple[str, ...] = (
+    r"(?<![а-яёa-z])танк",
+    r"(?<![а-яёa-z])(бмп|бмд|бтр|сау|рсзо|омп|рофло)(?![а-яёa-z])",
+    r"гусеничн",
+    r"(?<![а-яёa-z])самол[её]т",
+    r"(?<![а-яёa-z])авиац",
+    r"(?<![а-яёa-z])авианос",
+    r"(?<![а-яёa-z])косм(ос|ич)",
+    r"(?<![а-яёa-z])спутник",
+    r"(?<![а-яёa-z])лазер",
+    r"(?<![а-яёa-z])плазм",
+    r"(?<![а-яёa-z])ядерн",
+    r"боевы[ех]?\s+робот",
+    r"массового\s+поражения",
+    r"(?<![а-яёa-z])(линкор|крейсер|фрегат|эсминец)",
+    r"(?<![а-яёa-z])подводн",
+)
+_FORBIDDEN_RE = re.compile("|".join(FORBIDDEN_PATTERNS), re.IGNORECASE)
+
+_BUILDING_ALIASES: dict[str, tuple[str, ...]] = {
+    "military_factory": (
+        "military_factory", "военный завод", "военный_завод", "воензавод",
+        "оружейный завод", "оборонный завод", "mil_factory",
+    ),
+    "research_center": (
+        "research_center", "research centre", "research_centre",
+        "исследовательский центр", "исследовательский_центр", "ниц",
+    ),
+}
+_BUILDING_LABELS = {
+    "military_factory": "военный завод",
+    "research_center": "исследовательский центр",
+}
+
+
+# ---------------------------------------------------------------------------
+# Справочник
+# ---------------------------------------------------------------------------
+def is_forbidden_text(text: str) -> bool:
+    low = str(text or "").casefold().replace("ё", "е")
+    return bool(_FORBIDDEN_RE.search(low))
+
+
+@lru_cache(maxsize=1)
+def get_catalog() -> dict[str, Any]:
+    """Загрузить research_tree.json и нормализовать по уровням правил."""
+    nodes: dict[str, dict[str, Any]] = {}
+    order: dict[str, list[str]] = {b["id"]: [] for b in BRANCHES}
+    if not CATALOG_PATH.exists():
+        log.warning("Справочник исследований не найден: %s", CATALOG_PATH)
+        return {"branches": [dict(b) for b in BRANCHES], "nodes": nodes, "order": order}
+    try:
+        raw = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        log.error("Ошибка чтения %s: %s", CATALOG_PATH, e)
+        return {"branches": [dict(b) for b in BRANCHES], "nodes": nodes, "order": order}
+
+    raw_nodes = raw.get("nodes") if isinstance(raw, dict) else raw
+    if not isinstance(raw_nodes, list):
+        raw_nodes = []
+    for item in raw_nodes:
+        if not isinstance(item, dict):
+            continue
+        tech_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        branch = str(item.get("branch") or "").strip()
+        level = str(item.get("level") or "").strip()
+        if not tech_id or not name or branch not in _BRANCH_BY_ID or level not in RESEARCH_LEVELS:
+            log.warning("Пропущен некорректный узел исследований: %s", item.get("id"))
+            continue
+        lvl = RESEARCH_LEVELS[level]
+        if is_forbidden_text(name + " " + str(item.get("description") or "") + " " + str(item.get("stats") or "")):
+            log.warning("Запрещённый узел исследований исключён: %s", tech_id)
+            continue
+        requires_raw = item.get("requires") if isinstance(item.get("requires"), dict) else {}
+        previous = [str(x) for x in (requires_raw.get("previous") or []) if str(x).strip()]
+        buildings = dict(lvl.get("buildings") or {})
+        extra_buildings = requires_raw.get("buildings")
+        if isinstance(extra_buildings, dict):
+            for k, v in extra_buildings.items():
+                try:
+                    buildings[str(k)] = max(int(buildings.get(str(k), 0)), int(v or 0))
+                except (TypeError, ValueError):
+                    continue
+        stats = item.get("stats")
+        if not isinstance(stats, list):
+            stats = [str(stats)] if stats else []
+        image = item.get("image")
+        node = {
+            "id": tech_id,
+            "name": name,
+            "branch": branch,
+            "branch_name": _BRANCH_BY_ID[branch]["name"],
+            "level": level,
+            "level_name": lvl["name"],
+            "cost": int(lvl["cost"]),
+            "hours": int(lvl["hours"]),
+            "requires": {"buildings": buildings, "previous": previous},
+            "effects": str(item.get("effects") or ""),
+            "image": str(image) if image else None,
+            "description": str(item.get("description") or ""),
+            "stats": [str(s) for s in stats if s],
+        }
+        nodes[tech_id] = node
+        if tech_id not in order[branch]:
+            order[branch].append(tech_id)
+    return {"branches": [dict(b) for b in BRANCHES], "nodes": nodes, "order": order}
+
+
+def get_branches() -> list[dict[str, str]]:
+    return [dict(b) for b in BRANCHES]
+
+
+def get_tech(tech_id: str) -> dict[str, Any] | None:
+    return get_catalog()["nodes"].get(str(tech_id or "").strip())
+
+
+def branch_icon(branch: str) -> str:
+    return _BRANCH_BY_ID.get(branch, {}).get("icon", "🔬")
+
+
+# ---------------------------------------------------------------------------
+# JSON и состояние research_json
+# ---------------------------------------------------------------------------
+def _parse_json(raw: Any, default: Any) -> Any:
+    if isinstance(raw, (dict, list)):
+        return raw
+    text = str(raw or "").strip()
+    if not text:
+        return default
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return default
+
+
+def _now_utc(now: datetime | None = None) -> datetime:
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def normalize_state(raw: Any, now: datetime | None = None) -> dict[str, Any]:
+    """Привести research_json (dict или старый список) к виду active/completed/..."""
+    catalog = get_catalog()["nodes"]
+    data = _parse_json(raw, {})
+    state: dict[str, Any] = {"active": [], "completed": [], "legacy": [], "unlocked": []}
+    moment = _now_utc(now)
+
+    def add_completed(tid: str) -> None:
+        if tid and tid not in state["completed"]:
+            state["completed"].append(tid)
+
+    def add_active(item: dict[str, Any]) -> None:
+        tid = str(item.get("tech_id") or "").strip()
+        tech = catalog.get(tid)
+        if not tech:
+            state["legacy"].append(item)
+            return
+        if tid in state["completed"] or any(a["tech_id"] == tid for a in state["active"]):
+            return
+        started = _parse_dt(item.get("started_at")) or moment
+        ends = _parse_dt(item.get("ends_at")) or (started + timedelta(hours=int(tech["hours"])))
+        state["active"].append({
+            "tech_id": tid,
+            "started_at": _iso(started),
+            "ends_at": _iso(ends),
+            "cost": int(item.get("cost") if item.get("cost") is not None else tech["cost"]),
+            "hours": int(item.get("hours") if item.get("hours") is not None else tech["hours"]),
+        })
+
+    if isinstance(data, dict):
+        for item in data.get("active") or []:
+            if isinstance(item, dict):
+                add_active(item)
+            elif isinstance(item, str) and item in catalog:
+                add_active({"tech_id": item})
+        for item in data.get("completed") or []:
+            if isinstance(item, str):
+                add_completed(item)
+            elif isinstance(item, dict):
+                add_completed(str(item.get("tech_id") or item.get("id") or ""))
+        for item in data.get("legacy") or []:
+            state["legacy"].append(item)
+        for item in data.get("unlocked") or []:
+            if isinstance(item, dict):
+                state["unlocked"].append(item)
+            elif isinstance(item, str):
+                state["unlocked"].append({"tech_id": item})
+    elif isinstance(data, list):
+        # Старый формат: список записей новостей/исследований
+        for item in data:
+            if isinstance(item, str):
+                if item in catalog:
+                    add_completed(item)
+                elif item.strip():
+                    state["legacy"].append(item)
+            elif isinstance(item, dict):
+                tid = str(item.get("tech_id") or "").strip()
+                if tid in catalog:
+                    status = str(item.get("status") or "").strip().lower()
+                    if status in ("completed", "done", "изучено", "завершено") or (
+                        "ended_at" in item and "started_at" not in item
+                    ):
+                        add_completed(tid)
+                    else:
+                        add_active(item)
+                else:
+                    state["legacy"].append(item)
+    return state
+
+
+def serialize_state(state: dict[str, Any]) -> str:
+    out: dict[str, Any] = {
+        "active": list(state.get("active") or []),
+        "completed": list(state.get("completed") or []),
+        "unlocked": list(state.get("unlocked") or []),
+    }
+    legacy = list(state.get("legacy") or [])
+    if legacy:
+        out["legacy"] = legacy
+    return json.dumps(out, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Здания и требования
+# ---------------------------------------------------------------------------
+def _industry_list(country: dict[str, Any]) -> list[Any]:
+    raw = _parse_json(country.get("industry_json"), [])
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, dict):
+        for key in ("items", "buildings", "objects"):
+            if isinstance(raw.get(key), list):
+                return raw[key]
+        return list(raw.values())
+    return []
+
+
+def count_buildings(country: dict[str, Any] | None) -> dict[str, int]:
+    """Посчитать военные заводы и исследовательские центры по industry_json."""
+    c = dict(country or {})
+    counts = {"military_factory": 0, "research_center": 0}
+    for entry in _industry_list(c):
+        count = 1
+        tokens: list[str] = []
+        if isinstance(entry, str):
+            tokens.append(entry)
+        elif isinstance(entry, dict):
+            try:
+                count = max(1, int(entry.get("count") or 1))
+            except (TypeError, ValueError):
+                count = 1
+            for key in ("type", "object", "key", "id", "tech_id", "name", "object_name", "title"):
+                if entry.get(key) is not None:
+                    tokens.append(str(entry.get(key)))
+        else:
+            continue
+        low_tokens = [" ".join(t.casefold().replace("ё", "е").split()) for t in tokens if t]
+        joined = " ".join(low_tokens)
+        for bkey, aliases in _BUILDING_ALIASES.items():
+            if any(alias in joined for alias in aliases):
+                counts[bkey] += count
+                break
+    # Фолбэк по старой числовой колонке
+    try:
+        legacy_mil = int(float(c.get("num_military_factories") or 0))
+    except (TypeError, ValueError):
+        legacy_mil = 0
+    counts["military_factory"] = max(counts["military_factory"], legacy_mil)
+    return counts
+
+
+def check_requirements(
+    tech: dict[str, Any],
+    state: dict[str, Any],
+    country: dict[str, Any] | None,
+) -> tuple[bool, str]:
+    """Проверить здания и предыдущие исследования. Возвращает (ok, причина)."""
+    missing: list[str] = []
+    completed = set(state.get("completed") or [])
+    requires = tech.get("requires") or {}
+    catalog = get_catalog()["nodes"]
+    for prev_id in requires.get("previous") or []:
+        if prev_id not in completed:
+            prev_name = (catalog.get(prev_id) or {}).get("name") or prev_id
+            missing.append(f"Требуется предыдущее исследование: {prev_name}")
+    counts = count_buildings(country)
+    buildings = requires.get("buildings") or {}
+    for bkey, need in buildings.items():
+        need_int = int(need or 0)
+        if need_int <= 0:
+            continue
+        have = int(counts.get(bkey, 0))
+        if have >= need_int:
+            continue
+        if bkey == "military_factory":
+            missing.append("Нужен военный завод")
+        elif bkey == "research_center":
+            if need_int <= 1:
+                missing.append("Нужен исследовательский центр")
+            else:
+                missing.append(f"Нужны {need_int} исследовательских центра")
+        else:
+            missing.append(f"Нужно здание: {bkey} ({need_int})")
+    if missing:
+        return False, "; ".join(missing)
+    return True, ""
+
+
+def requirements_text(tech: dict[str, Any]) -> list[str]:
+    """Человекочитаемый список требований для карточки/модалки."""
+    items: list[str] = []
+    catalog = get_catalog()["nodes"]
+    for key, need in (tech.get("requires") or {}).get("buildings", {}).items():
+        label = _BUILDING_LABELS.get(key, key)
+        items.append(f"{label.capitalize() if key == 'military_factory' else label.capitalize()}: {need} шт.")
+    for prev_id in (tech.get("requires") or {}).get("previous", []):
+        name = (catalog.get(prev_id) or {}).get("name") or prev_id
+        items.append(f"Предыдущее исследование: {name}")
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Старт / отмена / статусы
+# ---------------------------------------------------------------------------
+def get_active_item(state: dict[str, Any], tech_id: str) -> dict[str, Any] | None:
+    for item in state.get("active") or []:
+        if item.get("tech_id") == tech_id:
+            return item
+    return None
+
+
+def validate_start(
+    tech_id: str,
+    state: dict[str, Any],
+    country: dict[str, Any] | None,
+    now: datetime | None = None,
+) -> tuple[bool, str]:
+    """Проверить возможность старта исследования (без списания денег)."""
+    tech = get_tech(tech_id)
+    if not tech:
+        return False, "Исследование не найдено"
+    if is_forbidden_text(tech.get("name", "") + " " + tech.get("description", "")):
+        return False, "Запрещено исследовать"
+    completed = set(state.get("completed") or [])
+    if tech_id in completed:
+        return False, "Уже исследовано"
+    if get_active_item(state, tech_id):
+        return False, "Уже в процессе"
+    if len(state.get("active") or []) >= MAX_RESEARCH_SLOTS:
+        return False, f"Лимит {MAX_RESEARCH_SLOTS} исследования"
+    try:
+        budget = float((country or {}).get("budget") or 0)
+    except (TypeError, ValueError):
+        budget = 0.0
+    if budget < float(tech["cost"]):
+        return False, "Недостаточно средств"
+    ok, reason = check_requirements(tech, state, country)
+    if not ok:
+        return False, reason
+    return True, ""
+
+
+def make_active_item(tech: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    started = _now_utc(now)
+    ends = started + timedelta(hours=int(tech["hours"]))
+    return {
+        "tech_id": tech["id"],
+        "started_at": _iso(started),
+        "ends_at": _iso(ends),
+        "cost": int(tech["cost"]),
+        "hours": int(tech["hours"]),
+    }
+
+
+def add_active_item(state: dict[str, Any], tech: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    item = make_active_item(tech, now)
+    state.setdefault("active", []).append(item)
+    return item
+
+
+def remove_active_item(state: dict[str, Any], tech_id: str) -> tuple[bool, str]:
+    active = list(state.get("active") or [])
+    remaining = [a for a in active if a.get("tech_id") != tech_id]
+    if len(remaining) == len(active):
+        return False, "Исследование не запущено"
+    state["active"] = remaining
+    return True, ""
+
+
+def node_status(
+    tech: dict[str, Any],
+    state: dict[str, Any],
+    country: dict[str, Any] | None,
+    now: datetime | None = None,
+) -> tuple[str, str, bool]:
+    """Вернуть (status, reason, requirements_ok)."""
+    tech_id = tech["id"]
+    if tech_id in set(state.get("completed") or []):
+        return "completed", "", True
+    if get_active_item(state, tech_id):
+        return "in_progress", "", True
+    ok, reason = check_requirements(tech, state, country)
+    if not ok:
+        return "locked", reason, False
+    return "available", "", True
+
+
+# ---------------------------------------------------------------------------
+# Дерево для API/фронта
+# ---------------------------------------------------------------------------
+def research_tree_for_country(country: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """Построить дерево исследований со статусом для конкретной страны."""
+    moment = _now_utc(now)
+    c = dict(country or {})
+    state = normalize_state(c.get("research_json"), moment)
+    catalog = get_catalog()
+    nodes_by_id = catalog["nodes"]
+    active_by_id = {a["tech_id"]: a for a in state["active"]}
+
+    def enrich(tech: dict[str, Any]) -> dict[str, Any]:
+        status, reason, req_ok = node_status(tech, state, c, moment)
+        out = dict(tech)
+        out["status"] = status
+        out["status_label"] = {
+            "completed": "Изучено",
+            "in_progress": "В процессе",
+            "available": "Доступно",
+            "locked": "Недоступно",
+        }.get(status, status)
+        out["requirements_ok"] = req_ok
+        out["lock_reason"] = reason
+        out["requirements_text"] = requirements_text(tech)
+        out["icon"] = branch_icon(tech["branch"])
+        active_item = active_by_id.get(tech["id"])
+        if status == "in_progress" and active_item:
+            ends = _parse_dt(active_item.get("ends_at"))
+            started = _parse_dt(active_item.get("started_at"))
+            remaining = max(0, int((ends - moment).total_seconds())) if ends else 0
+            total = 0.0
+            if ends and started:
+                total = max(1.0, (ends - started).total_seconds())
+            progress = 100.0 if total <= 0 else max(0.0, min(100.0, (1.0 - remaining / total) * 100.0))
+            out["active"] = {
+                **active_item,
+                "remaining_seconds": remaining,
+                "progress_percent": round(progress, 1),
+            }
+        return out
+
+    branches_out: list[dict[str, Any]] = []
+    completed_set = set(state.get("completed") or [])
+    for branch in catalog["branches"]:
+        ids = catalog["order"].get(branch["id"]) or []
+        nodes = [enrich(nodes_by_id[i]) for i in ids if i in nodes_by_id]
+        branches_out.append({
+            **branch,
+            "nodes": nodes,
+            "total": len(nodes),
+            "completed_count": sum(1 for n in nodes if n["id"] in completed_set),
+            "available_count": sum(1 for n in nodes if n["status"] == "available"),
+        })
+    return {
+        "country": c.get("name"),
+        "budget": c.get("budget", 0),
+        "slots": {"used": len(state["active"]), "max": MAX_RESEARCH_SLOTS},
+        "active": [
+            {
+                **a,
+                "name": (nodes_by_id.get(a["tech_id"]) or {}).get("name", a["tech_id"]),
+            }
+            for a in state["active"]
+        ],
+        "completed": state["completed"],
+        "unlocked": state["unlocked"],
+        "branches": branches_out,
+        "now": _iso(moment),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Завершение исследований (scheduler)
+# ---------------------------------------------------------------------------
+def complete_due_research(country_data: dict[str, Any], now: datetime | None = None) -> list[dict[str, Any]]:
+    """Завершить активные исследования с истёкшим ends_at.
+
+    Мутирует country_data['research_json'] и (для инфраструктуры) industry_json.
+    Возвращает список завершённых исследований [{tech_id, name, branch, effects}].
+    """
+    if "research_json" not in country_data and "research_json" not in (country_data.keys() if hasattr(country_data, "keys") else ()):
+        return []
+    moment = _now_utc(now)
+    state = normalize_state(country_data.get("research_json"), moment)
+    if not state["active"]:
+        return []
+    completed_now: list[dict[str, Any]] = []
+    still_active: list[dict[str, Any]] = []
+    for item in state["active"]:
+        ends = _parse_dt(item.get("ends_at"))
+        if ends is None or ends > moment:
+            still_active.append(item)
+            continue
+        tech_id = str(item.get("tech_id") or "")
+        tech = get_tech(tech_id)
+        if not tech:
+            continue
+        if tech_id not in state["completed"]:
+            state["completed"].append(tech_id)
+        if not any(u.get("tech_id") == tech_id for u in state["unlocked"]):
+            state["unlocked"].append({
+                "tech_id": tech_id,
+                "name": tech["name"],
+                "branch": tech["branch"],
+                "applied_at": _iso(moment),
+                "effects": tech.get("effects") or "",
+                "cost": int(item.get("cost") if item.get("cost") is not None else tech["cost"]),
+                "hours": int(item.get("hours") if item.get("hours") is not None else tech["hours"]),
+            })
+        completed_now.append({
+            "tech_id": tech_id,
+            "name": tech["name"],
+            "branch": tech["branch"],
+            "effects": tech.get("effects") or "",
+        })
+    if not completed_now:
+        return []
+    state["active"] = still_active
+    country_data["research_json"] = serialize_state(state)
+
+    # Применение эффектов: инфраструктурные исследования добавляются в реестр industry_json
+    infra = [c for c in completed_now if c["branch"] == "infrastructure"]
+    if infra:
+        industry = _industry_list(country_data)
+        changed = False
+        for comp in infra:
+            if any(isinstance(x, dict) and x.get("tech_id") == comp["tech_id"] for x in industry):
+                continue
+            industry.append({
+                "type": "research_unlock",
+                "object": comp["tech_id"],
+                "tech_id": comp["tech_id"],
+                "name": comp["name"],
+                "source": "research",
+                "count": 1,
+            })
+            changed = True
+        if changed:
+            country_data["industry_json"] = json.dumps(industry, ensure_ascii=False)
+    return completed_now

@@ -313,19 +313,93 @@ def _get_country_for_user(user: dict[str, Any]) -> dict[str, Any] | None:
         conn.close()
 
 
-@app.get("/api/my_country")
-@app.get("/api/country/my")
-def api_my_country(request: Request, include: str | None = None):
-    """Вернуть страну текущего пользователя (по country_name или owner_telegram_id)."""
-    user = _get_request_user(request)
+def _resolve_target_country(user: dict[str, Any], country_name: str | None = None) -> dict[str, Any]:
+    """Целевая страна запроса: игроку — только своя, админу (role=admin) — любая по имени."""
+    requested = str(country_name or "").strip()
+    if requested:
+        if is_admin(user):
+            country = get_country_by_name(requested)
+            if not country:
+                raise HTTPException(status_code=404, detail="Страна не найдена")
+            return dict(country)
+        own = _get_country_for_user(user)
+        if not own:
+            raise HTTPException(status_code=404, detail="Страна не привязана")
+        if str(own.get("name") or "").strip().casefold() != requested.casefold():
+            raise HTTPException(status_code=403, detail="Доступ только к своей стране")
+        return own
     country = _get_country_for_user(user)
     if not country:
         raise HTTPException(status_code=404, detail="Страна не привязана")
-    result = dict(country)
+    return country
+
+
+@app.get("/api/my_country")
+@app.get("/api/country/my")
+def api_my_country(request: Request, include: str | None = None, country: str | None = None):
+    """Вернуть страну текущего пользователя (админу можно ?country=любая)."""
+    user = _get_request_user(request)
+    target = _resolve_target_country(user, country)
+    result = dict(target)
     if include and "breakdown" in str(include).lower():
         from api.breakdown import build_country_breakdown
         result["breakdown"] = build_country_breakdown(result)
     return result
+
+
+# =====================================================================
+# Исследования (дерево, старт, отмена)
+# =====================================================================
+
+@app.get("/api/research/tree")
+def api_research_tree(request: Request, country: str | None = None):
+    """Дерево исследований со статусами для своей страны (админу — для любой ?country=)."""
+    user = _get_request_user(request)
+    target = _resolve_target_country(user, country)
+    from api.research_service import get_research_tree
+
+    tree = get_research_tree(str(target["name"]))
+    if not tree:
+        raise HTTPException(status_code=404, detail="Страна не найдена")
+    return tree
+
+
+@app.post("/api/research/start")
+def api_research_start(request: Request, body: dict | None = None):
+    """Запустить исследование: слоты < 2, бюджет, требования; changes_log reason=research."""
+    user = _get_request_user(request)
+    body = body or {}
+    tech_id = str(body.get("tech_id") or "").strip()
+    if not tech_id:
+        raise HTTPException(status_code=400, detail="Нужен tech_id")
+    target = _resolve_target_country(user, body.get("country"))
+    from api.research_service import start_research
+
+    ok, msg, data = start_research(
+        str(target["name"]), tech_id, actor_id=user.get("id") or user.get("telegram_id")
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
+
+
+@app.post("/api/research/cancel")
+def api_research_cancel(request: Request, body: dict | None = None):
+    """Отменить исследование: прогресс сбрасывается, деньги не возвращаются."""
+    user = _get_request_user(request)
+    body = body or {}
+    tech_id = str(body.get("tech_id") or "").strip()
+    if not tech_id:
+        raise HTTPException(status_code=400, detail="Нужен tech_id")
+    target = _resolve_target_country(user, body.get("country"))
+    from api.research_service import cancel_research
+
+    ok, msg, data = cancel_research(
+        str(target["name"]), tech_id, actor_id=user.get("id") or user.get("telegram_id")
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
 
 
 @app.get("/api/my_faction")

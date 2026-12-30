@@ -484,6 +484,46 @@ def api_admin_edit_country(
     return {"ok": True, "message": msg}
 
 
+@router.post("/country/{name}/research/start")
+def api_admin_research_start(
+    name: str,
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Запустить исследование для любой страны (админ)."""
+    tech_id = str((body or {}).get("tech_id") or "").strip()
+    if not tech_id:
+        raise HTTPException(status_code=400, detail="Нужен tech_id")
+    from .research_service import start_research
+
+    ok, msg, data = start_research(
+        name, tech_id, actor_id=user.get("id") or user.get("telegram_id")
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, "country": name, **(data or {})}
+
+
+@router.post("/country/{name}/research/cancel")
+def api_admin_research_cancel(
+    name: str,
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Отменить исследование для любой страны (админ)."""
+    tech_id = str((body or {}).get("tech_id") or "").strip()
+    if not tech_id:
+        raise HTTPException(status_code=400, detail="Нужен tech_id")
+    from .research_service import cancel_research
+
+    ok, msg, data = cancel_research(
+        name, tech_id, actor_id=user.get("id") or user.get("telegram_id")
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, "country": name, **(data or {})}
+
+
 @router.post("/country/{name}/delete")
 def api_admin_delete_country(name: str, user: dict[str, Any] = Depends(get_admin_user)) -> dict[str, Any]:
     """Удалить страну из БД."""

@@ -770,6 +770,89 @@
             .assistant-msg { max-width: 94%; }
             .assistant-messages { max-height: 60vh; }
         }
+        /* Исследования Web App */
+        .research-card { display: flex; flex-direction: column; gap: 12px; }
+        .research-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+        .research-stats { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .research-slots, .research-budget { padding: 6px 12px; border-radius: 999px; font-size: 0.84rem; font-weight: 700; background: rgba(59,130,246,0.14); border: 1px solid rgba(59,130,246,0.3); color: #bfdbfe; }
+        .research-budget { background: rgba(34,197,94,0.12); border-color: rgba(34,197,94,0.28); color: #bbf7d0; }
+        .research-active { display: flex; flex-direction: column; gap: 10px; }
+        .research-active-item { padding: 12px 14px; border-radius: 14px; background: var(--card-soft); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; cursor: pointer; }
+        .research-active-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .research-active-name { font-weight: 700; color: var(--text-strong); font-size: 0.92rem; }
+        .research-active-meta { font-size: 0.8rem; color: var(--muted); }
+        .research-progress-track { width: 100%; height: 8px; border-radius: 999px; background: rgba(148,163,184,0.22); overflow: hidden; }
+        .research-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #22c55e); transition: width 0.4s ease; }
+        .research-progress-meta { font-size: 0.78rem; color: var(--muted); }
+        .research-branches { display: flex; flex-wrap: wrap; gap: 8px; }
+        .research-branch-btn { padding: 8px 12px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-family: inherit; font-size: 0.84rem; font-weight: 600; cursor: pointer; min-height: 40px; transition: all 0.18s ease; }
+        .research-branch-btn:hover { border-color: var(--accent); color: var(--text-strong); background: var(--hover); }
+        .research-branch-btn.active { background: rgba(59,130,246,0.16); border-color: rgba(59,130,246,0.45); color: var(--text-strong); }
+        .research-branch-count { opacity: 0.75; font-weight: 500; margin-left: 4px; }
+        .research-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+        .research-node-card { display: flex; flex-direction: column; background: var(--card-soft); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; cursor: pointer; text-align: left; padding: 0; font-family: inherit; color: inherit; transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease; }
+        .research-node-card:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 12px 26px -16px var(--shadow); }
+        .research-node-media { width: 100%; height: 128px; flex: 0 0 128px; border-radius: 14px 14px 0 0; overflow: hidden; background: rgba(15,23,42,0.45); }
+        .research-node-img { width: 100%; height: 128px; object-fit: cover; display: block; border-radius: 14px 14px 0 0; }
+        .research-node-placeholder { width: 100%; height: 128px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: linear-gradient(135deg, rgba(59,130,246,0.22), rgba(15,23,42,0.65)); color: #e2e8f0; padding: 10px; text-align: center; box-sizing: border-box; }
+        .research-ph-icon { font-size: 2rem; line-height: 1; }
+        .research-ph-name { font-size: 0.78rem; font-weight: 700; line-height: 1.2; }
+        .research-node-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+        .research-node-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+        .research-node-name { font-weight: 700; font-size: 0.93rem; color: var(--text-strong); line-height: 1.25; }
+        .research-node-desc { font-size: 0.76rem; color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        .research-node-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 0.78rem; color: var(--muted); margin-top: auto; padding-top: 4px; flex-wrap: wrap; }
+        .research-status-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
+        .research-status-available { background: rgba(34,197,94,0.14); color: #86efac; border: 1px solid rgba(34,197,94,0.3); }
+        .research-status-in_progress { background: rgba(59,130,246,0.15); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
+        .research-status-completed { background: rgba(168,85,247,0.15); color: #d8b4fe; border: 1px solid rgba(168,85,247,0.32); }
+        .research-status-locked { background: rgba(148,163,184,0.12); color: #94a3b8; border: 1px solid rgba(148,163,184,0.25); }
+        .research-node-progress { width: 100%; height: 5px; border-radius: 999px; background: rgba(148,163,184,0.22); overflow: hidden; margin-top: 2px; }
+        .research-node-progress .research-progress-fill { height: 100%; }
+        .research-modal-media { width: 100%; border-radius: 16px; overflow: hidden; margin-bottom: 12px; background: rgba(15,23,42,0.45); }
+        .research-modal-photo { width: 100%; max-height: 260px; height: 220px; object-fit: cover; display: block; border-radius: 16px; }
+        .research-modal-placeholder { height: 220px; border-radius: 16px; }
+        .research-modal-desc { font-size: 0.9rem; line-height: 1.5; color: var(--text); }
+        .research-modal-section { margin-top: 12px; }
+        .research-modal-section h4 { margin: 0 0 6px; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
+        .research-stats-list { margin: 0; padding-left: 18px; font-size: 0.86rem; line-height: 1.5; color: var(--text); }
+        .research-lock-reason { margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(245,158,11,0.35); background: rgba(245,158,11,0.1); color: #fcd34d; font-size: 0.84rem; }
+        .research-modal-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+        .research-action-btn { min-height: 46px; padding: 10px 18px; border-radius: 12px; border: 1px solid rgba(148,163,184,0.3); background: rgba(15,23,42,0.5); color: #e2e8f0; font-weight: 700; font-family: inherit; cursor: pointer; font-size: 0.9rem; }
+        .research-action-btn.primary { border: none; background: linear-gradient(135deg, #3b82f6, #2563eb); color: #fff; }
+        .research-action-btn.danger { border: 1px solid rgba(239,68,68,0.45); background: rgba(239,68,68,0.14); color: #fca5a5; }
+        .research-action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+        #rm-error, #acm-error { margin-top: 10px; }
+        .admin-country-actions { margin: 0 0 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+        .admin-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .admin-edit-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+        .admin-edit-field.full { grid-column: 1 / -1; }
+        .admin-edit-field input, .admin-edit-field textarea, .admin-edit-field select { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.3); background: rgba(15,23,42,0.55); color: #e2e8f0; font-family: inherit; font-size: 0.88rem; }
+        .admin-edit-field textarea { min-height: 90px; resize: vertical; font-family: Consolas, monospace; font-size: 0.8rem; }
+        .admin-edit-field input:focus, .admin-edit-field textarea:focus, .admin-edit-field select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,0.25); }
+        :root[data-theme="light"] .research-slots { color: #1d4ed8; }
+        :root[data-theme="light"] .research-budget { color: #15803d; }
+        :root[data-theme="light"] .research-node-card,
+        :root[data-theme="light"] .research-active-item { background: var(--card); border-color: var(--border); }
+        :root[data-theme="light"] .research-node-placeholder { color: var(--text-strong); }
+        :root[data-theme="light"] .research-status-available { color: #15803d; }
+        :root[data-theme="light"] .research-status-in_progress { color: #1d4ed8; }
+        :root[data-theme="light"] .research-status-completed { color: #7e22ce; }
+        :root[data-theme="light"] .research-lock-reason { color: #b45309; }
+        :root[data-theme="light"] .research-action-btn { background: #fff; color: var(--text); }
+        :root[data-theme="light"] .research-action-btn.primary { color: #fff; }
+        :root[data-theme="light"] .research-action-btn.danger { color: #b91c1c; }
+        :root[data-theme="light"] .admin-edit-field input,
+        :root[data-theme="light"] .admin-edit-field textarea,
+        :root[data-theme="light"] .admin-edit-field select { background: #fff; color: var(--text); }
+        @media (max-width: 768px) {
+            .research-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+            .research-node-media, .research-node-img { height: 104px; flex-basis: 104px; }
+            .research-node-placeholder { height: 104px; }
+            .research-modal-photo, .research-modal-placeholder { height: 170px; }
+            .research-modal-actions .research-action-btn { flex: 1 1 100%; }
+            .admin-edit-grid { grid-template-columns: 1fr; }
+        }
     </style>
 </head>
 <body onload="initDashboard()">
@@ -786,6 +869,7 @@
                     <button class="tab-btn" data-tab="all-countries" data-i18n="tab_all_countries" onclick="switchTab('all-countries')">🌍 Общая статистика</button>
                     <button class="tab-btn" data-tab="tops" data-i18n="tab_tops" onclick="switchTab('tops')">🏆 Топы</button>
                     <button class="tab-btn" data-tab="assistant" onclick="switchTab('assistant')">🤖 Ассистент</button>
+                    <button class="tab-btn" data-tab="research" onclick="switchTab('research')">🔬 Исследования</button>
                 </nav>
                 <div class="header-actions">
                     <div class="ui-controls">
@@ -826,6 +910,9 @@
                             <div class="sub" id="d-party" data-i18n="no_party">Партия: — | Идеология: —</div>
                             <div class="country-status" id="d-status" data-i18n="status_dash">Статус: —</div>
                         </div>
+                    </div>
+                    <div class="admin-country-actions" id="admin-country-actions" style="display:none;">
+                        <button type="button" class="research-action-btn primary" onclick="openAdminCountryEdit()">✏️ Редактировать как страну</button>
                     </div>
                     <div class="stats-row">
                         <div class="stat-card clickable" data-metric="population" role="button" tabindex="0" onclick="openMetricBreakdown('population')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('population');}">
@@ -933,6 +1020,22 @@
                     </form>
                 </div>
             </section>
+
+            <section id="tab-research" class="tab-panel">
+                <div class="top-card research-card">
+                    <div class="research-toolbar">
+                        <div class="ptitle">🔬 Исследования</div>
+                        <div class="research-stats">
+                            <span class="research-slots" id="research-slots">Исследования: 0/2</span>
+                            <span class="research-budget" id="research-budget">Бюджет: 0 ₽</span>
+                        </div>
+                    </div>
+                    <div id="research-active" class="research-active"></div>
+                    <div class="research-branches" id="research-branches" role="tablist" aria-label="Отрасли исследований"></div>
+                    <div id="research-error" class="assistant-error" style="display:none;"></div>
+                    <div id="research-list" class="research-list"></div>
+                </div>
+            </section>
         </main>
         <footer class="footer"><div class="footer-line"></div><div class="footer-text" data-i18n="footer_dashboard">WARLORD RP — Кабинет страны</div></footer>
     </div>
@@ -952,6 +1055,31 @@
                 <button type="button" class="ui-modal-close" aria-label="Закрыть" data-i18n-aria-label="close" onclick="closeBreakdownModal()">✕</button>
             </div>
             <div id="bm-body" class="ui-modal-body"></div>
+        </div>
+    </div>
+    <div id="research-modal" class="ui-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="rm-title" onclick="if(event.target===this)closeResearchModal()">
+        <div class="ui-modal-box research-modal-box">
+            <div class="ui-modal-header">
+                <h3 id="rm-title">Исследование</h3>
+                <button type="button" class="ui-modal-close" aria-label="Закрыть" onclick="closeResearchModal()">✕</button>
+            </div>
+            <div id="rm-body" class="ui-modal-body"></div>
+            <div id="rm-error" class="assistant-error" style="display:none;"></div>
+            <div id="rm-actions" class="research-modal-actions"></div>
+        </div>
+    </div>
+    <div id="admin-country-modal" class="ui-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="acm-title" onclick="if(event.target===this)closeAdminCountryModal()">
+        <div class="ui-modal-box">
+            <div class="ui-modal-header">
+                <h3 id="acm-title">✏️ Редактировать страну</h3>
+                <button type="button" class="ui-modal-close" aria-label="Закрыть" onclick="closeAdminCountryModal()">✕</button>
+            </div>
+            <div id="acm-body" class="ui-modal-body"></div>
+            <div id="acm-error" class="assistant-error" style="display:none;"></div>
+            <div class="research-modal-actions">
+                <button type="button" class="research-action-btn primary" id="acm-save-btn" onclick="saveAdminCountryEdit()">Сохранить</button>
+                <button type="button" class="research-action-btn" onclick="closeAdminCountryModal()">Отмена</button>
+            </div>
         </div>
     </div>
     <script>
@@ -1065,6 +1193,7 @@
             if(tab==='all-countries'){ await loadAllCountries(); }
             if(tab==='tops'){ await loadTops(); }
             if(tab==='assistant'){ await loadAssistantHistory(); }
+            if(tab==='research'){ await loadResearchTree(); }
         }
 
         // ===== ИИ-ассистент Web App =====
@@ -1152,7 +1281,9 @@
         }
         async function loadMyCountry(){
             try {
-                var c=await api("/api/my_country?include=breakdown","GET");
+                var myUrl="/api/my_country?include=breakdown";
+                if(AUTH.isAdmin && ADMIN_TARGET) myUrl+="&country="+encodeURIComponent(ADMIN_TARGET);
+                var c=await api(myUrl,"GET");
                 LAST.country=c; LAST.faction=null;
                 renderCountry(c);
                 return;
@@ -1205,6 +1336,7 @@
             renderSummary(f.description || '—');
             document.getElementById('d-army-infantry').textContent=(f.strength||0).toLocaleString();
             document.getElementById('d-updated').textContent=tr("updated_template",{v:new Date().toLocaleTimeString(UI&&UI.getLang()==='en'?'en-US':'ru-RU')});
+            updateAdminCountryButton(null);
         }
         function openCountryModal(name){
             var modal=document.getElementById('country-modal');
@@ -1251,6 +1383,7 @@
         }
         function showNoCountry(){
             LAST.country=null; LAST.faction=null; LAST.noCountry=true;
+            updateAdminCountryButton(null);
             finishLoading();
             var banner=document.getElementById('d-no-country');
             if(banner) banner.style.display='block';
@@ -1303,6 +1436,7 @@
             document.getElementById('d-army-drones').textContent=(c.army_drones||0).toLocaleString();
             document.getElementById('d-army-navy').textContent=(c.army_navy||0).toLocaleString();
             document.getElementById('d-updated').textContent=tr("updated_template",{v:new Date().toLocaleTimeString(UI&&UI.getLang()==='en'?'en-US':'ru-RU')});
+            updateAdminCountryButton(c);
         }
         async function loadAllCountries(){
             if(!LAST.list) document.getElementById('all-countries-list').innerHTML=skeletonRows(5);
@@ -1533,14 +1667,358 @@
             }
         }
         document.addEventListener('warlord:langchange', rerenderForLanguage);
+        // ===== Исследования Web App =====
+        var AUTH = { loaded:false, isAdmin:false, user:null };
+        var ADMIN_TARGET = '';
+        try { ADMIN_TARGET = new URLSearchParams(window.location.search).get('country') || ''; } catch(e) { ADMIN_TARGET=''; }
+        var RESEARCH = { data:null, branch:null, modalTechId:null, busy:false };
+
+        async function loadAuthState(){
+            try {
+                var me=await api("/api/me","GET");
+                AUTH.user=me||null;
+                AUTH.isAdmin=!!(me && me.role==='admin');
+            } catch(e){ AUTH.user=null; AUTH.isAdmin=false; }
+            AUTH.loaded=true;
+            if(!AUTH.isAdmin) ADMIN_TARGET='';
+            updateAdminCountryButton(LAST.country);
+        }
+        function updateAdminCountryButton(country){
+            var wrap=document.getElementById('admin-country-actions');
+            if(!wrap) return;
+            var show=!!(AUTH.isAdmin && country && country.name && !LAST.faction && !LAST.noCountry);
+            wrap.style.display = show ? 'flex' : 'none';
+        }
+        function researchCountryQuery(url){
+            if(AUTH.isAdmin && ADMIN_TARGET){
+                return url + (url.indexOf('?')===-1?'?':'&') + 'country=' + encodeURIComponent(ADMIN_TARGET);
+            }
+            return url;
+        }
+        function showResearchError(text){
+            var el=document.getElementById('research-error'); if(!el) return;
+            if(!text){ el.style.display='none'; el.textContent=''; return; }
+            el.style.display='block'; el.textContent=text;
+        }
+        function showResearchModalError(text){
+            var el=document.getElementById('rm-error'); if(!el) return;
+            if(!text){ el.style.display='none'; el.textContent=''; return; }
+            el.style.display='block'; el.textContent=text;
+        }
+        function toastMessage(text, type){
+            try { if(UI && typeof UI.toast==='function') UI.toast(text, type||'info'); } catch(e){}
+        }
+        function formatRemaining(seconds){
+            var s=Math.max(0, Math.round(Number(seconds)||0));
+            var d=Math.floor(s/86400); s-=d*86400;
+            var h=Math.floor(s/3600); s-=h*3600;
+            var m=Math.floor(s/60);
+            if(d>0) return d+' д '+h+' ч';
+            if(h>0) return h+' ч '+m+' мин';
+            return m+' мин';
+        }
+        function formatDateTime(iso){
+            if(!iso) return '—';
+            var dt=new Date(iso);
+            if(isNaN(dt.getTime())) return String(iso);
+            try { return dt.toLocaleString(UI && UI.getLang()==='en' ? 'en-US' : 'ru-RU', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}); }
+            catch(e){ return dt.toLocaleString(); }
+        }
+        function findResearchNode(data, techId){
+            var d=data||RESEARCH.data; if(!d) return null;
+            var branches=d.branches||[];
+            for(var i=0;i<branches.length;i++){
+                var nodes=branches[i].nodes||[];
+                for(var j=0;j<nodes.length;j++){
+                    if(nodes[j].id===techId) return { node:nodes[j], branch:branches[i] };
+                }
+            }
+            return null;
+        }
+        function researchImage(node, imgClass, phClass){
+            var cls='research-node-placeholder'+(phClass?' '+phClass:'');
+            var ph='<div class="'+cls+'" style="display:'+(node.image?'none':'flex')+'"><span class="research-ph-icon">'+esc(node.icon||'🔬')+'</span><span class="research-ph-name">'+esc(node.name||'')+'</span></div>';
+            if(!node.image) return ph;
+            return '<img class="'+imgClass+'" src="'+esc(node.image)+'" alt="'+esc(node.name||'')+'" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';">'+ph;
+        }
+        function researchProgressPercent(a){
+            if(!a) return 0;
+            if(a.progress_percent!==undefined && a.progress_percent!==null) return Math.max(0,Math.min(100,Number(a.progress_percent)||0));
+            var s=Date.parse(a.started_at||''), e=Date.parse(a.ends_at||''), now=Date.now();
+            if(isNaN(s)||isNaN(e)||e<=s) return 0;
+            return Math.max(0,Math.min(100,(now-s)/(e-s)*100));
+        }
+        function renderResearchActive(data){
+            var wrap=document.getElementById('research-active'); if(!wrap) return;
+            var active=(data && data.active) || [];
+            if(!active.length){ wrap.innerHTML=''; return; }
+            wrap.innerHTML=active.map(function(a){
+                var found=findResearchNode(data, a.tech_id);
+                var node=found?found.node:null;
+                var info=(node && node.active) || {};
+                var pct=researchProgressPercent(info.ends_at?info:a);
+                var remain=info.remaining_seconds!==undefined?info.remaining_seconds:((Date.parse(a.ends_at||'')-Date.now())/1000);
+                return '<div class="research-active-item" data-tech="'+esc(a.tech_id)+'" onclick="openResearchModal(this.dataset.tech)">'+
+                    '<div class="research-active-head"><span class="research-active-name">'+esc((node&&node.name)||a.name||a.tech_id)+'</span><span class="research-status-badge research-status-in_progress">В процессе · '+esc(String(Math.round(pct)))+'%</span></div>'+
+                    '<div class="research-progress-track"><div class="research-progress-fill" style="width:'+pct+'%"></div></div>'+
+                    '<div class="research-active-meta">Осталось: '+esc(formatRemaining(remain))+' · до '+esc(formatDateTime(a.ends_at))+'</div>'+
+                    '</div>';
+            }).join('');
+        }
+        function renderResearchBranches(data){
+            var wrap=document.getElementById('research-branches'); if(!wrap) return;
+            var branches=(data && data.branches) || [];
+            wrap.innerHTML=branches.map(function(b){
+                var active=b.id===RESEARCH.branch;
+                return '<button type="button" class="research-branch-btn'+(active?' active':'')+'" role="tab" aria-selected="'+(active?'true':'false')+'" data-branch="'+esc(b.id)+'" onclick="selectResearchBranch(this.dataset.branch)">'+esc((b.icon||'')+' '+(b.name||b.id))+'<span class="research-branch-count">'+esc(String(b.completed_count||0))+'/'+esc(String(b.total||0))+'</span></button>';
+            }).join('');
+        }
+        function renderResearchNodes(){
+            var wrap=document.getElementById('research-list'); if(!wrap) return;
+            var data=RESEARCH.data;
+            if(!data){ wrap.innerHTML=skeletonRows(4); return; }
+            var branch=null;
+            (data.branches||[]).forEach(function(b){ if(b.id===RESEARCH.branch) branch=b; });
+            if(!branch){ wrap.innerHTML=emptyState('🔬','Нет исследований в этой отрасли',''); return; }
+            var nodes=branch.nodes||[];
+            if(!nodes.length){ wrap.innerHTML=emptyState('🔬','Нет исследований в этой отрасли',''); return; }
+            var html='<div class="research-grid">';
+            nodes.forEach(function(n){
+                var pct=(n.status==='in_progress' && n.active)?researchProgressPercent(n.active):0;
+                html+='<button type="button" class="research-node-card" data-tech="'+esc(n.id)+'" onclick="openResearchModal(this.dataset.tech)">'+
+                    '<div class="research-node-media">'+researchImage(n,'research-node-img','')+'</div>'+
+                    '<div class="research-node-body">'+
+                        '<div class="research-node-top"><span class="research-node-name">'+esc(n.name||'')+'</span><span class="research-status-badge research-status-'+esc(n.status||'locked')+'">'+esc(n.status_label||n.status||'')+'</span></div>'+
+                        '<div class="research-node-desc">'+esc(n.description||'')+'</div>'+
+                        (n.status==='in_progress'?'<div class="research-node-progress"><div class="research-progress-fill" style="width:'+pct+'%"></div></div>':'')+
+                        '<div class="research-node-foot"><span>'+esc(String(n.hours||0))+' ч</span><span>'+esc(fmtNum(n.cost||0))+' ₽</span></div>'+
+                    '</div>'+
+                '</button>';
+            });
+            html+='</div>';
+            wrap.innerHTML=html;
+        }
+        function renderResearchTree(data){
+            if(!data) return;
+            var slots=data.slots||{used:(data.active||[]).length,max:2};
+            var slotsEl=document.getElementById('research-slots'); if(slotsEl) slotsEl.textContent='Исследования: '+(slots.used||0)+'/'+(slots.max||2);
+            var budgetEl=document.getElementById('research-budget'); if(budgetEl) budgetEl.textContent='Бюджет: '+fmtNum(data.budget||0)+' ₽';
+            renderResearchActive(data);
+            renderResearchBranches(data);
+            renderResearchNodes();
+        }
+        async function loadResearchTree(){
+            showResearchError('');
+            var wrap=document.getElementById('research-list');
+            if(wrap && !RESEARCH.data) wrap.innerHTML=skeletonRows(4);
+            try {
+                var data=await api(researchCountryQuery("/api/research/tree"),"GET");
+                RESEARCH.data=data;
+                var branches=data.branches||[];
+                if(!RESEARCH.branch || !branches.some(function(b){return b.id===RESEARCH.branch;})){
+                    RESEARCH.branch = branches.length ? branches[0].id : null;
+                }
+                renderResearchTree(data);
+                if(LAST.country && data && data.country && LAST.country.name===data.country){
+                    LAST.country.budget=data.budget;
+                    var bEl=document.getElementById('d-budget'); if(bEl) bEl.textContent=fmtNum(data.budget||0)+' ₽';
+                }
+            } catch(err){
+                RESEARCH.data=null;
+                if(wrap) wrap.innerHTML=emptyState('🔬','Ошибка загрузки исследований', err.message||'');
+                showResearchError('Ошибка загрузки исследований: '+(err.message||''));
+            }
+        }
+        function selectResearchBranch(branchId){
+            RESEARCH.branch=branchId;
+            renderResearchBranches(RESEARCH.data);
+            renderResearchNodes();
+        }
+        function openResearchModal(techId){
+            var found=findResearchNode(RESEARCH.data, techId);
+            if(!found) return;
+            RESEARCH.modalTechId=techId;
+            var n=found.node;
+            document.getElementById('rm-title').textContent=n.name||'Исследование';
+            var html='<div class="research-modal-media">'+researchImage(n,'research-modal-photo','research-modal-placeholder')+'</div>';
+            html+='<div class="research-modal-desc">'+esc(n.description||'')+'</div>';
+            if(n.status==='in_progress' && n.active){
+                var pct=researchProgressPercent(n.active);
+                html+='<div class="research-modal-section"><h4>Прогресс</h4><div class="research-progress-track"><div class="research-progress-fill" style="width:'+pct+'%"></div></div><div class="research-progress-meta">'+esc(String(Math.round(pct)))+'% · осталось '+esc(formatRemaining(n.active.remaining_seconds))+' · до '+esc(formatDateTime(n.active.ends_at))+'</div></div>';
+            }
+            if(n.stats && n.stats.length){
+                html+='<div class="research-modal-section"><h4>Характеристики</h4><ul class="research-stats-list">'+n.stats.map(function(s){return '<li>'+esc(s)+'</li>';}).join('')+'</ul></div>';
+            }
+            html+='<div class="research-modal-section"><h4>Параметры</h4>'+
+                '<div class="breakdown-row"><span>Статус</span><strong>'+esc(n.status_label||n.status||'—')+'</strong></div>'+
+                '<div class="breakdown-row"><span>Стоимость</span><strong>'+esc(fmtNum(n.cost||0))+' ₽</strong></div>'+
+                '<div class="breakdown-row"><span>Время</span><strong>'+esc(String(n.hours||0))+' ч</strong></div>'+
+                (n.level_name?'<div class="breakdown-row"><span>Уровень</span><strong>'+esc(n.level_name)+'</strong></div>':'')+
+                '</div>';
+            var reqs=n.requirements_text||[];
+            if(reqs.length){
+                html+='<div class="research-modal-section"><h4>Требования</h4><ul class="research-stats-list">'+reqs.map(function(s){return '<li>'+esc(s)+'</li>';}).join('')+'</ul></div>';
+            }
+            if(n.effects){
+                html+='<div class="research-modal-section"><h4>Эффект</h4><div class="research-modal-desc">'+esc(n.effects)+'</div></div>';
+            }
+            if(n.status==='locked' && n.lock_reason){
+                html+='<div class="research-lock-reason">🔒 '+esc(n.lock_reason)+'</div>';
+            }
+            document.getElementById('rm-body').innerHTML=html;
+            renderResearchModalActions(n);
+            showResearchModalError('');
+            document.getElementById('research-modal').style.display='flex';
+        }
+        function closeResearchModal(){
+            var m=document.getElementById('research-modal'); if(m) m.style.display='none';
+            RESEARCH.modalTechId=null;
+        }
+        function renderResearchModalActions(n){
+            var wrap=document.getElementById('rm-actions'); if(!wrap) return;
+            var html='';
+            if(n.status==='available'){
+                html='<button type="button" class="research-action-btn primary" data-tech="'+esc(n.id)+'" onclick="startResearch(this.dataset.tech)">Изучить</button>';
+            } else if(n.status==='in_progress'){
+                html='<button type="button" class="research-action-btn danger" data-tech="'+esc(n.id)+'" onclick="cancelResearch(this.dataset.tech)">Отменить</button>';
+            } else if(n.status==='completed'){
+                html='<button type="button" class="research-action-btn" disabled>Изучено</button>';
+            } else {
+                html='<button type="button" class="research-action-btn" disabled title="'+esc(n.lock_reason||'')+'">Недоступно</button>';
+            }
+            wrap.innerHTML=html;
+        }
+        function refreshResearchModal(){
+            var modal=document.getElementById('research-modal');
+            if(RESEARCH.modalTechId && modal && modal.style.display==='flex'){
+                openResearchModal(RESEARCH.modalTechId);
+            }
+        }
+        async function refreshAfterResearch(res){
+            if(res && res.budget!==undefined){
+                if(LAST.country) LAST.country.budget=res.budget;
+                var bEl=document.getElementById('d-budget'); if(bEl) bEl.textContent=fmtNum(res.budget||0)+' ₽';
+            }
+            await loadResearchTree();
+            refreshResearchModal();
+        }
+        async function startResearch(techId){
+            if(RESEARCH.busy) return;
+            RESEARCH.busy=true; showResearchModalError('');
+            try {
+                var body={tech_id:techId};
+                if(AUTH.isAdmin && ADMIN_TARGET) body.country=ADMIN_TARGET;
+                var res=await api("/api/research/start","POST",body);
+                toastMessage((res&&res.message)||'Исследование запущено','success');
+                await refreshAfterResearch(res);
+            } catch(err){
+                var msg=(err&&err.message)?err.message:'Ошибка запуска исследования';
+                showResearchModalError(msg);
+                toastMessage(msg,'error');
+            } finally { RESEARCH.busy=false; }
+        }
+        async function cancelResearch(techId){
+            if(RESEARCH.busy) return;
+            if(!confirm('Отменить исследование? Прогресс сбросится, деньги не вернутся.')) return;
+            RESEARCH.busy=true; showResearchModalError('');
+            try {
+                var body={tech_id:techId};
+                if(AUTH.isAdmin && ADMIN_TARGET) body.country=ADMIN_TARGET;
+                var res=await api("/api/research/cancel","POST",body);
+                toastMessage((res&&res.message)||'Исследование отменено','success');
+                await refreshAfterResearch(res);
+            } catch(err){
+                var msg=(err&&err.message)?err.message:'Ошибка отмены исследования';
+                showResearchModalError(msg);
+                toastMessage(msg,'error');
+            } finally { RESEARCH.busy=false; }
+        }
+
+        // ===== Админ: редактирование выбранной страны из дашборда =====
+        function prettyJsonValue(v){
+            if(v===null || v===undefined || v==='') return '';
+            if(typeof v==='string'){
+                var t=v.trim();
+                if(!t) return '';
+                try { return JSON.stringify(JSON.parse(t), null, 2); } catch(e){ return v; }
+            }
+            try { return JSON.stringify(v, null, 2); } catch(e){ return String(v); }
+        }
+        function showAdminEditError(text){
+            var el=document.getElementById('acm-error'); if(!el) return;
+            if(!text){ el.style.display='none'; el.textContent=''; return; }
+            el.style.display='block'; el.textContent=text;
+        }
+        function openAdminCountryEdit(){
+            if(!AUTH.isAdmin || !LAST.country || !LAST.country.name) return;
+            var c=LAST.country;
+            var numFields=[
+                ['population','Население'],['population_capacity','Вместимость населения'],['budget','Бюджет'],
+                ['income_daily','Доход в день'],['expenses_daily','Расход в день'],['army_infantry','Армия (пехота)'],
+                ['stability','Стабильность, %'],['happiness','Счастье, %'],['war_support','Поддержка войны, %'],['support_gov','Поддержка правительства, %']
+            ];
+            var textFields=[
+                ['ruler','Правитель','text'],['party','Партия','text'],['ideology','Идеология','text'],
+                ['status','Статус','text'],['tax_level','Налоги','text']
+            ];
+            var html='<div class="admin-edit-grid">';
+            numFields.forEach(function(f){
+                var val=(c[f[0]]===null||c[f[0]]===undefined)?'':String(c[f[0]]);
+                html+='<label class="admin-edit-field"><span>'+esc(f[1])+'</span><input type="text" inputmode="decimal" data-field="'+esc(f[0])+'" data-orig="'+esc(val)+'" value="'+esc(val)+'"></label>';
+            });
+            textFields.forEach(function(f){
+                var val=(c[f[0]]===null||c[f[0]]===undefined)?'':String(c[f[0]]);
+                html+='<label class="admin-edit-field"><span>'+esc(f[1])+'</span><input type="text" data-field="'+esc(f[0])+'" data-orig="'+esc(val)+'" value="'+esc(val)+'"></label>';
+            });
+            var ind=prettyJsonValue(c.industry_json);
+            html+='<label class="admin-edit-field full"><span>industry_json (здания и производство)</span><textarea data-field="industry_json" data-orig="'+esc(ind)+'">'+esc(ind)+'</textarea></label>';
+            var res=prettyJsonValue(c.research_json);
+            html+='<label class="admin-edit-field full"><span>research_json (активные/завершённые исследования)</span><textarea data-field="research_json" data-orig="'+esc(res)+'">'+esc(res)+'</textarea></label>';
+            html+='</div>';
+            document.getElementById('acm-title').textContent='✏️ Редактировать: '+(c.name||'');
+            document.getElementById('acm-body').innerHTML=html;
+            showAdminEditError('');
+            document.getElementById('admin-country-modal').style.display='flex';
+        }
+        async function saveAdminCountryEdit(){
+            if(!AUTH.isAdmin || !LAST.country || !LAST.country.name) return;
+            var countryName=LAST.country.name;
+            var updates={};
+            document.querySelectorAll('#acm-body [data-field]').forEach(function(el){
+                var val=el.value;
+                var orig=el.getAttribute('data-orig')||'';
+                if(val!==orig) updates[el.getAttribute('data-field')]=val;
+            });
+            if(!Object.keys(updates).length){ showAdminEditError('Нет изменений'); return; }
+            showAdminEditError('');
+            var btn=document.getElementById('acm-save-btn'); if(btn) btn.disabled=true;
+            try {
+                var res=await api("/api/admin/country/"+encodeURIComponent(countryName),"PUT",{updates:updates});
+                toastMessage((res&&res.message)||'Сохранено','success');
+                closeAdminCountryModal();
+                await loadMyCountry();
+                if(RESEARCH.data) await loadResearchTree();
+            } catch(err){
+                var msg=(err&&err.message)?err.message:'Ошибка сохранения';
+                showAdminEditError(msg);
+                toastMessage(msg,'error');
+            } finally { if(btn) btn.disabled=false; }
+        }
+        function closeAdminCountryModal(){
+            var m=document.getElementById('admin-country-modal'); if(m) m.style.display='none';
+        }
+
         document.addEventListener('keydown', function(e){
-            if(e.key==='Escape'){ closeBreakdownModal(); closeCountryModal(); }
+            if(e.key==='Escape'){ closeBreakdownModal(); closeCountryModal(); closeResearchModal(); closeAdminCountryModal(); }
         });
         async function loadCountries() {
             await loadAllCountries();
         }
 
-        function initDashboard(){ loadMyCountry(); loadFactions(); setInterval(loadMyCountry,60000); }
+        async function initDashboard(){
+            await loadAuthState();
+            loadMyCountry(); loadFactions(); setInterval(loadMyCountry,60000);
+        }
     </script>
 </body>
 </html>
