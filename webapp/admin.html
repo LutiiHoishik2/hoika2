@@ -413,15 +413,15 @@
                         </div>
                         <div class="modal-col">
                             <div class="form-group"><label data-i18n="label_population">Население</label><input type="number" id="edit-country-population" placeholder="0" onfocus="showCountryExplain('population')"></div>
-                            <div class="form-group"><label data-i18n="label_population_capacity">Вместимость населения</label><input type="number" id="edit-country-capacity" placeholder="0" onfocus="showCountryExplain('population_capacity')"></div>
+                            <div class="form-group"><label data-i18n="label_population_capacity">Вместимость населения</label><input type="number" id="edit-country-capacity" placeholder="0" onfocus="showCountryExplain(t('population_capacity'))"></div>
                             <div class="form-group"><label data-i18n="label_budget">Бюджет (₽)</label><input type="number" id="edit-country-budget" step="any" placeholder="0" onfocus="showCountryExplain('budget')"></div>
-                            <div class="form-group"><label data-i18n="label_income_daily">Доход в день</label><input type="number" id="edit-country-income" step="any" placeholder="0" onfocus="showCountryExplain('income_daily')"></div>
-                            <div class="form-group"><label data-i18n="label_expenses_daily">Расход в день</label><input type="number" id="edit-country-expenses" step="any" placeholder="0" onfocus="showCountryExplain('expenses_daily')"></div>
+                            <div class="form-group"><label data-i18n="label_income_daily">Доход в день</label><input type="number" id="edit-country-income" step="any" placeholder="0" onfocus="showCountryExplain(t('income_daily'))"></div>
+                            <div class="form-group"><label data-i18n="label_expenses_daily">Расход в день</label><input type="number" id="edit-country-expenses" step="any" placeholder="0" onfocus="showCountryExplain(t('expenses_daily'))"></div>
                             <div class="form-group"><label data-i18n="label_army">Армия (пехота)</label><input type="number" id="edit-country-army" placeholder="0" onfocus="showCountryExplain('army_infantry')"></div>
                             <div class="form-group"><label data-i18n="label_stability">Стабильность (%)</label><input type="number" id="edit-country-stability" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('stability')"></div>
                             <div class="form-group"><label data-i18n="label_happiness">Счастье (%)</label><input type="number" id="edit-country-happiness" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('happiness')"></div>
-                            <div class="form-group"><label data-i18n="label_war_support">Поддержка войны (%)</label><input type="number" id="edit-country-war-support" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('war_support')"></div>
-                            <div class="form-group"><label data-i18n="label_support_gov">Поддержка правительства (%)</label><input type="number" id="edit-country-support-gov" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('support_gov')"></div>
+                            <div class="form-group"><label data-i18n="label_war_support">Поддержка войны (%)</label><input type="number" id="edit-country-war-support" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain(t('war_support'))"></div>
+                            <div class="form-group"><label data-i18n="label_support_gov">Поддержка правительства (%)</label><input type="number" id="edit-country-support-gov" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain(t('support_gov'))"></div>
                             <div class="form-group"><label data-i18n="label_taxes">Налоги</label>
                                 <select id="edit-country-tax" onfocus="showCountryExplain('tax_level')">
                                     <option value="0.5">0.5 — пониженный</option>
@@ -1069,8 +1069,8 @@
                 {value:'army_infantry', label:tr("label_army")},
                 {value:'stability', label:tr("metric_stability")},
                 {value:'happiness', label:tr("metric_happiness")},
-                {value:'war_support', label:tr("metric_war_support")},
-                {value:'support_gov', label:'Поддержка правительства'}
+                {value:t('war_support'), label:tr("metric_war_support")},
+                {value:t('support_gov'), label:'Поддержка правительства'}
             ];
         }
         function syncTopFields(){

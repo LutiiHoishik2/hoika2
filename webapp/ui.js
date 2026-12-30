@@ -1,3 +1,38 @@
+
+// Localization dictionary (RU/EN)
+const RU = {
+    admin_panel: 'Админ-панель',
+    my_country: 'Моя страна',
+    my_faction: 'Моя группировка',
+    war_support: 'Поддержка войны',
+    support_gov: 'Поддержка правительства',
+    happiness: 'Счастье',
+    stability: 'Стабильность',
+    military_factories: 'Военные заводы',
+    income_daily: 'Доход в день',
+    expenses_daily: 'Расход в день',
+    population_capacity: 'Вместимость',
+}
+
+const EN = {
+    admin_panel: 'Admin Panel',
+    my_country: 'My Country',
+    my_faction: 'My Faction',
+    war_support: 'War Support',
+    support_gov: 'Government Support',
+    happiness: 'Happiness',
+    stability: 'Stability',
+    military_factories: 'Military Factories',
+    income_daily: 'Daily Income',
+    expenses_daily: 'Daily Expenses',
+    population_capacity: 'Capacity',
+}
+
+// Get current language from page data or default to RU
+const currentLang = window.__warlord_lang || 'ru';
+const t = (key) => (currentLang === 'en' ? EN[key] || key : RU[key] || key);
+
+
 /* Warlord RP UI: theme (dark/light) + language (RU/EN). Applied before paint. */
 (function () {
     "use strict";

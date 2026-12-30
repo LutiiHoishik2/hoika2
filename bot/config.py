@@ -58,7 +58,7 @@ else:
 TARGET_CHAT_ID: int = int(os.getenv("TARGET_CHAT_ID", "-1002446986804") or "0")
 TARGET_TOPIC_ID: int = int(os.getenv("TARGET_TOPIC_ID", "65881") or "0")      # новости стран
 NEWS_TOPIC_ID: int = int(os.getenv("NEWS_TOPIC_ID", "65881") or "0")           # новости стран (явный алиас)
-RESEARCH_TOPIC_ID: int = int(os.getenv("RESEARCH_TOPIC_ID", "65881") or "0")   # карточки исследований (иначе тема новостей)
+RESEARCH_TOPIC_ID: int = int(os.getenv("RESEARCH_TOPIC_ID", "238416") or "0")   # тема исследований
 TOPIC_NEWS_COUNTRIES: int = TARGET_TOPIC_ID                                    # то же самое, алиас для ясности
 
 # Дополнительные темы той же супергруппы

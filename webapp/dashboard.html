@@ -948,7 +948,7 @@
                             <div class="stat-meta"><span class="delta-badge" id="d-delta-happiness"></span></div>
                             <div class="stat-bar"><div class="bar-fill" id="d-bar-hap"></div></div>
                         </div>
-                        <div class="stat-card clickable" data-metric="war_support" role="button" tabindex="0" onclick="openMetricBreakdown('war_support')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown('war_support');}">
+                        <div class="stat-card clickable" data-metric="war_support" role="button" tabindex="0" onclick="openMetricBreakdown(t('war_support'))" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMetricBreakdown(t('war_support'));}">
                             <div class="stat-head"><span class="stat-icon" aria-hidden="true">🔥</span><div class="stat-label" data-i18n="metric_war_support">Поддержка войны</div></div>
                             <div class="stat-value" id="d-war-support">0%</div>
                             <div class="stat-meta"><span class="delta-badge" id="d-delta-war_support"></span></div>
@@ -1100,7 +1100,7 @@
             el.textContent = (n>0?'+':'') + fmtCompact(n) + (suffix||'');
         }
         function clearDeltas(){
-            ['population','budget','income','expenses','stability','happiness','war_support','army'].forEach(function(k){
+            ['population','budget','income','expenses','stability','happiness',t('war_support'),'army'].forEach(function(k){
                 var el=document.getElementById('d-delta-'+k); if(el){ el.style.display='none'; el.textContent=''; }
             });
         }
@@ -1616,7 +1616,7 @@
                 html+=breakdownSection(tr("stability_thresholds"),hRows,null);
                 html+='<div class="breakdown-section"><h4>'+esc(tr("influences"))+'</h4><div class="breakdown-row"><span>'+esc(tr("happy_inf_1"))+'</span></div><div class="breakdown-row"><span>'+esc(tr("happy_inf_2"))+'</span></div></div>';
                 html+=breakdownNote(m.note||m.why);
-            } else if(metric==='war_support'){
+            } else if(metric===t('war_support')){
                 html+=breakdownSection(tr("metric_war_support"),[
                     [tr("current"), (Number(m.current)||0).toFixed(1)+'%'],
                     [tr("support_gov"), (Number(m.support_gov)||0).toFixed(1)+'%'],
@@ -2019,9 +2019,9 @@
             if(!AUTH.isAdmin || !LAST.country || !LAST.country.name) return;
             var c=LAST.country;
             var numFields=[
-                ['population','Население'],['population_capacity','Вместимость населения'],['budget','Бюджет'],
-                ['income_daily','Доход в день'],['expenses_daily','Расход в день'],['army_infantry','Армия (пехота)'],
-                ['stability','Стабильность, %'],['happiness','Счастье, %'],['war_support','Поддержка войны, %'],['support_gov','Поддержка правительства, %']
+                ['population','Население'],[t('population_capacity'),'Вместимость населения'],['budget','Бюджет'],
+                [t('income_daily'),'Доход в день'],[t('expenses_daily'),'Расход в день'],['army_infantry','Армия (пехота)'],
+                ['stability','Стабильность, %'],['happiness','Счастье, %'],[t('war_support'),'Поддержка войны, %'],[t('support_gov'),'Поддержка правительства, %']
             ];
             var textFields=[
                 ['ruler','Правитель','text'],['party','Партия','text'],['ideology','Идеология','text'],

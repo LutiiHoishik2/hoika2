@@ -155,6 +155,9 @@ def start_research(
             budget_old = float(row.get("budget") or 0)
         except (TypeError, ValueError):
             budget_old = 0.0
+        if budget_old < cost:
+            conn.rollback()
+            return False, "Недостаточно средств", None
         budget_new = budget_old - cost
         if abs(budget_new - round(budget_new)) < 1e-9:
             budget_new = int(round(budget_new))
