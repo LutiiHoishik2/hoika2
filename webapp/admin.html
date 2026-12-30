@@ -292,7 +292,9 @@
                 <button class="tab-btn active" data-tab="countries" data-i18n="admin_tab_countries" onclick="switchAdminTab('countries')">🏴 Страны</button>
                 <button class="tab-btn" data-tab="users" data-i18n="admin_tab_users" onclick="switchAdminTab('users')">👥 Пользователи</button>
                 <button class="tab-btn" data-tab="requests" data-i18n="admin_tab_requests" onclick="switchAdminTab('requests')">📥 Заявки</button>
+                <button class="tab-btn" data-tab="factions" data-i18n="admin_tab_factions" onclick="switchAdminTab('factions')">🏛 Группировки</button>
                 <button class="tab-btn" data-tab="tops" data-i18n="admin_tab_tops" onclick="switchAdminTab('tops')">🏆 Топы</button>
+                <button class="tab-btn" data-tab="assistant" onclick="switchAdminTab('assistant')">🤖 Запросы ассистента</button>
             </div>
 
             <section id="tab-countries" class="tab-panel active">
@@ -342,6 +344,23 @@
                 </div>
             </section>
 
+            <section id="tab-factions" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header">
+                        <h2 data-i18n="admin_factions_title">🏛 Управление группировками</h2>
+                        <button class="btn btn-secondary" data-i18n="admin_refresh" onclick="loadFactions()">Обновить</button>
+                    </div>
+                    <div class="table-wrap" id="factions-table-wrap">
+                        <table class="countries-table">
+                            <thead>
+                                <tr><th data-i18n="table_country">Группировка</th><th data-i18n="label_commander">Командир</th><th data-i18n="admin_table_strength">Численность</th><th data-i18n="table_budget">Бюджет</th><th data-i18n="label_reputation">Репутация</th><th data-i18n="label_relation">Отношение</th><th data-i18n="table_status">Статус</th><th data-i18n="admin_table_actions">Действия</th></tr>
+                            </thead>
+                            <tbody id="factions-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
             <section id="tab-tops" class="tab-panel inactive">
                 <div class="card-section">
                     <div class="section-header">
@@ -349,6 +368,29 @@
                         <button class="btn btn-primary" style="width:auto" data-i18n="admin_create_top" onclick="openCreateTopModal()">➕ Создать топ</button>
                     </div>
                     <div id="tops-table-wrap"><p class="empty-state" data-i18n="loading">Загрузка...</p></div>
+                </div>
+            </section>
+
+            <section id="tab-assistant" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header">
+                        <h2>🤖 Запросы ассистента</h2>
+                        <button class="btn btn-secondary" style="width:auto" onclick="loadAssistantRequests()">Обновить</button>
+                    </div>
+                    <div class="filter-row">
+                        <input type="number" id="assistant-filter-user" placeholder="ID пользователя" min="1" onkeydown="if(event.key==='Enter')loadAssistantRequests()">
+                        <input type="date" id="assistant-filter-date" onchange="loadAssistantRequests()">
+                        <button class="btn btn-secondary" onclick="loadAssistantRequests()">Применить</button>
+                    </div>
+                    <div class="table-wrap" id="assistant-table-wrap">
+                        <table class="countries-table">
+                            <thead>
+                                <tr><th>Пользователь</th><th>Вопрос</th><th>Ответ</th><th>Время</th></tr>
+                            </thead>
+                            <tbody id="assistant-table-body"></tbody>
+                        </table>
+                    </div>
+                    <div id="assistant-pager" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"></div>
                 </div>
             </section>
         </main>
@@ -370,25 +412,51 @@
                             <div class="form-group"><label data-i18n="label_flag">Флаг (file_id или URL)</label><input type="text" id="edit-country-flag" data-i18n-placeholder="ph_flag" placeholder="file_id или https://..."></div>
                         </div>
                         <div class="modal-col">
-                            <div class="form-group"><label data-i18n="label_population">Население</label><input type="number" id="edit-country-population" placeholder="0"></div>
-                            <div class="form-group"><label data-i18n="label_budget">Бюджет (₽)</label><input type="number" id="edit-country-budget" step="any" placeholder="0"></div>
-                            <div class="form-group"><label data-i18n="label_army">Армия (пехота)</label><input type="number" id="edit-country-army" placeholder="0"></div>
-                            <div class="form-group"><label data-i18n="label_stability">Стабильность (%)</label><input type="number" id="edit-country-stability" min="0" max="100" placeholder="0"></div>
-                            <div class="form-group"><label data-i18n="label_happiness">Счастье (%)</label><input type="number" id="edit-country-happiness" min="0" max="100" placeholder="0"></div>
-                            <div class="form-group"><label data-i18n="label_war_support">Поддержка войны (%)</label><input type="number" id="edit-country-war-support" min="0" max="100" placeholder="0"></div>
-                            <div class="form-group"><label data-i18n="label_taxes">Налоги</label><input type="text" id="edit-country-tax" placeholder="Средний"></div>
+                            <div class="form-group"><label data-i18n="label_population">Население</label><input type="number" id="edit-country-population" placeholder="0" onfocus="showCountryExplain('population')"></div>
+                            <div class="form-group"><label data-i18n="label_population_capacity">Вместимость населения</label><input type="number" id="edit-country-capacity" placeholder="0" onfocus="showCountryExplain('population_capacity')"></div>
+                            <div class="form-group"><label data-i18n="label_budget">Бюджет (₽)</label><input type="number" id="edit-country-budget" step="any" placeholder="0" onfocus="showCountryExplain('budget')"></div>
+                            <div class="form-group"><label data-i18n="label_income_daily">Доход в день</label><input type="number" id="edit-country-income" step="any" placeholder="0" onfocus="showCountryExplain('income_daily')"></div>
+                            <div class="form-group"><label data-i18n="label_expenses_daily">Расход в день</label><input type="number" id="edit-country-expenses" step="any" placeholder="0" onfocus="showCountryExplain('expenses_daily')"></div>
+                            <div class="form-group"><label data-i18n="label_army">Армия (пехота)</label><input type="number" id="edit-country-army" placeholder="0" onfocus="showCountryExplain('army_infantry')"></div>
+                            <div class="form-group"><label data-i18n="label_stability">Стабильность (%)</label><input type="number" id="edit-country-stability" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('stability')"></div>
+                            <div class="form-group"><label data-i18n="label_happiness">Счастье (%)</label><input type="number" id="edit-country-happiness" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('happiness')"></div>
+                            <div class="form-group"><label data-i18n="label_war_support">Поддержка войны (%)</label><input type="number" id="edit-country-war-support" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('war_support')"></div>
+                            <div class="form-group"><label data-i18n="label_support_gov">Поддержка правительства (%)</label><input type="number" id="edit-country-support-gov" min="0" max="100" step="any" placeholder="0" onfocus="showCountryExplain('support_gov')"></div>
+                            <div class="form-group"><label data-i18n="label_taxes">Налоги</label>
+                                <select id="edit-country-tax" onfocus="showCountryExplain('tax_level')">
+                                    <option value="0.5">0.5 — пониженный</option>
+                                    <option value="1.0">1.0 — средний</option>
+                                    <option value="1.5">1.5 — повышенный</option>
+                                    <option value="2.0">2.0 — чрезмерный</option>
+                                </select>
+                            </div>
                             <div class="form-group"><label data-i18n="label_status">Статус</label>
-                                <select id="edit-country-status">
+                                <select id="edit-country-status" onfocus="showCountryExplain('status')">
                                     <option value="" data-i18n="option_keep_status">— не менять —</option>
                                     <option value="active" data-i18n="opt_active">Активный</option>
                                     <option value="inactive" data-i18n="opt_inactive">Неактивный</option>
                                     <option value="afk" data-i18n="opt_afk">АФК</option>
                                     <option value="neutral" data-i18n="opt_neutral">Нейтральный</option>
                                     <option value="not_accepted" data-i18n="opt_not_accepted">Не принят</option>
+                                    <option value="data_error">data_error</option>
+                                    <option value="anreg">anreg</option>
+                                    <option value="unreg">unreg</option>
+                                    <option value="not_registered">not_registered</option>
                                 </select>
                             </div>
                         </div>
                     </div>
+                    <div class="modal-grid" style="margin-top:10px">
+                        <div class="modal-col">
+                            <div class="form-group"><label data-i18n="label_settlements_json">Населённые пункты (JSON)</label><textarea id="edit-country-settlements" rows="3" onfocus="showCountryExplain('settlements_json')"></textarea></div>
+                            <div class="form-group"><label data-i18n="label_industry_json">Промышленность (JSON)</label><textarea id="edit-country-industry" rows="3" onfocus="showCountryExplain('industry_json')"></textarea></div>
+                        </div>
+                        <div class="modal-col">
+                            <div class="form-group"><label data-i18n="label_research_json">Исследования (JSON)</label><textarea id="edit-country-research" rows="3" onfocus="showCountryExplain('research_json')"></textarea></div>
+                            <div class="form-group"><label data-i18n="label_resources_json">Ресурсы (JSON)</label><textarea id="edit-country-resources" rows="3" onfocus="showCountryExplain('resources_json')"></textarea></div>
+                        </div>
+                    </div>
+                    <div id="country-explain-box" class="country-explain-box" style="margin-top:10px;padding:10px;border-radius:8px;background:var(--input-bg,#1e2430);font-size:13px;line-height:1.4"><i>Наведите на поле, чтобы увидеть «почему так».</i></div>
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-secondary" data-i18n="btn_close_modal" onclick="closeModal('modal-edit-country')">❌ Закрыть</button>
@@ -425,12 +493,59 @@
                     <input type="hidden" id="create-top-id">
                     <div class="form-group"><label data-i18n="label_top_name">Название топа</label><input type="text" id="create-top-name" data-i18n-placeholder="label_top_name_ph" placeholder="Например: Топ населения"></div>
                     <div class="form-group"><label data-i18n="label_top_entity">Тип сущности</label><select id="create-top-entity" onchange="syncTopFields()"><option value="country" data-i18n="entity_country">🌍 Страны</option><option value="faction" data-i18n="entity_faction">🏛 Группировки</option></select></div>
-                    <div class="form-group"><label data-i18n="label_sort_field">Поле для сортировки</label><select id="create-top-field"><option value="population" data-i18n="metric_population">Население</option><option value="budget" data-i18n="metric_budget">Бюджет</option><option value="army_infantry" data-i18n="label_army">Армия (пехота)</option><option value="stability" data-i18n="metric_stability">Стабильность</option><option value="happiness" data-i18n="metric_happiness">Счастье</option><option value="war_support" data-i18n="metric_war_support">Поддержка войны</option></select></div>
+                    <div class="form-group"><label data-i18n="label_sort_field">Поле для сортировки</label><select id="create-top-field"><option value="population" data-i18n="metric_population">Население</option><option value="budget" data-i18n="metric_budget">Бюджет</option><option value="army_infantry" data-i18n="label_army">Армия (пехота)</option><option value="stability" data-i18n="metric_stability">Стабильность</option><option value="happiness" data-i18n="metric_happiness">Счастье</option><option value="war_support" data-i18n="metric_war_support">Поддержка войны</option><option value="support_gov">Поддержка правительства</option></select></div>
                     <div class="form-group"><label data-i18n="label_sort_order">Порядок сортировки</label><select id="create-top-order"><option value="desc" data-i18n="sort_desc">По убыванию</option><option value="asc" data-i18n="sort_asc">По возрастанию</option></select></div>
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-secondary" data-i18n="btn_close_modal" onclick="closeModal('modal-create-top')">❌ Закрыть</button>
                     <button class="btn btn-primary" id="top-submit-btn" data-i18n="btn_create_top" onclick="createTop()">💾 Создать топ</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="modal-edit-faction" class="modal-overlay hidden" onclick="if(event.target===this)closeModal('modal-edit-faction')">
+            <div class="modal">
+                <div class="modal-header">
+                    <h3 id="modal-faction-title">Редактирование группировки</h3>
+                    <button type="button" class="btn-close-modal" aria-label="Закрыть" onclick="closeModal('modal-edit-faction')">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="modal-grid">
+                        <div class="modal-col">
+                            <div class="form-group"><label>Командир</label><input type="text" id="edit-faction-commander" onfocus="showFactionExplain('commander')"></div>
+                            <div class="form-group"><label>Численность</label><input type="number" id="edit-faction-strength" min="0" onfocus="showFactionExplain('strength')"></div>
+                            <div class="form-group"><label>Бюджет (₽)</label><input type="number" id="edit-faction-budget" step="any" onfocus="showFactionExplain('budget')"></div>
+                            <div class="form-group"><label>Репутация</label><input type="number" id="edit-faction-reputation" onfocus="showFactionExplain('reputation')"></div>
+                            <div class="form-group"><label>Статус</label>
+                                <select id="edit-faction-status" onfocus="showFactionExplain('status')">
+                                    <option value="active">active</option>
+                                    <option value="inactive">inactive</option>
+                                    <option value="afk">afk</option>
+                                    <option value="neutral">neutral</option>
+                                    <option value="anreg">anreg</option>
+                                    <option value="disbanded">disbanded</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="modal-col">
+                            <div class="form-group"><label>Страна базирования</label><input type="text" id="edit-faction-base-country" onfocus="showFactionExplain('base_country')"></div>
+                            <div class="form-group"><label>Зависимость от страны</label><input type="text" id="edit-faction-depends-on" onfocus="showFactionExplain('depends_on_country')"></div>
+                            <div class="form-group"><label>Отношение к стране</label>
+                                <select id="edit-faction-relation" onfocus="showFactionExplain('relation_to_country')">
+                                    <option value="ally">ally — союзник</option>
+                                    <option value="neutral">neutral — нейтрально</option>
+                                    <option value="hostile">hostile — враждебно</option>
+                                </select>
+                            </div>
+                            <div class="form-group"><label>Задачи</label><textarea id="edit-faction-tasks" rows="2" onfocus="showFactionExplain('tasks')"></textarea></div>
+                            <div class="form-group"><label>Эмблема (file_id или URL)</label><input type="text" id="edit-faction-emblem" onfocus="showFactionExplain('emblem_file_id')"></div>
+                        </div>
+                    </div>
+                    <div id="faction-explain-box" class="country-explain-box" style="margin-top:10px;padding:10px;border-radius:8px;background:var(--input-bg,#1e2430);font-size:13px;line-height:1.4"><i>Наведите на поле, чтобы увидеть «почему так».</i></div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" onclick="closeModal('modal-edit-faction')">❌ Закрыть</button>
+                    <button class="btn btn-primary" onclick="saveFactionEdits()">💾 Сохранить</button>
                 </div>
             </div>
         </div>
@@ -448,6 +563,7 @@
         function tr(key, params){ return UI ? UI.t(key, params) : key; }
         console.log("ADMIN PAGE LOADED, APP_BASE=" + APP_BASE);
         var currentEditingCountry = null;
+        var currentEditingFaction = null;
         var ADMIN_CACHE = { countries: null, factions: null, users: null, requests: null, tops: null };
         function escapeHtml(str) { return String(str==null?'':str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
         var esc = escapeHtml;
@@ -488,7 +604,53 @@
             if(tabName==='countries') loadCountries();
             if(tabName==='users') loadUsers();
             if(tabName==='requests') loadRequests();
+            if(tabName==='factions') loadFactions();
             if(tabName==='tops') loadTops();
+            if(tabName==='assistant') loadAssistantRequests();
+        }
+        var ASSISTANT_PAGE = { limit: 50, offset: 0 };
+        async function loadAssistantRequests(offset) {
+            if(typeof offset === 'number') ASSISTANT_PAGE.offset = Math.max(0, offset);
+            var tbody = document.getElementById('assistant-table-body');
+            if(!tbody) return;
+            tbody.innerHTML = '<tr><td colspan="4"><div class="skeleton skeleton-row"></div></td></tr>';
+            var params = [];
+            var uid = document.getElementById('assistant-filter-user').value.trim();
+            var date = document.getElementById('assistant-filter-date').value.trim();
+            if(uid) params.push('user_id=' + encodeURIComponent(uid));
+            if(date) params.push('date=' + encodeURIComponent(date));
+            params.push('limit=' + ASSISTANT_PAGE.limit);
+            params.push('offset=' + ASSISTANT_PAGE.offset);
+            try {
+                var data = await api('/api/admin/assistant/requests?' + params.join('&'), 'GET');
+                var items = (data && data.items) || [];
+                if(!items.length) {
+                    tbody.innerHTML = '<tr><td colspan="4">Запросов не найдено</td></tr>';
+                } else {
+                    tbody.innerHTML = items.map(function(it){
+                        var who = '#' + escapeHtml(it.user_id) + (it.username ? ' @' + escapeHtml(it.username) : '');
+                        return '<tr>' +
+                            '<td>' + who + '</td>' +
+                            '<td style="white-space:pre-wrap;word-break:break-word">' + escapeHtml(it.question || '') + '</td>' +
+                            '<td style="white-space:pre-wrap;word-break:break-word">' + escapeHtml(it.answer || '') + '</td>' +
+                            '<td>' + escapeHtml(it.created_at || '') + '</td>' +
+                            '</tr>';
+                    }).join('');
+                }
+                var total = Number(data && data.total || 0);
+                var from = total ? ASSISTANT_PAGE.offset + 1 : 0;
+                var to = ASSISTANT_PAGE.offset + items.length;
+                var pager = document.getElementById('assistant-pager');
+                if(pager) {
+                    pager.innerHTML = '<span>' + from + '–' + to + ' из ' + total + '</span>' +
+                        (ASSISTANT_PAGE.offset > 0 ? ' <button class="btn btn-secondary" style="width:auto" onclick="loadAssistantRequests(' + Math.max(0, ASSISTANT_PAGE.offset - ASSISTANT_PAGE.limit) + ')">← Назад</button>' : '') +
+                        (data && data.has_more ? ' <button class="btn btn-secondary" style="width:auto" onclick="loadAssistantRequests(' + (ASSISTANT_PAGE.offset + ASSISTANT_PAGE.limit) + ')">Вперёд →</button>' : '');
+                }
+            } catch(err) {
+                tbody.innerHTML = '<tr><td colspan="4">' + escapeHtml(tr("error_load_prefix",{v:err.message})) + '</td></tr>';
+                var pager2 = document.getElementById('assistant-pager');
+                if(pager2) pager2.innerHTML = '';
+            }
         }
         async function loadCountries() {
             try {
@@ -526,6 +688,28 @@
                     '</td></tr>';
             }).join('');
         }
+        function normalizeTaxValue(v){
+            var s=String(v==null?'':v).trim().toLowerCase();
+            var map={'низкий':'0.5','низкая':'0.5','low':'0.5','средний':'1.0','средняя':'1.0','medium':'1.0','высокий':'1.5','высокая':'1.5','high':'1.5','повышенный':'1.5','чрезмерный':'2.0'};
+            if(map[s]) return map[s];
+            var n=parseFloat(s.replace(',','.'));
+            if(!isNaN(n) && [0.5,1,1.5,2].indexOf(n)>=0) return n.toFixed(1);
+            return '1.0';
+        }
+        function parseJsonFieldInput(id){
+            var raw=document.getElementById(id).value.trim();
+            if(!raw) return '[]';
+            JSON.parse(raw);
+            return raw;
+        }
+        function showCountryExplain(field){
+            var box=document.getElementById('country-explain-box');
+            if(!box || !currentEditingCountry) return;
+            box.innerHTML='<i>Загрузка пояснения...</i>';
+            api("/api/admin/country/"+encodeURIComponent(currentEditingCountry)+"/explain?field="+encodeURIComponent(field),"GET")
+                .then(function(res){ box.innerHTML='<b>Почему так ('+escapeHtml(field)+'):</b> '+escapeHtml(res.text||''); })
+                .catch(function(err){ box.innerHTML='<i>'+escapeHtml(err.message||'Нет пояснения')+'</i>'; });
+        }
         async function openEditCountryModal(countryName) {
             try {
                 var country = await api("/api/country/"+encodeURIComponent(countryName),"GET");
@@ -538,44 +722,153 @@
                 document.getElementById('edit-country-color').value = country.color||'';
                 document.getElementById('edit-country-flag').value = country.flag_file_id||'';
                 document.getElementById('edit-country-population').value = country.population||0;
+                document.getElementById('edit-country-capacity').value = country.population_capacity||0;
                 document.getElementById('edit-country-budget').value = country.budget||0;
+                document.getElementById('edit-country-income').value = country.income_daily||0;
+                document.getElementById('edit-country-expenses').value = country.expenses_daily||0;
                 document.getElementById('edit-country-army').value = country.army_infantry||0;
                 document.getElementById('edit-country-stability').value = country.stability||0;
                 document.getElementById('edit-country-happiness').value = country.happiness||0;
                 document.getElementById('edit-country-war-support').value = country.war_support||0;
-                document.getElementById('edit-country-tax').value = country.tax_level||'';
+                document.getElementById('edit-country-support-gov').value = (country.support_gov!=null?country.support_gov:(country.happiness||0));
+                document.getElementById('edit-country-tax').value = normalizeTaxValue(country.tax_level);
                 var stSel = document.getElementById('edit-country-status');
-                stSel.value = ['active','inactive','afk','neutral','not_accepted'].indexOf(country.status)>=0 ? country.status : '';
+                var allowedStatuses=['active','inactive','afk','neutral','not_accepted','data_error','anreg','unreg','not_registered'];
+                stSel.value = allowedStatuses.indexOf(country.status)>=0 ? country.status : '';
+                var jsonFields={settlements:'settlements_json',industry:'industry_json',research:'research_json',resources:'resources_json'};
+                Object.keys(jsonFields).forEach(function(key){
+                    var val=country[jsonFields[key]];
+                    if(val==null || val==='') val='[]';
+                    else if(typeof val!=='string') val=JSON.stringify(val);
+                    document.getElementById('edit-country-'+key).value=val;
+                });
+                var explainBox=document.getElementById('country-explain-box');
+                if(explainBox) explainBox.innerHTML='<i>Наведите на поле, чтобы увидеть «почему так».</i>';
                 document.getElementById('modal-edit-country').classList.remove('hidden');
             } catch(err){ notify(tr("error_load_prefix",{v:err.message})); }
         }
-        function closeModal(modalId){ document.getElementById(modalId).classList.add('hidden'); currentEditingCountry = null; }
+        function closeModal(modalId){ document.getElementById(modalId).classList.add('hidden'); currentEditingCountry = null; currentEditingFaction = null; }
         async function saveCountryEdits() {
             if(!window.currentEditingCountry) return;
             var name = window.currentEditingCountry;
             var updates = {
                 name: document.getElementById('edit-country-name').value.trim(),
                 population: document.getElementById('edit-country-population').value,
+                population_capacity: document.getElementById('edit-country-capacity').value,
                 budget: document.getElementById('edit-country-budget').value,
+                income_daily: document.getElementById('edit-country-income').value,
+                expenses_daily: document.getElementById('edit-country-expenses').value,
                 army_infantry: document.getElementById('edit-country-army').value,
                 stability: document.getElementById('edit-country-stability').value,
                 happiness: document.getElementById('edit-country-happiness').value,
                 war_support: document.getElementById('edit-country-war-support').value,
+                support_gov: document.getElementById('edit-country-support-gov').value,
                 tax_level: document.getElementById('edit-country-tax').value,
                 ruler: document.getElementById('edit-country-ruler').value,
                 party: document.getElementById('edit-country-party').value,
                 ideology: document.getElementById('edit-country-ideology').value,
                 color: document.getElementById('edit-country-color').value,
-                flag_file_id: document.getElementById('edit-country-flag').value,
-                status: document.getElementById('edit-country-status').value
+                flag_file_id: document.getElementById('edit-country-flag').value
             };
+            var stVal=document.getElementById('edit-country-status').value;
+            if(stVal) updates.status=stVal;
             try {
-                var res = await apiUpdateCountry(name, updates);
+                updates.settlements_json = parseJsonFieldInput('edit-country-settlements');
+                updates.industry_json = parseJsonFieldInput('edit-country-industry');
+                updates.research_json = parseJsonFieldInput('edit-country-research');
+                updates.resources_json = parseJsonFieldInput('edit-country-resources');
+            } catch(jsonErr){ notify('Некорректный JSON в одном из полей: '+jsonErr.message); return; }
+            try {
+                await apiUpdateCountry(name, updates);
                 notify(tr("saved_notice"), "success");
                 closeModal('modal-edit-country');
-                ADMIN_CACHE.tops = null; ADMIN_CACHE.users = null; ADMIN_CACHE.requests = null;
+                ADMIN_CACHE.tops = null; ADMIN_CACHE.users = null; ADMIN_CACHE.requests = null; ADMIN_CACHE.countries = null;
                 await loadCountries();
             } catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
+        }
+
+        // ===== Группировки =====
+        async function loadFactions() {
+            try {
+                if (ADMIN_CACHE.factions) renderFactions(ADMIN_CACHE.factions);
+                else document.getElementById('factions-table-body').innerHTML='<tr><td colspan="8"><div class="skeleton skeleton-row"></div></td></tr>';
+                var data = await api("/api/admin/factions?all=1","GET");
+                ADMIN_CACHE.factions = Array.isArray(data) ? data : [];
+                renderFactions(ADMIN_CACHE.factions);
+            } catch(err) {
+                document.getElementById('factions-table-body').innerHTML='<tr><td colspan="8">'+escapeHtml(tr("error_load_prefix",{v:err.message}))+'</td></tr>';
+            }
+        }
+        function renderFactions(factions) {
+            var tbody=document.getElementById('factions-table-body');
+            if(!factions || !factions.length){ tbody.innerHTML='<tr><td colspan="8"><p class="empty-state">Группировок нет</p></td></tr>'; return; }
+            var relLabels={ally:'Союзник',neutral:'Нейтрально',hostile:'Враждебно'};
+            tbody.innerHTML=factions.map(function(f){
+                var rel=String(f.relation_to_country||'neutral');
+                return '<tr>'+
+                    '<td><strong>'+escapeHtml(f.name)+'</strong></td>'+
+                    '<td>'+escapeHtml(f.commander||f.owner||'—')+'</td>'+
+                    '<td>'+(f.strength||0).toLocaleString()+'</td>'+
+                    '<td>'+(f.budget||0).toLocaleString()+' ₽</td>'+
+                    '<td>'+(f.reputation||0).toLocaleString()+'</td>'+
+                    '<td>'+escapeHtml(relLabels[rel]||rel)+'</td>'+
+                    '<td><span class="status-chip status-'+escapeHtml(f.status||'')+'">'+escapeHtml(f.status||'')+'</span></td>'+
+                    '<td><button class="btn btn-sm btn-action" onclick="openEditFactionModal('+Number(f.id)+')">Редактировать</button></td>'+
+                    '</tr>';
+            }).join('');
+        }
+        function showFactionExplain(field){
+            var box=document.getElementById('faction-explain-box');
+            if(!box || !currentEditingFaction) return;
+            box.innerHTML='<i>Загрузка пояснения...</i>';
+            api("/api/admin/faction/"+encodeURIComponent(currentEditingFaction)+"/explain?field="+encodeURIComponent(field),"GET")
+                .then(function(res){ box.innerHTML='<b>Почему так ('+escapeHtml(field)+'):</b> '+escapeHtml(res.text||''); })
+                .catch(function(err){ box.innerHTML='<i>'+escapeHtml(err.message||'Нет пояснения')+'</i>'; });
+        }
+        function openEditFactionModal(factionId){
+            var faction=null;
+            for(var i=0;i<(ADMIN_CACHE.factions||[]).length;i++){ if(Number(ADMIN_CACHE.factions[i].id)===Number(factionId)){ faction=ADMIN_CACHE.factions[i]; break; } }
+            if(!faction){ notify('Группировка не найдена'); return; }
+            currentEditingFaction=Number(faction.id);
+            document.getElementById('modal-faction-title').textContent='Редактирование: '+faction.name;
+            document.getElementById('edit-faction-commander').value=faction.commander||faction.owner||'';
+            document.getElementById('edit-faction-strength').value=faction.strength||0;
+            document.getElementById('edit-faction-budget').value=faction.budget||0;
+            document.getElementById('edit-faction-reputation').value=faction.reputation||0;
+            var statuses=['active','inactive','afk','neutral','anreg','disbanded'];
+            document.getElementById('edit-faction-status').value=statuses.indexOf(faction.status)>=0?faction.status:'active';
+            document.getElementById('edit-faction-base-country').value=faction.base_country||faction.base||'';
+            document.getElementById('edit-faction-depends-on').value=faction.depends_on_country||faction.dependency||'';
+            var rel=String(faction.relation_to_country||'neutral');
+            document.getElementById('edit-faction-relation').value=['ally','neutral','hostile'].indexOf(rel)>=0?rel:'neutral';
+            document.getElementById('edit-faction-tasks').value=faction.tasks||'';
+            document.getElementById('edit-faction-emblem').value=faction.emblem_file_id||'';
+            var box=document.getElementById('faction-explain-box');
+            if(box) box.innerHTML='<i>Наведите на поле, чтобы увидеть «почему так».</i>';
+            document.getElementById('modal-edit-faction').classList.remove('hidden');
+        }
+        async function saveFactionEdits(){
+            if(!currentEditingFaction) return;
+            var fid=currentEditingFaction;
+            var updates={
+                commander: document.getElementById('edit-faction-commander').value,
+                strength: document.getElementById('edit-faction-strength').value,
+                budget: document.getElementById('edit-faction-budget').value,
+                reputation: document.getElementById('edit-faction-reputation').value,
+                status: document.getElementById('edit-faction-status').value,
+                base_country: document.getElementById('edit-faction-base-country').value,
+                depends_on_country: document.getElementById('edit-faction-depends-on').value,
+                relation_to_country: document.getElementById('edit-faction-relation').value,
+                tasks: document.getElementById('edit-faction-tasks').value,
+                emblem_file_id: document.getElementById('edit-faction-emblem').value
+            };
+            try {
+                await api("/api/admin/faction/"+fid,"PUT",{updates:updates});
+                notify('✅ Группировка сохранена', "success");
+                closeModal('modal-edit-faction');
+                ADMIN_CACHE.tops=null; ADMIN_CACHE.factions=null;
+                await loadFactions();
+            } catch(err){ notify('Ошибка сохранения: '+err.message); }
         }
         async function deleteCountryConfirm(name) {
             if(!confirm(tr("confirm_delete_country",{name:name}))) return;
@@ -766,7 +1059,7 @@
                 return [
                     {value:'strength', label:tr("label_top_strength")},
                     {value:'budget', label:tr("label_top_budget")},
-                    {value:'status', label:tr("label_top_status")}
+                    {value:'reputation', label:'Репутация'}
                 ];
             }
             return [
@@ -775,7 +1068,8 @@
                 {value:'army_infantry', label:tr("label_army")},
                 {value:'stability', label:tr("metric_stability")},
                 {value:'happiness', label:tr("metric_happiness")},
-                {value:'war_support', label:tr("metric_war_support")}
+                {value:'war_support', label:tr("metric_war_support")},
+                {value:'support_gov', label:'Поддержка правительства'}
             ];
         }
         function syncTopFields(){
@@ -838,6 +1132,7 @@
             if(ADMIN_CACHE.countries) renderCountries(ADMIN_CACHE.countries);
             if(ADMIN_CACHE.users) renderUsers(ADMIN_CACHE.users);
             if(ADMIN_CACHE.requests) renderRequests(ADMIN_CACHE.requests);
+            if(ADMIN_CACHE.factions) renderFactions(ADMIN_CACHE.factions);
             if(ADMIN_CACHE.tops) renderTops(ADMIN_CACHE.tops);
             if(currentEditingCountry) document.getElementById('modal-country-title').textContent = tr("admin_edit_prefix",{name:currentEditingCountry});
         }

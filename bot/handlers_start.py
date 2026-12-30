@@ -153,6 +153,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
     inline_keyboard=[
         [InlineKeyboardButton(text="✏️ Изменить поле", callback_data="admin:edit_stat"),
          InlineKeyboardButton(text="➕ Добавить объект", callback_data="admin:add_entity")],
+        [InlineKeyboardButton(text="🏛 Группировки (редактировать)", callback_data="admin:edit_faction")],
         [InlineKeyboardButton(text="➖ Удалить объект", callback_data="admin:remove_entity"),
          InlineKeyboardButton(text="🗑 Анрег страны", callback_data="admin:anreg")],
         [InlineKeyboardButton(text="🔀 Объединить страны", callback_data="admin:merge"),

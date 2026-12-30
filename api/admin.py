@@ -19,6 +19,8 @@ from .auth import (
 )
 from .db_countries import (
     update_country_field,
+    update_faction_field,
+    get_all_factions,
     anreg_country,
     delete_country,
     create_country,
@@ -39,6 +41,134 @@ from .db_tops import (
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+def _tg_api_call(method: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Синхронный вызов Telegram Bot API (без логирования токена)."""
+    import json
+    import urllib.request
+    from bot.config import BOT_TOKEN, WARLORD_WAR_BOT_TOKEN
+
+    token = WARLORD_WAR_BOT_TOKEN or BOT_TOKEN
+    if not token:
+        return None
+    try:
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{token}/{method}",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _refresh_country_card(country_name: str) -> None:
+    """Обновить карточку страны в теме карточек (или опубликовать новую)."""
+    import logging
+    from bot.config import TARGET_CHAT_ID, TOPIC_CARDS_COUNTRIES
+    from bot.cards import build_country_card
+    from bot.db import get_card_message, save_card_message
+
+    try:
+        from .db_countries import _connect as _c_connect
+        conn = _c_connect()
+        try:
+            row = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return
+        country = dict(row)
+        summary = str(country.get("last_summary_text") or "").strip() or None
+        text = build_country_card(country, prev=None, summary=summary)
+        card = get_card_message(country_name)
+        if card:
+            res = _tg_api_call(
+                "editMessageText",
+                {
+                    "chat_id": TARGET_CHAT_ID,
+                    "message_id": card["message_id"],
+                    "text": text,
+                    "parse_mode": "HTML",
+                },
+            )
+            if res and res.get("ok"):
+                return
+            if res and "message is not modified" in str(res.get("description", "")).lower():
+                return
+        res = _tg_api_call(
+            "sendMessage",
+            {
+                "chat_id": TARGET_CHAT_ID,
+                "message_thread_id": TOPIC_CARDS_COUNTRIES,
+                "text": text,
+                "parse_mode": "HTML",
+            },
+        )
+        if res and res.get("ok") and res.get("result", {}).get("message_id"):
+            save_card_message(
+                country_name=country_name,
+                message_id=int(res["result"]["message_id"]),
+                chat_id=TARGET_CHAT_ID,
+                thread_id=TOPIC_CARDS_COUNTRIES,
+            )
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("warlord.api").warning("Не удалось обновить карточку страны %s: %s", country_name, e)
+
+
+def _refresh_faction_card(faction_id: int) -> None:
+    """Обновить карточку группировки в теме 172865."""
+    import logging
+    from bot.config import TARGET_CHAT_ID, TOPIC_CARDS_FACTIONS
+    from bot.cards import build_faction_card
+
+    try:
+        conn = _connect()
+        try:
+            row = conn.execute("SELECT * FROM factions WHERE id = ?", (faction_id,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return
+        faction = dict(row)
+        text = build_faction_card(faction, summary=faction.get("last_summary_text") if isinstance(faction, dict) else None)
+        card_id = faction.get("card_message_id")
+        if card_id:
+            res = _tg_api_call(
+                "editMessageText",
+                {
+                    "chat_id": TARGET_CHAT_ID,
+                    "message_id": int(card_id),
+                    "text": text,
+                    "parse_mode": "HTML",
+                },
+            )
+            if res and (res.get("ok") or "message is not modified" in str(res.get("description", "")).lower()):
+                return
+        res = _tg_api_call(
+            "sendMessage",
+            {
+                "chat_id": TARGET_CHAT_ID,
+                "message_thread_id": TOPIC_CARDS_FACTIONS,
+                "text": text,
+                "parse_mode": "HTML",
+            },
+        )
+        if res and res.get("ok") and res.get("result", {}).get("message_id"):
+            conn = _connect()
+            try:
+                conn.execute(
+                    "UPDATE factions SET card_message_id = ? WHERE id = ?",
+                    (int(res["result"]["message_id"]), faction_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("warlord.api").warning("Не удалось обновить карточку группировки %s: %s", faction_id, e)
 
 
 def _require_admin(user: dict[str, Any] | None) -> dict[str, Any]:
@@ -174,17 +304,86 @@ def api_admin_registration_requests(user: dict[str, Any] = Depends(get_admin_use
 
 
 @router.get("/factions")
-def api_admin_factions(user: dict[str, Any] = Depends(get_admin_user)) -> list[dict[str, Any]]:
-    """Список активных группировок для подтверждения заявок в админ-панели."""
-    conn = _connect()
-    try:
-        rows = conn.execute(
-            "SELECT id, name, strength, budget, status, owner_telegram_id FROM factions "
-            "WHERE status = 'active' ORDER BY name"
-        ).fetchall()
-        return [dict(r) for r in rows]
-    finally:
-        conn.close()
+def api_admin_factions(
+    all: int = 0,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> list[dict[str, Any]]:
+    """Список группировок: ?all=1 — все, иначе только активные."""
+    if all:
+        return get_all_factions()
+    return [f for f in get_all_factions() if str(f.get("status") or "") == "active"]
+
+
+@router.get("/faction/{faction_id}")
+def api_admin_faction_get(
+    faction_id: int, user: dict[str, Any] = Depends(get_admin_user)
+) -> dict[str, Any]:
+    """Получить группировку по id."""
+    for f in get_all_factions():
+        if int(f.get("id") or 0) == faction_id:
+            return f
+    raise HTTPException(status_code=404, detail="Группировка не найдена")
+
+
+@router.post("/faction/{faction_id}/edit")
+def api_admin_faction_edit(
+    faction_id: int,
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Редактировать любое поле группировки."""
+    field = str(body.get("field") or "").strip()
+    value = body.get("value")
+    if not field:
+        raise HTTPException(status_code=400, detail="Нужен параметр field")
+    ok, msg = update_faction_field(
+        faction_id, field, value, admin_id=user.get("id") or user.get("telegram_id")
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    _refresh_faction_card(faction_id)
+    return {"ok": True, "message": msg}
+
+
+@router.put("/faction/{faction_id}")
+def api_admin_faction_update(
+    faction_id: int,
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Пакетно обновить поля группировки."""
+    raw = body.get("updates") if isinstance(body.get("updates"), dict) else body
+    if not isinstance(raw, dict) or not raw:
+        raise HTTPException(status_code=400, detail="Нет данных для сохранения")
+    messages: list[str] = []
+    errors: list[str] = []
+    for field, value in raw.items():
+        ok, msg = update_faction_field(
+            faction_id, str(field), value, admin_id=user.get("id") or user.get("telegram_id")
+        )
+        if ok:
+            messages.append(msg)
+        else:
+            errors.append(msg)
+    if errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+    _refresh_faction_card(faction_id)
+    return {"ok": True, "message": "; ".join(messages) or "Сохранено"}
+
+
+@router.get("/faction/{faction_id}/explain")
+def api_admin_faction_explain(
+    faction_id: int,
+    field: str,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Пояснение «почему так» по полю группировки."""
+    from bot.admin_fields import explain_faction_field
+
+    for f in get_all_factions():
+        if int(f.get("id") or 0) == faction_id:
+            return {"field": field, "text": explain_faction_field(f, field)}
+    raise HTTPException(status_code=404, detail="Группировка не найдена")
 
 
 # =====================================================================
@@ -226,27 +425,43 @@ def api_admin_update_country(
             raise HTTPException(status_code=400, detail=msg)
         current_name = new_name
 
-    new_status = str(updates.get("status") or "").strip()
-    if new_status and new_status != row["status"]:
-        ok, msg = set_country_status(cid, new_status, admin_id=user.get("telegram_id"))
-        if not ok:
-            raise HTTPException(status_code=400, detail=msg)
-
     messages: list[str] = []
     errors: list[str] = []
     for field, value in updates.items():
-        if field in ("name", "status"):
+        if field == "name":
             continue
         if value is None:
             value = ""
-        ok, msg = update_country_field(current_name, field, str(value), admin_id=user.get("telegram_id"))
+        ok, msg = update_country_field(
+            current_name, field, value, admin_id=user.get("id") or user.get("telegram_id")
+        )
         if ok:
             messages.append(msg)
         else:
             errors.append(msg)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
+    _refresh_country_card(current_name)
     return {"ok": True, "message": "; ".join(messages) or "Сохранено", "name": current_name}
+
+
+@router.get("/country/{name}/explain")
+def api_admin_country_explain(
+    name: str,
+    field: str,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Пояснение «почему так» по полю страны (правила и формулы)."""
+    from bot.admin_fields import explain_country_field
+
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT * FROM countries WHERE name = ?", (name,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Страна не найдена")
+    return {"field": field, "text": explain_country_field(dict(row), field)}
 
 
 @router.post("/country/{name}/edit")
@@ -260,9 +475,12 @@ def api_admin_edit_country(
     value = body.get("value")
     if not field:
         raise HTTPException(status_code=400, detail="Нужен параметр field")
-    ok, msg = update_country_field(name, field, value, admin_id=user.get("telegram_id"))
+    ok, msg = update_country_field(
+        name, field, value, admin_id=user.get("id") or user.get("telegram_id")
+    )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
+    _refresh_country_card(name)
     return {"ok": True, "message": msg}
 
 
@@ -445,3 +663,22 @@ def api_admin_list_tops(
 def api_admin_top_entries(top_id: int, user: dict[str, Any] = Depends(get_admin_user)) -> list[dict[str, Any]]:
     """Записи топа."""
     return get_top_entries(top_id)
+
+
+@router.get("/assistant/requests")
+def api_admin_assistant_requests(
+    user_id: int | None = None,
+    date: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Просмотр запросов/ответов ИИ-ассистента Web App (только для role=admin)."""
+    from .assistant_chat import get_assistant_requests
+
+    return get_assistant_requests(
+        user_id=user_id,
+        date=(date or "").strip() or None,
+        limit=limit,
+        offset=offset,
+    )

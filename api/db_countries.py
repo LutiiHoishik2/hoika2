@@ -23,75 +23,148 @@ def _connect():
     return conn
 
 
+def _write_manual_log(
+    conn,
+    entity: str,
+    entity_name: str,
+    field: str,
+    old_value: Any,
+    new_value: Any,
+    admin_id: int | None,
+) -> None:
+    """Записать ручную правку в changes_log (reason=manual_edit, entity, admin_id)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
+    names = [
+        "country_name", "content", "event_type", "field", "old_value",
+        "new_value", "reason", "entity", "admin_id", "created_at",
+    ]
+    values: list[Any] = [
+        entity_name,
+        f"{entity}: {entity_name}: {field}: {old_value} → {new_value} "
+        f"(reason=manual_edit, admin_id={admin_id})",
+        "manual_edit",
+        field,
+        None if old_value is None else str(old_value),
+        None if new_value is None else str(new_value),
+        "manual_edit",
+        entity,
+        admin_id,
+        _now_iso(),
+    ]
+    for idx, col in enumerate(names):
+        if col not in cols:
+            values[idx] = None
+    conn.execute(
+        f"INSERT INTO changes_log ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)})",
+        values,
+    )
+
+
+def _set_manual_override(conn, row: dict, field: str, value: Any) -> None:
+    try:
+        overrides = json.loads(row.get("manual_override_json") or "{}")
+        if not isinstance(overrides, dict):
+            overrides = {}
+    except (TypeError, ValueError):
+        overrides = {}
+    overrides[field] = value
+    from datetime import datetime, timedelta, timezone
+
+    until = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(timespec="seconds")
+    conn.execute(
+        "UPDATE countries SET manual_override_json = ?, manual_override_until = ? WHERE id = ?",
+        (json.dumps(overrides, ensure_ascii=False), until, row.get("id")),
+    )
+
+
 def update_country_field(
-    country_name: str, field: str, value: str, admin_id: int | None = None
+    country_name: str, field: str, value: Any, admin_id: int | None = None
 ) -> tuple[bool, str]:
-    """Точечно обновить одно поле страны."""
-    ALLOWED = {
-        "population",
-        "budget",
-        "income_daily",
-        "expenses_daily",
-        "army_infantry",
-        "stability",
-        "war_support",
-        "happiness",
-        "tax_level",
-        "ruler",
-        "party",
-        "ideology",
-        "color",
-        "flag_file_id",
-    }
-    if field not in ALLOWED:
-        return False, f"Поле '{field}' не разрешено для редактирования."
+    """Точечно обновить одно поле страны (валидация + changes_log manual_edit)."""
+    from bot.admin_fields import validate_country_field
 
     conn = _connect()
     try:
-        row = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,)).fetchone()
-        if not row:
+        row_obj = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,)).fetchone()
+        if not row_obj:
             return False, f"Страна '{country_name}' не найдена."
+        row = dict(row_obj)
+        old_value = row.get(field)
 
-        old_value = row[field]
+        ok, normalized, err = validate_country_field(field, value, row)
+        if not ok:
+            return False, err
 
-        # Валидация числовых полей
-        if field in ("population", "army_infantry"):
+        if field == "settlements_json":
             try:
-                val = int(value)
-                if val < 0:
-                    return False, f"{field} не может быть отрицательным"
-            except ValueError:
-                return False, f"{field} должен быть числом"
-        elif field in ("budget", "income_daily", "expenses_daily"):
-            try:
-                val = float(value)
-            except ValueError:
-                return False, f"{field} должен быть числом"
-        elif field in ("stability", "happiness", "war_support"):
-            try:
-                val = float(value)
-                if not (0 <= val <= 100):
-                    return False, f"{field} должен быть в диапазоне 0-100"
-            except ValueError:
-                return False, f"{field} должен быть числом"
-
-        conn.execute(f"UPDATE countries SET {field} = ?, updated_at = ? WHERE name = ?", (value, _now_iso(), country_name))
-        if field in ("population", "army_infantry", "war_support", "happiness"):
-            from core.military import clamp_army
-
-            updated_row = dict(
+                new_cap = int(calculate_capacity_from_settlements(normalized) or 0)
                 conn.execute(
-                    "SELECT * FROM countries WHERE name = ?", (country_name,)
-                ).fetchone()
-            )
-            clamped_army = int(clamp_army(updated_row).get("army_infantry", 0) or 0)
-            if clamped_army != int(updated_row.get("army_infantry") or 0):
-                conn.execute(
-                    "UPDATE countries SET army_infantry = ?, updated_at = ? WHERE name = ?",
-                    (clamped_army, _now_iso(), country_name),
+                    "UPDATE countries SET settlements_json = ?, population_capacity = ?, updated_at = ? WHERE id = ?",
+                    (normalized, new_cap, _now_iso(), row["id"]),
                 )
+            except Exception:  # noqa: BLE001
+                conn.execute(
+                    "UPDATE countries SET settlements_json = ?, updated_at = ? WHERE id = ?",
+                    (normalized, _now_iso(), row["id"]),
+                )
+        else:
+            conn.execute(
+                f"UPDATE countries SET {field} = ?, updated_at = ? WHERE id = ?",
+                (normalized, _now_iso(), row["id"]),
+            )
+
+        if str(old_value) != str(normalized):
+            _set_manual_override(conn, row, field, normalized)
+            _write_manual_log(conn, "country", country_name, field, old_value, normalized, admin_id)
         conn.commit()
-        return True, f"{field} обновлён: {old_value} → {value}"
+        return True, f"{field} обновлён: {old_value} → {normalized}"
+    finally:
+        conn.close()
+
+
+def get_all_factions() -> list[dict]:
+    """Вернуть все группировки (включая неактивные) для админ-панели."""
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT * FROM factions ORDER BY name").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def update_faction_field(
+    faction_id: int, field: str, value: Any, admin_id: int | None = None
+) -> tuple[bool, str]:
+    """Точечно обновить поле группировки (валидация + changes_log entity=faction)."""
+    from bot.admin_fields import validate_faction_field
+
+    conn = _connect()
+    try:
+        row_obj = conn.execute("SELECT * FROM factions WHERE id = ?", (faction_id,)).fetchone()
+        if not row_obj:
+            return False, "Группировка не найдена."
+        row = dict(row_obj)
+        old_value = row.get(field)
+        ok, normalized, err = validate_faction_field(field, value, row)
+        if not ok:
+            return False, err
+        updates: dict[str, Any] = {field: normalized}
+        if field == "base_country" and "base" in row:
+            updates["base"] = normalized
+        if field == "depends_on_country" and "dependency" in row:
+            updates["dependency"] = normalized
+        set_sql = ", ".join(f"{col} = ?" for col in updates)
+        conn.execute(
+            f"UPDATE factions SET {set_sql} WHERE id = ?",
+            (*updates.values(), faction_id),
+        )
+        if str(old_value) != str(normalized):
+            _write_manual_log(
+                conn, "faction", row.get("name") or str(faction_id),
+                field, old_value, normalized, admin_id,
+            )
+        conn.commit()
+        return True, f"{field} обновлён: {old_value} → {normalized}"
     finally:
         conn.close()
 

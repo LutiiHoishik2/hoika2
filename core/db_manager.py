@@ -45,6 +45,7 @@ class CountryDB:
                     army_navy INTEGER DEFAULT 0,
                     stability REAL DEFAULT 70,
                     happiness REAL DEFAULT 50,
+                    support_gov REAL DEFAULT 50,
                     war_support REAL DEFAULT 50,
                     tax_level TEXT DEFAULT 'Средний',
                     ruler TEXT DEFAULT '',
@@ -78,8 +79,14 @@ class CountryDB:
                     settlements_json TEXT DEFAULT '[]',
                     industry_json TEXT DEFAULT '[]',
                     research_json TEXT DEFAULT '[]',
+                    resources_json TEXT DEFAULT '[]',
                     army_accumulator REAL DEFAULT 0,
                     mob_accumulator REAL DEFAULT 0,
+                    last_summary_key TEXT DEFAULT '',
+                    last_summary_news_ids TEXT DEFAULT '',
+                    last_summary_text TEXT DEFAULT '',
+                    manual_override_json TEXT DEFAULT '{}',
+                    manual_override_until TEXT DEFAULT '',
                     created_at TEXT,
                     updated_at TEXT
                 );
@@ -98,6 +105,11 @@ class CountryDB:
                     base TEXT DEFAULT '',
                     dependency TEXT DEFAULT '',
                     tasks TEXT DEFAULT '',
+                    base_country TEXT DEFAULT '',
+                    depends_on_country TEXT DEFAULT '',
+                    relation_to_country TEXT DEFAULT 'neutral',
+                    reputation INTEGER DEFAULT 0,
+                    emblem_file_id TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
             """)
@@ -133,6 +145,10 @@ class CountryDB:
                     old_value TEXT,
                     new_value TEXT,
                     reason TEXT,
+                    message_id INTEGER,
+                    event_index INTEGER,
+                    entity TEXT DEFAULT 'country',
+                    admin_id INTEGER,
                     created_at TEXT NOT NULL
                 );
             """)
@@ -234,15 +250,31 @@ class CountryDB:
                 "ALTER TABLE countries ADD COLUMN settlements_json TEXT DEFAULT '[]'",
                 "ALTER TABLE countries ADD COLUMN industry_json TEXT DEFAULT '[]'",
                 "ALTER TABLE countries ADD COLUMN research_json TEXT DEFAULT '[]'",
+                "ALTER TABLE countries ADD COLUMN resources_json TEXT DEFAULT '[]'",
+                "ALTER TABLE countries ADD COLUMN support_gov REAL DEFAULT 50",
+                "ALTER TABLE countries ADD COLUMN last_summary_key TEXT DEFAULT ''",
+                "ALTER TABLE countries ADD COLUMN last_summary_news_ids TEXT DEFAULT ''",
+                "ALTER TABLE countries ADD COLUMN last_summary_text TEXT DEFAULT ''",
+                "ALTER TABLE countries ADD COLUMN manual_override_json TEXT DEFAULT '{}'",
+                "ALTER TABLE countries ADD COLUMN manual_override_until TEXT DEFAULT ''",
                 "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
                 "ALTER TABLE factions ADD COLUMN commander TEXT DEFAULT ''",
                 "ALTER TABLE factions ADD COLUMN base TEXT DEFAULT ''",
                 "ALTER TABLE factions ADD COLUMN dependency TEXT DEFAULT ''",
                 "ALTER TABLE factions ADD COLUMN tasks TEXT DEFAULT ''",
+                "ALTER TABLE factions ADD COLUMN base_country TEXT DEFAULT ''",
+                "ALTER TABLE factions ADD COLUMN depends_on_country TEXT DEFAULT ''",
+                "ALTER TABLE factions ADD COLUMN relation_to_country TEXT DEFAULT 'neutral'",
+                "ALTER TABLE factions ADD COLUMN reputation INTEGER DEFAULT 0",
+                "ALTER TABLE factions ADD COLUMN emblem_file_id TEXT DEFAULT ''",
                 "ALTER TABLE changes_log ADD COLUMN field TEXT",
                 "ALTER TABLE changes_log ADD COLUMN old_value TEXT",
                 "ALTER TABLE changes_log ADD COLUMN new_value TEXT",
                 "ALTER TABLE changes_log ADD COLUMN reason TEXT",
+                "ALTER TABLE changes_log ADD COLUMN message_id INTEGER",
+                "ALTER TABLE changes_log ADD COLUMN event_index INTEGER",
+                "ALTER TABLE changes_log ADD COLUMN entity TEXT DEFAULT 'country'",
+                "ALTER TABLE changes_log ADD COLUMN admin_id INTEGER",
                 "ALTER TABLE token_usage ADD COLUMN user_id TEXT",
                 "ALTER TABLE token_usage ADD COLUMN reason TEXT",
             ):
@@ -370,7 +402,7 @@ class CountryDB:
                 """
                 UPDATE countries SET
                     budget = ?, population = ?, army_infantry = ?, stability = ?,
-                    war_support = ?, happiness = ?, tax_level = ?,
+                    war_support = ?, happiness = ?, support_gov = ?, tax_level = ?,
                     population_capacity = ?, income_daily = ?, expenses_daily = ?,
                     income_accumulator = ?, expense_accumulator = ?, pop_accumulator = ?,
                     tech_stock = ?, num_factories = ?, num_military_factories = ?,
@@ -390,6 +422,7 @@ class CountryDB:
                     data.get("stability", 70),
                     data.get("war_support", data.get("support_war", 50)),
                     data.get("happiness", 50),
+                    data.get("support_gov", data.get("happiness", 50)),
                     data.get("tax_level", data.get("tax_rate", "Средний")),
                     data.get("population_capacity", 0),
                     data.get("income_daily", 0),
@@ -488,33 +521,41 @@ class CountryDB:
         old_value: object = None,
         new_value: object = None,
         reason: str | None = None,
+        message_id: int | None = None,
+        event_index: int | None = None,
+        entity: str | None = None,
+        admin_id: int | None = None,
     ) -> None:
         async with self._connect() as conn:
             cols = {
                 r[1] for r in await (await conn.execute("PRAGMA table_info(changes_log)")).fetchall()
             }
-            if {"field", "old_value", "new_value", "reason"}.issubset(cols):
-                await conn.execute(
-                    """INSERT INTO changes_log
-                       (country_name, content, event_type, field, old_value, new_value, reason, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        country_name,
-                        content,
-                        event_type,
-                        field,
-                        None if old_value is None else str(old_value),
-                        None if new_value is None else str(new_value),
-                        reason,
-                        self._now_iso(),
-                    ),
-                )
-            else:
-                await conn.execute(
-                    """INSERT INTO changes_log (country_name, content, event_type, created_at)
-                       VALUES (?, ?, ?, ?)""",
-                    (country_name, content, event_type, self._now_iso()),
-                )
+            names = [
+                "country_name", "content", "event_type", "field", "old_value",
+                "new_value", "reason", "message_id", "event_index",
+                "entity", "admin_id", "created_at",
+            ]
+            values = [
+                country_name,
+                content,
+                event_type,
+                field,
+                None if old_value is None else str(old_value),
+                None if new_value is None else str(new_value),
+                reason,
+                message_id,
+                event_index,
+                entity or "country",
+                admin_id,
+                self._now_iso(),
+            ]
+            for idx, col in enumerate(names):
+                if col not in cols:
+                    values[idx] = None
+            await conn.execute(
+                f"INSERT INTO changes_log ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)})",
+                values,
+            )
             await conn.commit()
 
     # =====================================================================

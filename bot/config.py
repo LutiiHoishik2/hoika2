@@ -147,23 +147,26 @@ WIPE_DATE = "2026-12-15"  # дата вайпа, сообщения до неё 
 # Белый список полей для ручного редактирования
 # =====================================================================
 EDITABLE_NUMERIC_FIELDS: tuple[str, ...] = (
-    "population", "budget", "army_infantry", "stability", "war_support", "happiness",
+    "population", "population_capacity", "budget", "income_daily", "expenses_daily",
+    "army_infantry", "stability", "happiness", "war_support", "support_gov",
 )
 EDITABLE_TEXT_FIELDS: tuple[str, ...] = (
-    "tax_level", "ruler", "party", "ideology", "color",
+    "tax_level", "ruler", "party", "ideology", "color", "status", "flag_file_id",
 )
 EDITABLE_JSON_FIELDS: tuple[str, ...] = (
-    "flag_file_id",
+    "settlements_json", "industry_json", "research_json", "resources_json",
 )
-ALL_EDITABLE_FIELDS: tuple[str, ...] = EDITABLE_NUMERIC_FIELDS + EDITABLE_TEXT_FIELDS + EDITABLE_JSON_FIELDS
-
 ALL_EDITABLE_FIELDS: tuple[str, ...] = EDITABLE_NUMERIC_FIELDS + EDITABLE_TEXT_FIELDS + EDITABLE_JSON_FIELDS
 
 # =====================================================================
 # Статусы стран
 # =====================================================================
 ACTIVITY_STATUSES: tuple[str, ...] = (
-    "active", "inactive", "afk", "neutral", "data_error", "not_accepted"
+    "active", "inactive", "afk", "neutral", "data_error", "not_accepted",
+    "anreg", "unreg", "not_registered",
+)
+FACTION_STATUSES: tuple[str, ...] = (
+    "active", "inactive", "afk", "neutral", "anreg", "disbanded",
 )
 FROZEN_STATUSES: tuple[str, ...] = (
     "inactive", "afk", "neutral", "anreg", "unreg",

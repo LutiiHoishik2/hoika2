@@ -55,6 +55,8 @@ from .db import (
     get_country_by_id,
     get_card_message,
     save_card_message,
+    get_country_summary_cache,
+    save_country_summary_cache,
     get_faction_by_name,
     safe_get,
     _now_iso,
@@ -659,6 +661,33 @@ def _country_news_subject_match(text: str, country_name: str) -> bool:
     if not mentioned and not positions:
         return False
 
+    # Если в новости несколько стран, целевая должна быть упомянута первой
+    # (главный субъект), иначе это чужая новость со вскользь упомянутой страной.
+    if found:
+        norm_low = norm_content
+        earliest_name: str | None = None
+        earliest_pos: int | None = None
+        for f_name in found:
+            for part in _country_name_parts(f_name):
+                sig = [
+                    w for w in _normalize_country_name(part).split()
+                    if w not in _COUNTRY_PREFIX_WORDS and len(w) >= 3
+                ]
+                if not sig:
+                    continue
+                pos = norm_low.find(sig[0])
+                if pos >= 0 and (earliest_pos is None or pos < earliest_pos):
+                    earliest_pos = pos
+                    earliest_name = f_name
+                break
+        if earliest_name and not _same_country_name(earliest_name, country_name):
+            try:
+                resolved = _find_country_by_name_or_alias(country_name)
+            except Exception:  # noqa: BLE001
+                resolved = None
+            if resolved != earliest_name:
+                return False
+
     # Явное действие рядом с упоминанием (до/после в пределах ~12 слов)
     action_re = re.compile(
         r"(?:постро|строит|строительств|возвед|открыт|закрыт|запущ|созда|создан|"
@@ -1081,13 +1110,23 @@ def _summary_cache_get(key: str) -> str | None:
     return value
 
 
+_SUMMARY_PREFIX_RE = re.compile(
+    r"^\s*(?:ответ|обзор|итог|итоги|пересказ|сводка|кратко|новости)\s*[:—–-]\s*",
+    re.IGNORECASE,
+)
+
+
 def _shorten_summary(raw: str) -> str:
-    """Нормализует пересказ: до 2 предложений и не длиннее 200 символов."""
+    """Нормализует пересказ: убирает служебные префиксы, до 2 предложений и ≤ 200 символов."""
     text = " ".join((raw or "").split())
     if not text:
         return ""
+    text = _SUMMARY_PREFIX_RE.sub("", text).strip()
+    if not text:
+        return ""
     sentences = re.split(r"(?<=[.!?…])\s+", text)
-    text = " ".join(s for s in sentences[:_SUMMARY_MAX_SENTENCES] if s).strip()
+    cleaned = [_SUMMARY_PREFIX_RE.sub("", s).strip() for s in sentences]
+    text = " ".join(s for s in cleaned[:_SUMMARY_MAX_SENTENCES] if s).strip()
     if len(text) <= _SUMMARY_MAX_CHARS:
         return text
     cut = text[:_SUMMARY_MAX_CHARS - 1].rstrip()
@@ -1166,6 +1205,7 @@ async def _summarize_news_items(
     entity_name: str,
     items: list[dict],
     route: str,
+    persist_country: str | None = None,
 ) -> str:
     """Общий краткий пересказ новостей сущности (страны/группировки)."""
     global _summary_fail_until
@@ -1202,6 +1242,26 @@ async def _summarize_news_items(
         )
         return cached
 
+    # Постоянный кэш в БД: тот же ключ (имя + id + тексты) → тот же текст
+    # без повторного вызова LLM (переживает рестарт).
+    if persist_country:
+        try:
+            stored = get_country_summary_cache(persist_country)
+        except Exception:  # noqa: BLE001
+            stored = {}
+        stored_key = str(stored.get("last_summary_key") or "")
+        stored_text = str(stored.get("last_summary_text") or "").strip()
+        if stored_key == key and stored_text:
+            _summary_cache[key] = (time.time(), stored_text)
+            save_token_usage(
+                model=model,
+                input_tokens=sum(len(t) for t in texts) // 4,
+                output_tokens=max(1, len(stored_text) // 4),
+                cached=1,
+                route=route,
+            )
+            return stored_text
+
     if time.monotonic() < _summary_fail_until:
         save_token_usage(
             model=model, input_tokens=0, output_tokens=0, cached=0, route=route
@@ -1216,7 +1276,8 @@ async def _summarize_news_items(
             "content": (
                 "Ты кратко пересказываешь новости Warlord RP. Только факты из текста, "
                 "без выдумок. Напиши ОДНО предложение (до 20 слов) или ДВА коротких "
-                "предложения (всего до 25 слов). Выбери 1–2 главных события."
+                "предложения (всего до 25 слов). Выбери 1–2 главных события. "
+                "Не пиши префиксы вроде «Ответ:», «Обзор:», «Итог:» — сразу текст."
             ),
         },
         {
@@ -1224,7 +1285,8 @@ async def _summarize_news_items(
             "content": (
                 f"{entity_label}: {entity_name}\nНовости:\n{news_block}\n\n"
                 "Напиши ОДНО предложение (до 20 слов) или ДВА коротких предложения "
-                "(всего до 25 слов). Только факты. Выбери 1–2 главных события."
+                "(всего до 25 слов). Только факты. Выбери 1–2 главных события. "
+                "Без префиксов «Ответ:», «Обзор:», «Итог:»."
             ),
         },
     ]
@@ -1242,6 +1304,11 @@ async def _summarize_news_items(
         )
         _summary_cache[key] = (time.time(), text)
         _summary_fail_until = 0.0
+        if persist_country:
+            try:
+                save_country_summary_cache(persist_country, key, ids, text)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Не удалось сохранить кэш итогов %s: %s", persist_country, e)
         return text
     except Exception as e:  # noqa: BLE001
         if time.monotonic() >= _summary_fail_until:
@@ -1263,10 +1330,21 @@ async def _summarize_news_items(
 
 async def summarize_country_news(country_name: str) -> str:
     """Краткий пересказ (1–2 предложения, ≤ 200 символов) последних новостей страны.
-    Кэш по sha256(имя + id новостей + тексты) на 1 час; новые новости меняют id/состав
-    и инвалидируют прежний кэш; без новостей LLM не вызывается."""
+    Кэш по sha256(имя + id новостей + тексты) на 1 час + постоянный кэш в countries;
+    новые новости меняют id/состав и инвалидируют прежний кэш; без новостей LLM не вызывается."""
     items = get_recent_country_news(country_name, limit=_SUMMARY_MAX_NEWS)
-    return await _summarize_news_items("Страна", country_name, items, route="summary")
+    if not items:
+        save_token_usage(
+            model=DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL,
+            input_tokens=0,
+            output_tokens=0,
+            cached=1,
+            route="summary",
+        )
+        return "нет новых новостей"
+    return await _summarize_news_items(
+        "Страна", country_name, items, route="summary", persist_country=country_name
+    )
 
 
 async def summarize_faction_news(faction_name: str) -> str:
@@ -3487,9 +3565,19 @@ async def _publish_country_card_update(bot: Bot, country_name: str) -> bool:
     if get_admin_settings().get("auto_publish_cards", "1") != "1":
         log.info("Авто-публикация карточек отключена в настройках бота — обновление %s пропущено", country_name)
         return False
-    country = get_country_by_name(country_name)
+    resolved_name = country_name
+    try:
+        alias_resolved = _find_country_by_name_or_alias(country_name)
+        if alias_resolved:
+            resolved_name = alias_resolved
+    except Exception:  # noqa: BLE001
+        pass
+    country = get_country_by_name(resolved_name)
+    if not country:
+        country = get_country_by_name(country_name)
     if not country:
         return False
+    country_name = resolved_name if get_country_by_name(resolved_name) else country_name
     summary = await summarize_country_news(country_name)
     prev = get_previous_country_stats(country_name)
     card_text = build_country_card(country, prev=prev, summary=summary)
@@ -3615,17 +3703,25 @@ def _event_dedup_marker(message_id: int | None, event_index: int) -> str:
 
 
 def _is_event_already_applied(message_id: int | None, event_index: int) -> bool:
-    """Долговременный дедуп: событие (message_id + индекс события) уже применялось."""
+    """Долговременный дедуп: событие (message_id + индекс события) уже применялось.
+    Сначала по колонкам message_id/event_index, затем по content-маркеру (legacy)."""
     if message_id is None:
         return False
     from .db import _connect
 
-    marker = f"%{_event_dedup_marker(message_id, event_index)}%"
     conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT 1 FROM changes_log WHERE content LIKE ? LIMIT 1", (marker,)
-        ).fetchone()
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
+        if {"message_id", "event_index"}.issubset(cols):
+            row = conn.execute(
+                "SELECT 1 FROM changes_log WHERE message_id = ? AND event_index = ? LIMIT 1",
+                (int(message_id), int(event_index)),
+            ).fetchone()
+        else:
+            marker = f"%{_event_dedup_marker(message_id, event_index)}%"
+            row = conn.execute(
+                "SELECT 1 FROM changes_log WHERE content LIKE ? LIMIT 1", (marker,)
+            ).fetchone()
         return row is not None
     finally:
         conn.close()
@@ -3646,6 +3742,8 @@ def _record_event_applied(
         event_type="event_applied",
         field="event",
         reason="dedup",
+        message_id=message_id,
+        event_index=event_index,
     )
 
 
@@ -3659,6 +3757,7 @@ def _record_news_checked(message_id: int | None, thread_id: int | None) -> None:
         event_type="news_checked",
         field="news",
         reason="dedup",
+        message_id=message_id,
     )
 
 
@@ -3670,10 +3769,17 @@ def _has_news_log_marker(message_id: int | None) -> bool:
 
     conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT 1 FROM changes_log WHERE content LIKE ? LIMIT 1",
-            (f"%message_id={int(message_id)} %",),
-        ).fetchone()
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
+        if "message_id" in cols:
+            row = conn.execute(
+                "SELECT 1 FROM changes_log WHERE message_id = ? LIMIT 1",
+                (int(message_id),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM changes_log WHERE content LIKE ? LIMIT 1",
+                (f"%message_id={int(message_id)} %",),
+            ).fetchone()
         return row is not None
     finally:
         conn.close()
@@ -3870,20 +3976,19 @@ def get_news_for_full_check(thread_id: int, limit: int = 1000) -> list[dict[str,
         cur = conn.execute(
             """SELECT p.* FROM pending_news p
                WHERE p.thread_id = ?
-                 AND (
-                    p.processed = 0
-                    OR (
-                        p.message_id IS NOT NULL
-                        AND NOT EXISTS (
-                            SELECT 1 FROM changes_log c
-                            WHERE c.content LIKE ('%message_id=' || p.message_id || ' %')
-                        )
-                    )
-                 )
+                 AND (p.processed = 0 OR p.message_id IS NOT NULL)
                ORDER BY p.id ASC LIMIT ?""",
             (thread_id, limit),
         )
-        return [dict(r) for r in cur.fetchall()]
+        result: list[dict[str, Any]] = []
+        for r in cur.fetchall():
+            d = dict(r)
+            mid = d.get("message_id")
+            # processed=1 считаем обработанной только при наличии записи по message_id
+            if d.get("processed") == 1 and (mid is None or _has_news_log_marker(int(mid))):
+                continue
+            result.append(d)
+        return result
     finally:
         conn.close()
 
@@ -3993,6 +4098,17 @@ async def process_pending_news(
             # Пост без события (фото/шаблон/приветствие) — тихо пропускаем
             if all(ev.get("event_type") == "other" for ev in events):
                 log.debug("Пост без события (type=other): %s", text[:100])
+                if message_id is not None:
+                    save_change_log(
+                        country_name=None,
+                        content=(
+                            f"[other_processed] message_id={int(message_id)} "
+                            f"thread_id={int(news.get('thread_id') or 0)}"
+                        ),
+                        event_type="other",
+                        reason="other_processed",
+                        message_id=message_id,
+                    )
                 mark_news_processed(news_id)
                 _record_news_checked(message_id, news.get("thread_id"))
                 processed += 1
@@ -4000,6 +4116,7 @@ async def process_pending_news(
 
             build_events_count = sum(1 for ev in events if ev.get("event_type") == "build")
             text_countries_cache: list[str] | None = None
+            news_recorded = False
 
             for event_index, event in enumerate(events):
                 event_type = str(event.get("event_type") or "").strip().lower()
@@ -4070,6 +4187,18 @@ async def process_pending_news(
                                     break
 
                 applied = await apply_extracted_event(event, bot)
+                is_explicit = event_type in (
+                    "note", "appointment", "law", "trade", "faction_action",
+                    "faction_recruit", "faction_production", "faction_budget",
+                ) or event_type in FACTION_EVENT_TYPES
+                if not applied and not is_explicit:
+                    # Событие с типом, отличным от other/note, но не применено —
+                    # не считаем новость обработанной, оставляем её непроцессированной
+                    log.error(
+                        "Событие не применено (type=%s, event=%s): %s",
+                        event_type, event, str(text)[:120],
+                    )
+                    continue
                 marker_country = event.get("country_name")
                 if not marker_country:
                     marker_country = _resolve_event_country(event, summary)
@@ -4079,11 +4208,9 @@ async def process_pending_news(
                     event_index,
                     event_type,
                 )
-                if applied or event_type in (
-                    "note", "appointment", "law", "trade", "faction_action",
-                    "faction_recruit", "faction_production", "faction_budget",
-                ) or event_type in FACTION_EVENT_TYPES:
+                if applied or is_explicit:
                     events_applied += 1
+                    news_recorded = True
                 if applied:
                     updated_countries += 1
                     for key in ("country_name", "target_country"):
@@ -4095,9 +4222,36 @@ async def process_pending_news(
                         for found_name in _find_countries_in_text(str(event.get("summary") or "")):
                             changed_country_names.add(found_name)
 
-            mark_news_processed(news_id)
-            _record_news_checked(message_id, news.get("thread_id"))
-            processed += 1
+            any_real_event = any(ev.get("event_type") != "other" for ev in events)
+            has_marker = False
+            if message_id is not None:
+                has_marker = _has_news_log_marker(int(message_id))
+            if (
+                message_id is not None
+                and not news_recorded
+                and not has_marker
+            ):
+                # Нет применённых событий. Если есть хотя бы один не-other event
+                # (событие не применено) — новость остаётся непроцессированной.
+                # Если события все other — явная запись other_processed.
+                if not any_real_event:
+                    save_change_log(
+                        country_name=None,
+                        content=(
+                            f"[other_processed] message_id={int(message_id)} "
+                            f"thread_id={int(news.get('thread_id') or 0)}"
+                        ),
+                        event_type="other",
+                        reason="other_processed",
+                        message_id=message_id,
+                    )
+            if message_id is None or news_recorded or not any_real_event or has_marker:
+                # Новость обработана: есть применённые события, явный note/other
+                # или события все other
+                mark_news_processed(news_id)
+                if message_id is not None:
+                    _record_news_checked(message_id, news.get("thread_id"))
+                processed += 1
             # Карточка группировки обновляется при событиях (сразу в apply_extracted_event)
             # и при новых новостях с упоминанием группировки (в конце пачки).
             if not any(ev.get("event_type") in FACTION_EVENT_TYPES for ev in events):
@@ -4156,6 +4310,7 @@ def _mark_news_already_applied(
         event_type="news_checked",
         field="news",
         reason="already_applied",
+        message_id=message_id,
     )
 
 

@@ -3,8 +3,9 @@
 """
 from __future__ import annotations
 
+import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 
@@ -106,6 +107,7 @@ def init_db() -> None:
             army_navy INTEGER DEFAULT 0,
             stability REAL DEFAULT 70,
             happiness REAL DEFAULT 50,
+            support_gov REAL DEFAULT 50,
             war_support REAL DEFAULT 50,
             tax_level TEXT DEFAULT 'Средний',
             ruler TEXT DEFAULT '',
@@ -119,8 +121,14 @@ def init_db() -> None:
             settlements_json TEXT DEFAULT '[]',
             industry_json TEXT DEFAULT '[]',
             research_json TEXT DEFAULT '[]',
+            resources_json TEXT DEFAULT '[]',
             flag_file_id TEXT DEFAULT '',
             status TEXT DEFAULT 'active',
+            last_summary_key TEXT DEFAULT '',
+            last_summary_news_ids TEXT DEFAULT '',
+            last_summary_text TEXT DEFAULT '',
+            manual_override_json TEXT DEFAULT '{}',
+            manual_override_until TEXT DEFAULT '',
             created_at TEXT,
             updated_at TEXT
         );
@@ -137,6 +145,11 @@ def init_db() -> None:
             base TEXT DEFAULT '',
             dependency TEXT DEFAULT '',
             tasks TEXT DEFAULT '',
+            base_country TEXT DEFAULT '',
+            depends_on_country TEXT DEFAULT '',
+            relation_to_country TEXT DEFAULT 'neutral',
+            reputation INTEGER DEFAULT 0,
+            emblem_file_id TEXT DEFAULT '',
             created_at TEXT NOT NULL,
             card_message_id INTEGER
         );
@@ -170,6 +183,10 @@ def init_db() -> None:
             old_value TEXT,
             new_value TEXT,
             reason TEXT,
+            message_id INTEGER,
+            event_index INTEGER,
+            entity TEXT DEFAULT 'country',
+            admin_id INTEGER,
             created_at TEXT NOT NULL
         );
 
@@ -269,10 +286,19 @@ def init_db() -> None:
             "ALTER TABLE factions ADD COLUMN base TEXT DEFAULT ''",
             "ALTER TABLE factions ADD COLUMN dependency TEXT DEFAULT ''",
             "ALTER TABLE factions ADD COLUMN tasks TEXT DEFAULT ''",
+            "ALTER TABLE factions ADD COLUMN base_country TEXT DEFAULT ''",
+            "ALTER TABLE factions ADD COLUMN depends_on_country TEXT DEFAULT ''",
+            "ALTER TABLE factions ADD COLUMN relation_to_country TEXT DEFAULT 'neutral'",
+            "ALTER TABLE factions ADD COLUMN reputation INTEGER DEFAULT 0",
+            "ALTER TABLE factions ADD COLUMN emblem_file_id TEXT DEFAULT ''",
             "ALTER TABLE changes_log ADD COLUMN field TEXT",
             "ALTER TABLE changes_log ADD COLUMN old_value TEXT",
             "ALTER TABLE changes_log ADD COLUMN new_value TEXT",
             "ALTER TABLE changes_log ADD COLUMN reason TEXT",
+            "ALTER TABLE changes_log ADD COLUMN message_id INTEGER",
+            "ALTER TABLE changes_log ADD COLUMN event_index INTEGER",
+            "ALTER TABLE changes_log ADD COLUMN entity TEXT DEFAULT 'country'",
+            "ALTER TABLE changes_log ADD COLUMN admin_id INTEGER",
             "ALTER TABLE token_usage ADD COLUMN user_id TEXT",
             "ALTER TABLE token_usage ADD COLUMN reason TEXT",
             "ALTER TABLE top_tables ADD COLUMN order_type TEXT DEFAULT 'desc'",
@@ -315,6 +341,13 @@ def init_db() -> None:
             "ALTER TABLE countries ADD COLUMN settlements_json TEXT DEFAULT '[]'",
             "ALTER TABLE countries ADD COLUMN industry_json TEXT DEFAULT '[]'",
             "ALTER TABLE countries ADD COLUMN research_json TEXT DEFAULT '[]'",
+            "ALTER TABLE countries ADD COLUMN resources_json TEXT DEFAULT '[]'",
+            "ALTER TABLE countries ADD COLUMN support_gov REAL DEFAULT 50",
+            "ALTER TABLE countries ADD COLUMN last_summary_key TEXT DEFAULT ''",
+            "ALTER TABLE countries ADD COLUMN last_summary_news_ids TEXT DEFAULT ''",
+            "ALTER TABLE countries ADD COLUMN last_summary_text TEXT DEFAULT ''",
+            "ALTER TABLE countries ADD COLUMN manual_override_json TEXT DEFAULT '{}'",
+            "ALTER TABLE countries ADD COLUMN manual_override_until TEXT DEFAULT ''",
         ):
             try:
                 conn.execute(ddl)
@@ -377,6 +410,81 @@ def get_country_by_name(name: str) -> dict | None:
         conn.close()
 
 
+def get_all_factions() -> list[dict]:
+    """Вернуть все группировки (включая неактивные) для админ-панели."""
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT * FROM factions ORDER BY name").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def update_faction_field_by_id(faction_id: int, field: str, value: Any, admin_id: int | None = None) -> tuple[bool, str]:
+    """Обновить поле группировки с валидацией и записью changes_log (entity=faction)."""
+    from .admin_fields import ALLOWED_FACTION_FIELDS, validate_faction_field
+
+    if field not in ALLOWED_FACTION_FIELDS:
+        return False, f"Поле '{field}' не разрешено для группировки."
+    conn = _connect()
+    try:
+        row_obj = conn.execute("SELECT * FROM factions WHERE id = ?", (faction_id,)).fetchone()
+        if not row_obj:
+            return False, "Группировка не найдена"
+        row = dict(row_obj)
+        old_value = row.get(field)
+        ok, normalized, err = validate_faction_field(field, value, row)
+        if not ok:
+            return False, err
+
+        updates: dict[str, Any] = {field: normalized}
+        # Синхронизируем устаревшие колонки base/dependency с новыми полями
+        if field == "base_country" and "base" in row:
+            updates["base"] = normalized
+        if field == "depends_on_country" and "dependency" in row:
+            updates["dependency"] = normalized
+        if field == "commander" and "owner" in row and not row.get("owner"):
+            updates["owner"] = normalized
+
+        set_sql = ", ".join(f"{col} = ?" for col in updates)
+        conn.execute(
+            f"UPDATE factions SET {set_sql} WHERE id = ?",
+            (*updates.values(), faction_id),
+        )
+        if str(old_value) != str(normalized):
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
+            names = [
+                "country_name", "content", "event_type", "field", "old_value",
+                "new_value", "reason", "entity", "admin_id", "created_at",
+            ]
+            values: list[Any] = [
+                row.get("name") or str(faction_id),
+                f"faction: {row.get('name') or faction_id}: {field}: {old_value} → {normalized} "
+                f"(reason=manual_edit, admin_id={admin_id})",
+                "manual_edit",
+                field,
+                None if old_value is None else str(old_value),
+                None if normalized is None else str(normalized),
+                "manual_edit",
+                "faction",
+                admin_id,
+                _now_iso(),
+            ]
+            for idx, col in enumerate(names):
+                if col not in cols:
+                    values[idx] = None
+            conn.execute(
+                f"INSERT INTO changes_log ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)})",
+                values,
+            )
+        conn.commit()
+        return True, f"{field} обновлён: {old_value} → {normalized}"
+    except Exception as e:
+        return False, str(e)
+    finally:
+        conn.close()
+
+
 def get_active_factions() -> list[dict]:
     """Все активные группировки (для выбора при подтверждении заявок/анализе)."""
     conn = _connect()
@@ -422,45 +530,207 @@ def get_factions_for_country(country_name: str) -> list[dict]:
         conn.close()
 
 
-def update_country_field(country_name: str, field: str, value: str) -> tuple[bool, str]:
-    """Обновить поле страны по имени."""
+def _set_manual_override(
+    conn: sqlite3.Connection,
+    row: dict[str, Any],
+    field: str,
+    value: Any,
+) -> None:
+    """Запомнить ручную правку поля (чтобы авто-пересчёт не затёр её сразу)."""
+    try:
+        overrides = json.loads(row.get("manual_override_json") or "{}")
+        if not isinstance(overrides, dict):
+            overrides = {}
+    except (TypeError, ValueError):
+        overrides = {}
+    overrides[field] = value
+    until = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(timespec="seconds")
+    conn.execute(
+        "UPDATE countries SET manual_override_json = ?, manual_override_until = ? WHERE id = ?",
+        (json.dumps(overrides, ensure_ascii=False), until, row.get("id")),
+    )
+
+
+def _write_manual_country_log(
+    conn: sqlite3.Connection,
+    country_name: str,
+    field: str,
+    old_value: Any,
+    new_value: Any,
+    admin_id: int | None,
+) -> None:
+    """Записать ручную правку страны в changes_log (entity=country, reason=manual_edit)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
+    names = [
+        "country_name", "content", "event_type", "field", "old_value",
+        "new_value", "reason", "entity", "admin_id", "created_at",
+    ]
+    values: list[Any] = [
+        country_name,
+        f"{field}: {old_value} → {new_value} (reason=manual_edit, admin_id={admin_id})",
+        "manual_edit",
+        field,
+        None if old_value is None else str(old_value),
+        None if new_value is None else str(new_value),
+        "manual_edit",
+        "country",
+        admin_id,
+        _now_iso(),
+    ]
+    for idx, col in enumerate(names):
+        if col not in cols:
+            values[idx] = None
+    conn.execute(
+        f"INSERT INTO changes_log ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)})",
+        values,
+    )
+
+
+def update_country_field(country_name: str, field: str, value: Any, admin_id: int | None = None) -> tuple[bool, str]:
+    """Обновить поле страны по имени (с валидацией и changes_log для ручных правок)."""
     conn = _connect()
     try:
-        cur = conn.execute(
-            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE name = ?",
-            (value, _now_iso(), country_name),
-        )
-        conn.commit()
-        return cur.rowcount > 0, f"Поле {field} обновлено на {value}"
-    except Exception as e:
-        return False, str(e)
+        row = conn.execute("SELECT id FROM countries WHERE name = ?", (country_name,)).fetchone()
+        if not row:
+            return False, f"Страна '{country_name}' не найдена"
+        cid = int(row["id"])
     finally:
         conn.close()
+    if not cid:
+        return False, f"Страна '{country_name}' не найдена"
+    return update_country_field_by_id(cid, field, value, admin_id=admin_id)
 
 
-def update_country_field_by_id(cid: int, field: str, value: str, admin_id: int | None = None) -> tuple[bool, str]:
-    """Обновить поле страны по ID."""
+def update_country_field_by_id(cid: int, field: str, value: Any, admin_id: int | None = None) -> tuple[bool, str]:
+    """Обновить поле страны по ID.
+    При admin_id (ручная правка админа): валидация, manual_override и changes_log(manual_edit)."""
+    from .admin_fields import ALLOWED_COUNTRY_FIELDS, validate_country_field
+
+    if field not in ALLOWED_COUNTRY_FIELDS:
+        return False, f"Поле '{field}' не разрешено для редактирования."
     conn = _connect()
     try:
-        cur = conn.execute(
+        row_obj = conn.execute("SELECT * FROM countries WHERE id = ?", (cid,)).fetchone()
+        if not row_obj:
+            return False, "Страна не найдена"
+        row = dict(row_obj)
+        old_value = row.get(field)
+        manual = admin_id is not None
+        if manual:
+            ok, normalized, err = validate_country_field(field, value, row)
+            if not ok:
+                return False, err
+        else:
+            normalized = value
+        conn.execute(
             f"UPDATE countries SET {field} = ?, updated_at = ? WHERE id = ?",
-            (value, _now_iso(), cid),
+            (normalized, _now_iso(), cid),
         )
+        if field == "settlements_json":
+            try:
+                from core.population import calculate_capacity_from_settlements
+
+                new_cap = int(calculate_capacity_from_settlements(normalized) or 0)
+                conn.execute(
+                    "UPDATE countries SET population_capacity = ?, updated_at = ? WHERE id = ?",
+                    (new_cap, _now_iso(), cid),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        if manual:
+            _set_manual_override(conn, row, field, normalized)
+            _write_manual_country_log(conn, row.get("name") or "", field, old_value, normalized, admin_id)
         conn.commit()
-        return cur.rowcount > 0, f"Поле {field} обновлено на {value}"
+        return True, f"{field} обновлён: {old_value} → {normalized}"
     except Exception as e:
         return False, str(e)
     finally:
         conn.close()
+
+
+_ENTITY_FIELD_MAP = {
+    "settlement": "settlements_json",
+    "поселение": "settlements_json",
+    "населённый пункт": "settlements_json",
+    "населенный пункт": "settlements_json",
+    "industry": "industry_json",
+    "промышленность": "industry_json",
+    "research": "research_json",
+    "исследование": "research_json",
+    "resource": "resources_json",
+    "ресурс": "resources_json",
+}
+
+
+def _entity_field_name(entity_type: str) -> str | None:
+    return _ENTITY_FIELD_MAP.get(str(entity_type or "").strip().lower())
+
+
+def _parse_entity_list(raw: Any) -> list:
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else (raw or [])
+        return data if isinstance(data, list) else []
+    except (TypeError, ValueError):
+        return []
+
+
+def _entity_matches(entry: Any, entity_name: str) -> bool:
+    target = str(entity_name or "").strip().casefold()
+    if isinstance(entry, dict):
+        return str(entry.get("name") or entry.get("title") or "").strip().casefold() == target
+    return str(entry or "").strip().casefold() == target
+
+
+def _build_settlement(entity_name: str) -> dict[str, str]:
+    from core.population import SETTLEMENT_CAPACITY
+
+    name = str(entity_name or "").strip()
+    parts = name.replace(":", " ", 1).split(None, 1)
+    if len(parts) == 2 and parts[0].casefold() in SETTLEMENT_CAPACITY:
+        return {"type": parts[0].casefold(), "name": parts[1].strip()}
+    return {"type": "посёлок", "name": name}
 
 
 def add_entity(country_name: str, entity_type: str, entity_name: str, admin_id: int | None = None) -> tuple[bool, str]:
     """Добавить объект (населённый пункт, промышленность, исследование, ресурс) стране."""
+    field = _entity_field_name(entity_type)
+    if not field:
+        return False, f"Неизвестный тип объекта: {entity_type}"
+    entity_name = str(entity_name or "").strip()
+    if not entity_name:
+        return False, "Нужно название объекта"
     conn = _connect()
     try:
-        cur = conn.execute("SELECT id FROM countries WHERE name = ?", (country_name,))
-        if not cur.fetchone():
+        row_obj = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,)).fetchone()
+        if not row_obj:
             return False, f"Страна '{country_name}' не найдена"
+        row = dict(row_obj)
+        items = _parse_entity_list(row.get(field))
+        if any(_entity_matches(e, entity_name) for e in items):
+            return False, f"Объект '{entity_name}' уже есть"
+        item: Any = _build_settlement(entity_name) if field == "settlements_json" else {"name": entity_name}
+        items.append(item)
+        new_value = json.dumps(items, ensure_ascii=False)
+        conn.execute(
+            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE id = ?",
+            (new_value, _now_iso(), row["id"]),
+        )
+        if field == "settlements_json":
+            try:
+                from core.population import calculate_capacity_from_settlements
+
+                new_cap = int(calculate_capacity_from_settlements(new_value) or 0)
+                conn.execute(
+                    "UPDATE countries SET population_capacity = ? WHERE id = ?",
+                    (new_cap, row["id"]),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        if admin_id is not None:
+            _set_manual_override(conn, row, field, new_value)
+            _write_manual_country_log(
+                conn, country_name, field, row.get(field), new_value, admin_id
+            )
         conn.commit()
         return True, f"Объект '{entity_name}' типа '{entity_type}' добавлен стране {country_name}"
     except Exception as e:
@@ -471,8 +741,43 @@ def add_entity(country_name: str, entity_type: str, entity_name: str, admin_id: 
 
 def remove_entity(country_name: str, entity_type: str, entity_name: str, admin_id: int | None = None) -> tuple[bool, str]:
     """Удалить объект страны."""
+    field = _entity_field_name(entity_type)
+    if not field:
+        return False, f"Неизвестный тип объекта: {entity_type}"
+    entity_name = str(entity_name or "").strip()
+    if not entity_name:
+        return False, "Нужно название объекта"
     conn = _connect()
     try:
+        row_obj = conn.execute("SELECT * FROM countries WHERE name = ?", (country_name,)).fetchone()
+        if not row_obj:
+            return False, f"Страна '{country_name}' не найдена"
+        row = dict(row_obj)
+        items = _parse_entity_list(row.get(field))
+        kept = [e for e in items if not _entity_matches(e, entity_name)]
+        if len(kept) == len(items):
+            return False, f"Объект '{entity_name}' не найден"
+        new_value = json.dumps(kept, ensure_ascii=False)
+        conn.execute(
+            f"UPDATE countries SET {field} = ?, updated_at = ? WHERE id = ?",
+            (new_value, _now_iso(), row["id"]),
+        )
+        if field == "settlements_json":
+            try:
+                from core.population import calculate_capacity_from_settlements
+
+                new_cap = int(calculate_capacity_from_settlements(new_value) or 0)
+                conn.execute(
+                    "UPDATE countries SET population_capacity = ? WHERE id = ?",
+                    (new_cap, row["id"]),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        if admin_id is not None:
+            _set_manual_override(conn, row, field, new_value)
+            _write_manual_country_log(
+                conn, country_name, field, row.get(field), new_value, admin_id
+            )
         conn.commit()
         return True, f"Объект '{entity_name}' типа '{entity_type}' удалён из страны {country_name}"
     except Exception as e:
@@ -668,9 +973,43 @@ def get_pending_news(limit: int = 10, thread_id: int | None = None) -> list[dict
         conn.close()
 
 
+def get_country_summary_cache(country_name: str) -> dict[str, Any]:
+    """Сохранённый кэш «📝 Итоги» страны (ключ, id новостей, текст)."""
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT last_summary_key, last_summary_news_ids, last_summary_text "
+            "FROM countries WHERE name = ?",
+            (country_name,),
+        ).fetchone()
+        return dict(row) if row else {}
+    finally:
+        conn.close()
+
+
+def save_country_summary_cache(
+    country_name: str,
+    key: str,
+    news_ids: list | None,
+    text: str,
+) -> None:
+    """Сохранить кэш «📝 Итоги» страны в БД (переживает рестарт)."""
+    ids_raw = ",".join(str(i) for i in (news_ids or []) if i is not None)
+    conn = _connect()
+    try:
+        conn.execute(
+            "UPDATE countries SET last_summary_key = ?, last_summary_news_ids = ?, "
+            "last_summary_text = ? WHERE name = ?",
+            (str(key or ""), ids_raw, str(text or ""), country_name),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def get_recent_country_news(
     country_name: str,
-    limit: int = 5,
+    limit: int = 3,
     thread_id: int | None = None,
 ) -> list[dict]:
     """Последние новости страны из pending_news (для краткого пересказа в карточке).
@@ -725,7 +1064,14 @@ def get_recent_country_news(
                     matched = _find_country_by_name_or_alias(assigned) == target
                 except Exception:  # noqa: BLE001
                     matched = False
-        if not matched:
+            if not matched:
+                # Новость закреплена за другой страной: включаем только если
+                # целевая страна — главный субъект новости (а не вскользь).
+                try:
+                    matched = bool(_country_news_subject_match(content, target))
+                except Exception:  # noqa: BLE001
+                    matched = False
+        else:
             try:
                 matched = bool(_country_news_subject_match(content, target))
             except Exception:  # noqa: BLE001
@@ -830,33 +1176,42 @@ def save_change_log(
     old_value: object = None,
     new_value: object = None,
     reason: str | None = None,
+    message_id: int | None = None,
+    event_index: int | None = None,
+    entity: str | None = None,
+    admin_id: int | None = None,
 ) -> None:
-    """Записать событие в changes_log (в т.ч. структурированные field/old/new/reason)."""
+    """Записать событие в changes_log (в т.ч. структурированные field/old/new/reason, message_id/event_index)."""
     conn = _connect()
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
-        if {"field", "old_value", "new_value", "reason"}.issubset(cols):
-            conn.execute(
-                """INSERT INTO changes_log
-                   (country_name, content, event_type, field, old_value, new_value, reason, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    country_name,
-                    content,
-                    event_type,
-                    field,
-                    None if old_value is None else str(old_value),
-                    None if new_value is None else str(new_value),
-                    reason,
-                    _now_iso(),
-                ),
-            )
-        else:
-            conn.execute(
-                """INSERT INTO changes_log (country_name, content, event_type, created_at)
-                   VALUES (?, ?, ?, ?)""",
-                (country_name, content, event_type, _now_iso()),
-            )
+        names = [
+            "country_name", "content", "event_type", "field", "old_value",
+            "new_value", "reason", "message_id", "event_index",
+            "entity", "admin_id", "created_at",
+        ]
+        values: list[Any] = [
+            country_name,
+            content,
+            event_type,
+            field,
+            None if old_value is None else str(old_value),
+            None if new_value is None else str(new_value),
+            reason,
+            message_id,
+            event_index,
+            entity or "country",
+            admin_id,
+            _now_iso(),
+        ]
+        for idx, col in enumerate(names):
+            if col not in cols:
+                values[idx] = None
+        placeholders = ", ".join("?" for _ in names)
+        conn.execute(
+            f"INSERT INTO changes_log ({', '.join(names)}) VALUES ({placeholders})",
+            values,
+        )
         conn.commit()
     finally:
         conn.close()

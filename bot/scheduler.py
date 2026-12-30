@@ -59,6 +59,28 @@ class Scheduler:
         for c in countries:
             cid = c["id"]
             name = safe_get(c, "name") or "?"
+            # Ручная правка админа (manual override) приоритетнее авто-прироста
+            try:
+                import json as _json
+                from datetime import datetime as _dt, timezone as _tz
+
+                until = str(c.get("manual_override_until") or "")
+                overrides = _json.loads(c.get("manual_override_json") or "{}")
+                if not isinstance(overrides, dict):
+                    overrides = {}
+                if until:
+                    try:
+                        udt = _dt.fromisoformat(until)
+                        if udt.tzinfo is None:
+                            udt = udt.replace(tzinfo=_tz.utc)
+                        if udt <= _dt.now(_tz.utc):
+                            overrides = {}
+                    except ValueError:
+                        pass
+                if "population" in overrides:
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
             growth = calculate_growth(c)
             if growth > 0:
                 new_pop = int(safe_get(c, "population") or 0) + growth

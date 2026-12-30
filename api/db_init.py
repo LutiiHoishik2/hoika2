@@ -79,8 +79,10 @@ _SQL = [
         settlements_json TEXT DEFAULT '[]',
         industry_json TEXT DEFAULT '[]',
         research_json TEXT DEFAULT '[]',
+        resources_json TEXT DEFAULT '[]',
         stability REAL DEFAULT 70,
         happiness REAL DEFAULT 50,
+        support_gov REAL DEFAULT 50,
         war_support REAL DEFAULT 50,
         tax_level TEXT DEFAULT 'Средний',
         ruler TEXT DEFAULT '',
@@ -90,6 +92,11 @@ _SQL = [
         owner_telegram_id INTEGER,
         flag_file_id TEXT DEFAULT '',
         status TEXT DEFAULT 'active',
+        last_summary_key TEXT DEFAULT '',
+        last_summary_news_ids TEXT DEFAULT '',
+        last_summary_text TEXT DEFAULT '',
+        manual_override_json TEXT DEFAULT '{}',
+        manual_override_until TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT
     )
@@ -108,6 +115,11 @@ _SQL = [
         base TEXT DEFAULT '',
         dependency TEXT DEFAULT '',
         tasks TEXT DEFAULT '',
+        base_country TEXT DEFAULT '',
+        depends_on_country TEXT DEFAULT '',
+        relation_to_country TEXT DEFAULT 'neutral',
+        reputation INTEGER DEFAULT 0,
+        emblem_file_id TEXT DEFAULT '',
         card_message_id INTEGER,
         created_at TEXT NOT NULL
     )
@@ -136,6 +148,10 @@ _SQL = [
         old_value TEXT,
         new_value TEXT,
         reason TEXT,
+        message_id INTEGER,
+        event_index INTEGER,
+        entity TEXT DEFAULT 'country',
+        admin_id INTEGER,
         created_at TEXT NOT NULL
     )
     """,
@@ -191,6 +207,28 @@ _SQL = [
         created_at TEXT NOT NULL
     )
     """,
+    # ИИ-ассистент Web App: история сообщений пользователя
+    """
+    CREATE TABLE IF NOT EXISTS chat_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    # ИИ-ассистент Web App: суточный расход токенов/запросов по пользователю
+    """
+    CREATE TABLE IF NOT EXISTS assistant_usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        tokens_in INTEGER DEFAULT 0,
+        tokens_out INTEGER DEFAULT 0,
+        requests INTEGER DEFAULT 0,
+        date TEXT NOT NULL,
+        UNIQUE(user_id, date)
+    )
+    """,
 ]
 
 def init_db() -> None:
@@ -224,6 +262,11 @@ def init_db() -> None:
                     "base TEXT DEFAULT ''",
                     "dependency TEXT DEFAULT ''",
                     "tasks TEXT DEFAULT ''",
+                    "base_country TEXT DEFAULT ''",
+                    "depends_on_country TEXT DEFAULT ''",
+                    "relation_to_country TEXT DEFAULT 'neutral'",
+                    "reputation INTEGER DEFAULT 0",
+                    "emblem_file_id TEXT DEFAULT ''",
                 ),
             ),
             (
@@ -233,6 +276,10 @@ def init_db() -> None:
                     "old_value TEXT",
                     "new_value TEXT",
                     "reason TEXT",
+                    "message_id INTEGER",
+                    "event_index INTEGER",
+                    "entity TEXT DEFAULT 'country'",
+                    "admin_id INTEGER",
                 ),
             ),
             (
@@ -307,6 +354,13 @@ def init_db() -> None:
             "settlements_json": "TEXT DEFAULT '[]'",
             "industry_json": "TEXT DEFAULT '[]'",
             "research_json": "TEXT DEFAULT '[]'",
+            "resources_json": "TEXT DEFAULT '[]'",
+            "support_gov": "REAL DEFAULT 50",
+            "last_summary_key": "TEXT DEFAULT ''",
+            "last_summary_news_ids": "TEXT DEFAULT ''",
+            "last_summary_text": "TEXT DEFAULT ''",
+            "manual_override_json": "TEXT DEFAULT '{}'",
+            "manual_override_until": "TEXT DEFAULT ''",
             "created_at": "TEXT",
             "updated_at": "TEXT",
         }

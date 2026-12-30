@@ -452,6 +452,80 @@ async def api_ai(request: Request, body: dict | None = None):
     return payload
 
 
+@app.get("/api/assistant/history")
+def api_assistant_history(request: Request, limit: int = 50):
+    """История чата ИИ-ассистента текущего пользователя (только свои сообщения)."""
+    user = _get_request_user(request)
+    from api.assistant_chat import get_chat_history
+
+    messages = get_chat_history(int(user["id"]), limit=limit, ascending=True)
+    return {"messages": messages}
+
+
+@app.post("/api/assistant/send")
+async def api_assistant_send(request: Request):
+    """Отправить текстовое сообщение ИИ-ассистенту (только текст, без файлов/изображений)."""
+    user = _get_request_user(request)
+    content_type = request.headers.get("content-type", "")
+    ct = content_type.lower()
+    if "multipart" in ct or "form-urlencoded" in ct or "octet-stream" in ct:
+        raise HTTPException(status_code=400, detail="Поддерживается только текст")
+    if "application/json" not in ct:
+        raise HTTPException(status_code=400, detail="Поддерживается только текст")
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Поддерживается только текст")
+
+    from api.assistant_chat import handle_chat_message, validate_text_request
+
+    ok, err, message = validate_text_request(content_type, body)
+    if not ok:
+        raise HTTPException(status_code=400, detail=err)
+
+    try:
+        result = await handle_chat_message(user, message)
+    except Exception as e:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("warlord.api").exception("Ошибка /api/assistant/send: %s", e)
+        return JSONResponse(
+            status_code=500,
+            content={"ok": False, "detail": "Ошибка ИИ. Попробуйте позже."},
+        )
+
+    if result.get("rate_limited"):
+        msg = result.get("detail") or result.get("answer") or "Слишком много запросов, попробуйте позже"
+        return JSONResponse(
+            status_code=429,
+            content={
+                "ok": False,
+                "detail": msg,
+                "answer": msg,
+                "rate_limited": True,
+                "reason": result.get("reason"),
+            },
+        )
+    if not result.get("ok"):
+        msg = result.get("detail") or result.get("answer") or "Ошибка ИИ. Попробуйте позже."
+        return JSONResponse(status_code=500, content={"ok": False, "detail": msg})
+    return {
+        "ok": True,
+        "answer": result.get("answer") or "",
+        "cached": bool(result.get("cached")),
+    }
+
+
+@app.post("/api/assistant/clear")
+def api_assistant_clear(request: Request):
+    """Очистить историю чата ИИ-ассистента текущего пользователя."""
+    user = _get_request_user(request)
+    from api.assistant_chat import clear_chat_history
+
+    deleted = clear_chat_history(int(user["id"]))
+    return {"ok": True, "deleted": deleted}
+
+
 @app.post("/api/logout")
 def api_logout(request: Request, response: Response):
     """Выйти из системы."""

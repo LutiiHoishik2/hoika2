@@ -23,11 +23,13 @@ _ALLOWED_COUNTRY_TOP_FIELDS = {
     "stability",
     "happiness",
     "war_support",
+    "support_gov",
 }
+# «Топ по статусу» убран: статус — не числовой показатель для рейтинга
 _ALLOWED_FACTION_TOP_FIELDS = {
     "strength",
     "budget",
-    "status",
+    "reputation",
 }
 _ALLOWED_TOP_FIELDS_BY_ENTITY = {
     "country": _ALLOWED_COUNTRY_TOP_FIELDS,
@@ -123,9 +125,20 @@ def delete_top(top_id: int) -> tuple[bool, str]:
         conn.close()
 
 
+def _purge_forbidden_tops(conn) -> None:
+    """Удалить недопустимые топы (в т.ч. старые «топы по статусу»)."""
+    rows = conn.execute("SELECT id, field, entity_type FROM top_tables").fetchall()
+    for r in rows:
+        entity = normalize_entity_type(r["entity_type"])
+        if r["field"] not in _ALLOWED_TOP_FIELDS_BY_ENTITY[entity]:
+            conn.execute("DELETE FROM top_tables WHERE id = ?", (r["id"],))
+    conn.commit()
+
+
 def get_all_tops(entity_type: str | None = None) -> list:
     conn = _connect()
     try:
+        _purge_forbidden_tops(conn)
         if entity_type is None:
             cur = conn.execute("SELECT * FROM top_tables ORDER BY id")
         else:
@@ -139,6 +152,8 @@ def get_all_tops(entity_type: str | None = None) -> list:
         for r in cur.fetchall():
             item = dict(r)
             item["entity_type"] = normalize_entity_type(item.get("entity_type"))
+            if item.get("field") not in _ALLOWED_TOP_FIELDS_BY_ENTITY[item["entity_type"]]:
+                continue
             rows.append(item)
         return rows
     finally:

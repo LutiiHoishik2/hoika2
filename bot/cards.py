@@ -190,8 +190,19 @@ def build_country_card(
     war_support_prev = float(safe_get(prev, "war_support") or 50) if prev else None
     war_support_dyn = _delta_label(war_support_prev, war_support)
 
+    support_gov_raw = safe_get(country, "support_gov")
+    support_gov = float(support_gov_raw if support_gov_raw is not None else happiness)
+    support_gov_prev_raw = safe_get(prev, "support_gov") if prev else None
+    support_gov_prev = (
+        float(support_gov_prev_raw if support_gov_prev_raw is not None else happiness_prev)
+        if prev else None
+    )
+    support_gov_dyn = _delta_label(support_gov_prev, support_gov)
+
     # Итоги за 2 часа (краткий пересказ последних новостей)
     summary_value = summary if summary is not None else safe_get(country, "summary")
+    if not summary_value:
+        summary_value = safe_get(country, "last_summary_text")
     summary_text = _esc(str(summary_value).strip() if summary_value else "нет новых новостей")
     summary_block = f"\n<b>📝 Итоги:</b> {summary_text}"
 
@@ -205,7 +216,8 @@ def build_country_card(
         f"🪖 Армия: <b>{_fmt_int(army)}{army_dyn}</b>\n"
         f"🛡 Стабильность: <b>{_fmt_pct(stability)}%{stability_dyn}</b>\n"
         f"😊 Счастье: <b>{_fmt_pct(happiness)}%{happiness_dyn}</b>\n"
-        f"⚔️ Поддержка войны: <b>{_fmt_pct(war_support)}%{war_support_dyn}</b>"
+        f"⚔️ Поддержка войны: <b>{_fmt_pct(war_support)}%{war_support_dyn}</b>\n"
+        f"🏛 Поддержка правительства: <b>{_fmt_pct(support_gov)}%{support_gov_dyn}</b>"
         "</blockquote>",
         f"<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
         summary_block,
@@ -279,11 +291,17 @@ def build_faction_card(
     """Полная карточка группировки (отдельный шаблон, без плашки флага)."""
     name = _esc(safe_get(faction, "name") or "?")
     commander = _esc(safe_get(faction, "commander") or safe_get(faction, "owner") or "—")
-    dependency = _esc(safe_get(faction, "dependency") or "—")
-    base = _esc(safe_get(faction, "base") or "—")
+    dependency = _esc(
+        safe_get(faction, "depends_on_country") or safe_get(faction, "dependency") or "—"
+    )
+    base = _esc(safe_get(faction, "base_country") or safe_get(faction, "base") or "—")
     strength = _int(safe_get(faction, "strength"))
     budget = _float(safe_get(faction, "budget"))
     tasks = _esc(safe_get(faction, "tasks") or "Не назначены")
+    relation_labels = {"ally": "Союзник", "neutral": "Нейтрально", "hostile": "Враждебно"}
+    relation_raw = str(safe_get(faction, "relation_to_country") or "neutral").strip().lower()
+    relation = relation_labels.get(relation_raw, relation_raw)
+    reputation = _int(safe_get(faction, "reputation"))
     status_raw = str(safe_get(faction, "status") or "active")
     status_labels = {
         "active": "Активна",
@@ -308,6 +326,8 @@ def build_faction_card(
         "<blockquote>"
         f"👥 Численность: <b>{_fmt_int(strength)}</b>\n"
         f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽\n"
+        f"🤝 Отношение к стране: <b>{_esc(relation)}</b>\n"
+        f"⭐ Репутация: <b>{_fmt_int(reputation)}</b>\n"
         f"🎯 Задачи: {tasks}\n"
         f"📌 Статус: <b>{_esc(status)}</b>"
         "</blockquote>",

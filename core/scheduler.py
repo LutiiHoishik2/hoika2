@@ -69,6 +69,52 @@ def _fmt_change_value(value) -> str:
         return str(value)
 
 
+_MANUAL_OVERRIDE_FIELDS = (
+    "population", "population_capacity", "budget", "income_daily",
+    "expenses_daily", "army_infantry", "stability", "happiness",
+    "war_support", "support_gov",
+)
+
+
+def _active_manual_overrides(row) -> dict:
+    """Ручные правки админа, ещё не истёкшие (manual_override_json/until)."""
+    import json
+
+    raw = row.get("manual_override_json") if hasattr(row, "get") else None
+    until = str((row.get("manual_override_until") if hasattr(row, "get") else "") or "")
+    if until:
+        try:
+            dt = datetime.fromisoformat(until)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt <= datetime.now(timezone.utc):
+                return {}
+        except ValueError:
+            pass
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _apply_manual_overrides(data: dict, overrides: dict) -> dict:
+    for key, value in (overrides or {}).items():
+        if key not in _MANUAL_OVERRIDE_FIELDS or key not in data:
+            continue
+        try:
+            if key in ("population", "population_capacity", "army_infantry"):
+                data[key] = int(float(value))
+            elif key in ("stability", "happiness", "war_support", "support_gov", "income_daily", "expenses_daily"):
+                data[key] = float(value)
+            elif key == "budget":
+                num = float(value)
+                data[key] = int(num) if abs(num - round(num)) < 1e-9 else num
+        except (TypeError, ValueError):
+            continue
+    return data
+
+
 class Scheduler:
     def __init__(self, bot) -> None:
         self.bot = bot
@@ -206,10 +252,13 @@ class Scheduler:
                 "mob_accumulator": row.get("mob_accumulator") if row.get("mob_accumulator") is not None else 0.0,
                 "stability": row.get("stability") if row.get("stability") is not None else 70,
             }
+            # Ручные правки админа имеют приоритет над авто-пересчётом
+            manual_overrides = _active_manual_overrides(row)
+            data = _apply_manual_overrides(data, manual_overrides)
             # Алиасы полей, которые ожидают формулы ядра (soldiers/support_*)
             data["soldiers"] = data.get("army_infantry", 0) or 0
             data["support_war"] = data.get("war_support", 50)
-            data["support_gov"] = data.get("happiness", 50)
+            data["support_gov"] = data.get("support_gov") if data.get("support_gov") is not None else data.get("happiness", 50)
 
             # 1. Стабильность: только пересчёт флага штрафа фабрик; дезертирство — в блоке 4
             data = apply_stability_change(data, delta_st=0, apply_rebellion=False)
@@ -351,6 +400,12 @@ class Scheduler:
                 army_reason = f"{army_reason}+{reduction_reason}"
             data["army_infantry"] = int(data.get("soldiers", data.get("army_infantry", 0)) or 0)
             data["soldiers"] = data["army_infantry"]
+
+            # Повторно применяем ручные правки, чтобы формулы не затёрли их в этом тике
+            if manual_overrides:
+                data = _apply_manual_overrides(data, manual_overrides)
+                data["soldiers"] = int(data.get("army_infantry", 0) or 0)
+                data["support_war"] = data.get("war_support", 50)
 
             # Сохраняем в БД
             await self.db.save_country(cid, data)
