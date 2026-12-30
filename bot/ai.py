@@ -25,6 +25,7 @@ from bot.config import (
     LLM_CACHE_TTL_SECONDS,
     LLM_MAX_TOKENS_FAST,
 )
+from core.rockets import is_rocket_name_stopped, validate_rocket_name_format
 from bot.db import save_token_usage
 
 log = logging.getLogger("warlord.ai")
@@ -283,6 +284,7 @@ async def ask_llm_cached(
     route: str | None = None,
     user_id: object = None,
     reason: str | None = None,
+    reasoning: bool | None = None,
 ) -> str:
     """Отправляет текст в LLM с кэшированием по хэшу промпта.
     Возвращает текст ответа или строку с ошибкой.
@@ -322,6 +324,7 @@ async def ask_llm_cached(
                 model=model,
                 max_tokens=max_tokens_value,
                 timeout=30,
+                reasoning=reasoning,
             )
             result = raw.strip()
         except Exception as e:
@@ -387,3 +390,36 @@ async def ask_llm_cached(
     )
     _cache_set(key, result)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Block 2/3: проверка названий именных ракет
+# ---------------------------------------------------------------------------
+
+async def check_rocket_name(name: str) -> tuple[bool, str]:
+    """Проверить название ракеты: стоп-лист (без LLM) → LLM FAST (макс. 24 токена) → кэш."""
+    ok, err = validate_rocket_name_format(name)
+    if not ok:
+        return False, err
+    if is_rocket_name_stopped(name):
+        return False, "Недопустимое название"
+    prompt = (
+        "Это нормальное название для оружия/ракеты в военно-политической игре? "
+        f"Ответь только YES или NO. Название: {name}"
+    )
+    try:
+        answer = await ask_llm_cached(
+            prompt,
+            model=DEEPSEEK_MODEL_FAST,
+            max_tokens=24,
+            route="name_check",
+            reasoning=False,
+            user_id=None,
+            reason="name_check",
+        )
+    except Exception as e:  # noqa: BLE001
+        log.warning("Проверка названия ракеты %r пропущена: %s", name, e)
+        return False, "Не удалось проверить название"
+    if isinstance(answer, str) and answer.strip() == "YES":
+        return True, ""
+    return False, "Недопустимое название"

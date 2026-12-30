@@ -501,10 +501,20 @@ async def api_admin_research_start(
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    if not (data or {}).get("secret"):
+    data = data or {}
+    if (not data.get("secret")) or bool(data.get("known_to_all")):
         try:
             from core.research_publish import publish_research_start
-            await publish_research_start(None, name, tech_id)
+            from api.research_service import set_active_message_id
+
+            message_id = await publish_research_start(
+                None,
+                name,
+                tech_id,
+                known_to_all=bool(data.get("known_to_all")),
+            )
+            if message_id is not None:
+                set_active_message_id(name, tech_id, message_id)
         except Exception:  # noqa: BLE001
             pass
     return {"ok": True, "message": msg, "country": name, **(data or {})}

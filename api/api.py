@@ -392,12 +392,23 @@ async def api_research_start(request: Request, body: dict | None = None):
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    if not (data or {}).get("secret"):
+    data = data or {}
+    if (not data.get("secret")) or bool(data.get("known_to_all")):
         try:
             from core.research_publish import publish_research_start
-            await publish_research_start(None, str(target["name"]), tech_id)
+            from api.research_service import set_active_message_id
+
+            message_id = await publish_research_start(
+                None,
+                str(target["name"]),
+                tech_id,
+                known_to_all=bool(data.get("known_to_all")),
+            )
+            if message_id is not None:
+                set_active_message_id(str(target["name"]), tech_id, message_id)
         except Exception as exc:  # noqa: BLE001
             import logging
+
             logging.getLogger("api.research").warning("Публикация старта исследования: %s", exc)
     return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
 
@@ -422,6 +433,68 @@ async def api_research_cancel(request: Request, body: dict | None = None):
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
+
+
+@app.get("/api/research/rockets")
+async def api_research_rockets(request: Request, country: str | None = None):
+    """Список именных ракет страны (свои для владельца, для админа — любые)."""
+    user = _get_request_user(request)
+    target = _resolve_target_country(user, country)
+    from api.research_service import list_rockets
+
+    rockets = list_rockets(str(target["name"]), include_secret=is_admin(user))
+    return {"ok": True, "country": target["name"], "rockets": rockets}
+
+
+@app.post("/api/research/rocket/create")
+async def api_research_rocket_create(request: Request, body: dict | None = None):
+    """Создать именную ракету (проверка названия через LLM, лимит vh ≤20)."""
+    user = _get_request_user(request)
+    body = body or {}
+    target = _resolve_target_country(user, body.get("country"))
+    from api.research_service import create_rocket
+
+    ok, msg, data = await create_rocket(
+        str(target["name"]),
+        str(body.get("name") or ""),
+        str(body.get("class") or ""),
+        secret=bool(body.get("secret", False)),
+        known_to_all=bool(body.get("known_to_all", False)),
+        actor_id=user.get("id") or user.get("telegram_id"),
+        allow_secret=is_admin(user),
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, **(data or {})}
+
+
+@app.post("/api/research/rocket/{tech_id}/upgrade")
+async def api_research_rocket_upgrade(request: Request, tech_id: str, body: dict | None = None):
+    """Модернизация именной ракеты (range?/warhead?/class?)."""
+    user = _get_request_user(request)
+    body = body or {}
+    target = _resolve_target_country(user, body.get("country"))
+    from api.research_service import upgrade_rocket_record
+
+    ok, msg, data = upgrade_rocket_record(str(target["name"]), tech_id, body)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, **(data or {})}
+
+
+@app.post("/api/research/fuel/upgrade")
+async def api_research_fuel_upgrade(request: Request, body: dict | None = None):
+    """Начать исследование топлива (узлы ms_fuel_* из ветки missiles)."""
+    user = _get_request_user(request)
+    body = body or {}
+    target = _resolve_target_country(user, body.get("country"))
+    from api.research_service import start_fuel_research
+
+    tech_id = body.get("tech_id")
+    ok, msg, data = start_fuel_research(str(target["name"]), tech_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, **(data or {})}
 
 
 @app.get("/api/my_faction")

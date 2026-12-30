@@ -49,11 +49,11 @@ BRANCHES: tuple[dict[str, Any], ...] = (
     {"id": "armor", "name": "Броня и снаряжение", "icon": "🛡", "secret": False},
     {"id": "vehicles", "name": "Бронетехника и транспорт", "icon": "🚙", "secret": False},
     {"id": "drones", "name": "Дроны", "icon": "🛩", "secret": False},
-    {"id": "missiles", "name": "Ракеты", "icon": "🚀", "secret": False},
+    {"id": "missiles", "name": "Ракеты и топливо", "icon": "🚀", "secret": False},
     {"id": "pvo", "name": "ПВО и РЭБ", "icon": "📡", "secret": False},
     {"id": "navy", "name": "Флот", "icon": "⚓", "secret": False},
-    {"id": "infrastructure", "name": "Инфраструктура", "icon": "🏗", "secret": False},
-    {"id": "secret", "name": "Секретно", "icon": "🔒", "secret": True},
+    {"id": "chem", "name": "Химические боеприпасы", "icon": "☣", "secret": False},
+    {"id": "secret", "name": "Секретно: ОЯТ и токсины", "icon": "🔒", "secret": True},
 )
 _BRANCH_BY_ID: dict[str, dict[str, Any]] = {b["id"]: b for b in BRANCHES}
 _LEVEL_BUILDING: dict[str, str | None] = {
@@ -168,6 +168,26 @@ def get_catalog() -> dict[str, Any]:
             stats = [str(stats)] if stats else []
         image = item.get("image")
         is_secret = bool(item.get("secret")) or branch == "secret"
+        if is_secret and level not in ("special", "strategic"):
+            log.warning("Секретность допустима только для special/strategic, узел исключён: %s", tech_id)
+            continue
+        allowed_raw = item.get("allowed_countries")
+        allowed_countries = (
+            [str(x).strip() for x in allowed_raw if str(x).strip()]
+            if isinstance(allowed_raw, list) else []
+        )
+        raw_conditions = (
+            requires_raw.get("conditions")
+            if isinstance(requires_raw.get("conditions"), dict)
+            else item.get("conditions")
+        )
+        conditions: dict[str, float] = {}
+        if isinstance(raw_conditions, dict):
+            for k, v in raw_conditions.items():
+                try:
+                    conditions[str(k)] = float(v)
+                except (TypeError, ValueError):
+                    continue
         node = {
             "id": tech_id,
             "name": name,
@@ -181,12 +201,16 @@ def get_catalog() -> dict[str, Any]:
                 "building": building_name,
                 "buildings": buildings,
                 "previous": previous,
+                "conditions": conditions,
             },
+            "conditions": conditions,
             "effects": str(item.get("effects") or ""),
             "image": str(image) if image else None,
             "description": str(item.get("description") or ""),
             "stats": [str(s) for s in stats if s],
             "secret": is_secret,
+            "allowed_countries": allowed_countries,
+            "known_to_all": bool(item.get("known_to_all", False)),
         }
         nodes[tech_id] = node
         if tech_id not in order[branch]:
@@ -250,7 +274,9 @@ def normalize_state(raw: Any, now: datetime | None = None) -> dict[str, Any]:
     """Привести research_json (dict или старый список) к виду active/completed/..."""
     catalog = get_catalog()["nodes"]
     data = _parse_json(raw, {})
-    state: dict[str, Any] = {"active": [], "completed": [], "legacy": [], "unlocked": []}
+    state: dict[str, Any] = {
+        "active": [], "completed": [], "legacy": [], "unlocked": [], "custom_rockets": [],
+    }
     moment = _now_utc(now)
 
     def add_completed(tid: str) -> None:
@@ -267,13 +293,31 @@ def normalize_state(raw: Any, now: datetime | None = None) -> dict[str, Any]:
             return
         started = _parse_dt(item.get("started_at")) or moment
         ends = _parse_dt(item.get("ends_at")) or (started + timedelta(hours=int(tech["hours"])))
-        state["active"].append({
+        entry = {
             "tech_id": tid,
             "started_at": _iso(started),
             "ends_at": _iso(ends),
             "cost": int(item.get("cost") if item.get("cost") is not None else tech["cost"]),
             "hours": int(item.get("hours") if item.get("hours") is not None else tech["hours"]),
-        })
+        }
+        if item.get("message_id") is not None:
+            entry["message_id"] = item.get("message_id")
+        if "secret" in item:
+            entry["secret"] = bool(item.get("secret"))
+        if "known_to_all" in item:
+            entry["known_to_all"] = bool(item.get("known_to_all"))
+        state["active"].append(entry)
+
+    def add_rocket(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        rid = str(item.get("id") or "").strip()
+        if not rid:
+            return
+        entry = dict(item)
+        entry["id"] = rid
+        entry["upgrades"] = list(entry.get("upgrades") or [])
+        state["custom_rockets"].append(entry)
 
     if isinstance(data, dict):
         for item in data.get("active") or []:
@@ -293,6 +337,8 @@ def normalize_state(raw: Any, now: datetime | None = None) -> dict[str, Any]:
                 state["unlocked"].append(item)
             elif isinstance(item, str):
                 state["unlocked"].append({"tech_id": item})
+        for item in data.get("custom_rockets") or []:
+            add_rocket(item)
     elif isinstance(data, list):
         # Старый формат: список записей новостей/исследований
         for item in data:
@@ -322,10 +368,23 @@ def serialize_state(state: dict[str, Any]) -> str:
         "completed": list(state.get("completed") or []),
         "unlocked": list(state.get("unlocked") or []),
     }
+    rockets = list(state.get("custom_rockets") or [])
+    if rockets:
+        out["custom_rockets"] = rockets
     legacy = list(state.get("legacy") or [])
     if legacy:
         out["legacy"] = legacy
     return json.dumps(out, ensure_ascii=False)
+
+
+def active_slots_used(state: dict[str, Any]) -> int:
+    """Занятые слоты: активные исследования + ракеты в процессе."""
+    rockets = state.get("custom_rockets") or []
+    rockets_in_progress = sum(
+        1 for r in rockets
+        if isinstance(r, dict) and str(r.get("status") or "") == "in_progress"
+    )
+    return len(state.get("active") or []) + rockets_in_progress
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +398,23 @@ def _industry_list(country: dict[str, Any]) -> list[Any]:
         for key in ("items", "buildings", "objects"):
             if isinstance(raw.get(key), list):
                 return raw[key]
-        return list(raw.values())
+        out: list[Any] = []
+        for k, v in raw.items():
+            if isinstance(v, bool):
+                continue
+            if isinstance(v, (int, float)):
+                out.append({"type": str(k), "count": int(v)})
+            elif isinstance(v, dict):
+                item = dict(v)
+                item.setdefault("type", str(k))
+                out.append(item)
+            elif isinstance(v, list):
+                for e in v:
+                    if isinstance(e, dict):
+                        item = dict(e)
+                        item.setdefault("type", str(k))
+                        out.append(item)
+        return out
     return []
 
 
@@ -377,12 +452,79 @@ def count_buildings(country: dict[str, Any] | None) -> dict[str, int]:
     return counts
 
 
+def _name_key(name: Any) -> str:
+    return " ".join(str(name or "").casefold().replace("ё", "е").split())
+
+
+def is_country_allowed(tech: dict[str, Any], country: dict[str, Any] | str | None) -> bool:
+    """Проверить allowed_countries узла (пустой список = разрешено всем)."""
+    allowed = tech.get("allowed_countries") or []
+    if not allowed:
+        return True
+    name = country.get("name") if isinstance(country, dict) else country
+    key = _name_key(name)
+    return bool(key) and any(_name_key(a) == key for a in allowed)
+
+
+def secret_visible(
+    tech: dict[str, Any],
+    country: dict[str, Any] | str | None,
+    include_secret: bool = False,
+) -> bool:
+    """Секретный узел виден админу (include_secret) или разрешённой стране (Паониция)."""
+    if not tech.get("secret"):
+        return True
+    if include_secret:
+        return True
+    return is_country_allowed(tech, country)
+
+
+def check_conditions(tech: dict[str, Any], country: dict[str, Any] | None) -> tuple[bool, str]:
+    """Проверить особые условия старта (conditions узла)."""
+    cond = tech.get("conditions")
+    if not isinstance(cond, dict) or not cond:
+        cond = (tech.get("requires") or {}).get("conditions") or {}
+    if not isinstance(cond, dict) or not cond:
+        return True, ""
+    c = dict(country or {})
+
+    def num(key: str, default: float = 0.0) -> float:
+        try:
+            value = c.get(key)
+            return float(default if value is None else value)
+        except (TypeError, ValueError):
+            return default
+
+    def fmt_limit(value: float) -> str:
+        return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+    problems: list[str] = []
+    if cond.get("stability_min") is not None and num("stability", 70) < float(cond["stability_min"]):
+        problems.append(f"Требуется стабильность ≥ {fmt_limit(float(cond['stability_min']))}")
+    if cond.get("war_support_min") is not None and num("war_support", 50) < float(cond["war_support_min"]):
+        problems.append(f"Требуется поддержка войны ≥ {fmt_limit(float(cond['war_support_min']))}")
+    if cond.get("happiness_min") is not None and num("happiness", 50) < float(cond["happiness_min"]):
+        problems.append(f"Требуется счастье ≥ {fmt_limit(float(cond['happiness_min']))}")
+    if cond.get("support_gov_min") is not None and num("support_gov", 50) < float(cond["support_gov_min"]):
+        problems.append(f"Требуется поддержка правительства ≥ {fmt_limit(float(cond['support_gov_min']))}")
+    if cond.get("budget_multiplier") is not None:
+        mult = float(cond["budget_multiplier"])
+        need = float(tech.get("cost") or 0) * mult
+        if num("budget", 0) < need:
+            problems.append(
+                f"Недостаточно средств: требуется не менее {int(need)} ВР (×{mult:g} от стоимости)"
+            )
+    if problems:
+        return False, "; ".join(problems)
+    return True, ""
+
+
 def check_requirements(
     tech: dict[str, Any],
     state: dict[str, Any],
     country: dict[str, Any] | None,
 ) -> tuple[bool, str]:
-    """Проверить здания и предыдущие исследования. Возвращает (ok, причина)."""
+    """Проверить здания, предыдущие исследования и условия. Возвращает (ok, причина)."""
     missing: list[str] = []
     completed = set(state.get("completed") or [])
     requires = tech.get("requires") or {}
@@ -401,7 +543,10 @@ def check_requirements(
         if have >= need_int:
             continue
         if bkey == "military_factory":
-            missing.append("Нужен военный завод")
+            if need_int <= 1:
+                missing.append("Нужен военный завод")
+            else:
+                missing.append(f"Нужно военных заводов: {need_int}")
         elif bkey == "research_center":
             if need_int <= 1:
                 missing.append("Нужен исследовательский центр")
@@ -409,6 +554,9 @@ def check_requirements(
                 missing.append(f"Нужны {need_int} исследовательских центра")
         else:
             missing.append(f"Нужно здание: {bkey} ({need_int})")
+    ok_cond, cond_reason = check_conditions(tech, country)
+    if not ok_cond:
+        missing.append(cond_reason)
     if missing:
         return False, "; ".join(missing)
     return True, ""
@@ -424,6 +572,16 @@ def requirements_text(tech: dict[str, Any]) -> list[str]:
     for prev_id in (tech.get("requires") or {}).get("previous", []):
         name = (catalog.get(prev_id) or {}).get("name") or prev_id
         items.append(f"Предыдущее исследование: {name}")
+    cond = tech.get("conditions") or (tech.get("requires") or {}).get("conditions") or {}
+    if isinstance(cond, dict):
+        if cond.get("stability_min") is not None:
+            items.append(f"Стабильность: ≥ {int(float(cond['stability_min']))}%")
+        if cond.get("war_support_min") is not None:
+            items.append(f"Поддержка войны: ≥ {int(float(cond['war_support_min']))}%")
+        if cond.get("budget_multiplier") is not None:
+            items.append(f"Бюджет: не менее ×{float(cond['budget_multiplier']):g} от стоимости")
+    if tech.get("allowed_countries"):
+        items.append("Доступно только: " + ", ".join(str(x) for x in tech.get("allowed_countries") or []))
     return items
 
 
@@ -448,7 +606,7 @@ def validate_start(
     tech = get_tech(tech_id)
     if not tech:
         return False, "Исследование не найдено"
-    if tech.get("secret") and not allow_secret:
+    if tech.get("secret") and not (allow_secret or is_country_allowed(tech, country)):
         return False, "Исследование не найдено"
     if is_forbidden_text(tech.get("name", "") + " " + tech.get("description", "")):
         return False, "Запрещено исследовать"
@@ -457,7 +615,7 @@ def validate_start(
         return False, "Уже исследовано"
     if get_active_item(state, tech_id):
         return False, "Уже в процессе"
-    if len(state.get("active") or []) >= MAX_RESEARCH_SLOTS:
+    if active_slots_used(state) >= MAX_RESEARCH_SLOTS:
         return False, f"Лимит {MAX_RESEARCH_SLOTS} исследования"
     try:
         budget = float((country or {}).get("budget") or 0)
@@ -480,6 +638,8 @@ def make_active_item(tech: dict[str, Any], now: datetime | None = None) -> dict[
         "ends_at": _iso(ends),
         "cost": int(tech["cost"]),
         "hours": int(tech["hours"]),
+        "secret": bool(tech.get("secret")),
+        "known_to_all": bool(tech.get("known_to_all", False)),
     }
 
 
@@ -526,7 +686,8 @@ def research_tree_for_country(
 ) -> dict[str, Any]:
     """Построить дерево исследований со статусом для конкретной страны.
 
-    Узлы/ветки с secret=true возвращаются только при include_secret=True (админ).
+    Секретные узлы видны админу (include_secret=True) и разрешённым странам
+    (allowed_countries, например Паониция). Остальным скрыты.
     """
     moment = _now_utc(now)
     c = dict(country or {})
@@ -536,7 +697,7 @@ def research_tree_for_country(
     active_by_id = {a["tech_id"]: a for a in state["active"]}
 
     def visible(tech: dict[str, Any]) -> bool:
-        return bool(include_secret or not tech.get("secret"))
+        return secret_visible(tech, c.get("name"), include_secret)
 
     def enrich(tech: dict[str, Any]) -> dict[str, Any]:
         status, reason, req_ok = node_status(tech, state, c, moment)
@@ -572,14 +733,14 @@ def research_tree_for_country(
     branches_out: list[dict[str, Any]] = []
     completed_set = set(state.get("completed") or [])
     for branch in catalog["branches"]:
-        if branch.get("secret") and not include_secret:
-            continue
         ids = catalog["order"].get(branch["id"]) or []
         nodes = [
             enrich(nodes_by_id[i])
             for i in ids
             if i in nodes_by_id and visible(nodes_by_id[i])
         ]
+        if branch.get("secret") and not nodes:
+            continue
         branches_out.append({
             **branch,
             "secret": bool(branch.get("secret")),
@@ -591,20 +752,40 @@ def research_tree_for_country(
     active_out: list[dict[str, Any]] = []
     for a in state["active"]:
         tech = nodes_by_id.get(a["tech_id"]) or {}
-        if not include_secret and tech.get("secret"):
+        if tech and not visible(tech):
             continue
         active_out.append({**a, "name": tech.get("name", a["tech_id"])})
     completed_out = [
         tid for tid in state["completed"]
-        if include_secret or not (nodes_by_id.get(tid) or {}).get("secret")
+        if not (nodes_by_id.get(tid) or {}).get("secret")
+        or visible(nodes_by_id.get(tid) or {})
     ]
+    rockets_out: list[dict[str, Any]] = []
+    for r in state.get("custom_rockets") or []:
+        if not isinstance(r, dict):
+            continue
+        item = dict(r)
+        if item.get("status") == "in_progress":
+            ends = _parse_dt(item.get("ends_at"))
+            started = _parse_dt(item.get("started_at"))
+            remaining = max(0, int((ends - moment).total_seconds())) if ends else 0
+            total = max(1.0, (ends - started).total_seconds()) if (ends and started) else 0.0
+            progress = 100.0 if total <= 0 else max(0.0, min(100.0, (1.0 - remaining / total) * 100.0))
+            item["remaining_seconds"] = remaining
+            item["progress_percent"] = round(progress, 1)
+        rockets_out.append(item)
+    rockets_in_progress = sum(1 for r in rockets_out if r.get("status") == "in_progress")
     return {
         "country": c.get("name"),
         "budget": c.get("budget", 0),
-        "slots": {"used": len(active_out), "max": MAX_RESEARCH_SLOTS},
+        "slots": {
+            "used": len(active_out) + rockets_in_progress,
+            "max": MAX_RESEARCH_SLOTS,
+        },
         "active": active_out,
         "completed": completed_out,
         "unlocked": state["unlocked"],
+        "rockets": rockets_out,
         "branches": branches_out,
         "include_secret": bool(include_secret),
         "now": _iso(moment),
@@ -624,7 +805,10 @@ def complete_due_research(country_data: dict[str, Any], now: datetime | None = N
         return []
     moment = _now_utc(now)
     state = normalize_state(country_data.get("research_json"), moment)
-    if not state["active"]:
+    if not state["active"] and not any(
+        isinstance(r, dict) and r.get("status") == "in_progress"
+        for r in (state.get("custom_rockets") or [])
+    ):
         return []
     completed_now: list[dict[str, Any]] = []
     still_active: list[dict[str, Any]] = []
@@ -651,6 +835,7 @@ def complete_due_research(country_data: dict[str, Any], now: datetime | None = N
                 "secret": bool(tech.get("secret")),
             })
         completed_now.append({
+            "kind": "research",
             "tech_id": tech_id,
             "name": tech["name"],
             "branch": tech["branch"],
@@ -661,6 +846,51 @@ def complete_due_research(country_data: dict[str, Any], now: datetime | None = N
             "description": tech.get("description", ""),
             "stats": list(tech.get("stats") or []),
             "secret": bool(tech.get("secret")),
+            "known_to_all": bool(item.get("known_to_all", tech.get("known_to_all", False))),
+            "message_id": item.get("message_id"),
+        })
+    # Именные ракеты (custom_rockets): in_progress с истёкшим ends_at → completed
+    rocket_level_names = {"small": "Малая", "medium": "Средняя", "high": "Высокая", "vh": "Очень высокая"}
+    for rocket in state.get("custom_rockets") or []:
+        if not isinstance(rocket, dict) or rocket.get("status") != "in_progress":
+            continue
+        ends = _parse_dt(rocket.get("ends_at"))
+        if ends is None or ends > moment:
+            continue
+        rocket["status"] = "completed"
+        rocket["completed_at"] = _iso(moment)
+        rid = str(rocket.get("id") or "")
+        rcls = str(rocket.get("class") or "")
+        if rid and not any(u.get("tech_id") == rid for u in state["unlocked"]):
+            state["unlocked"].append({
+                "tech_id": rid,
+                "name": rocket.get("name") or rid,
+                "branch": "missiles",
+                "applied_at": _iso(moment),
+                "effects": f"Именная ракета ({rocket_level_names.get(rcls, rcls)})",
+                "cost": int(rocket.get("cost") or 0),
+                "hours": int(rocket.get("hours") or 0),
+                "secret": bool(rocket.get("secret")),
+                "rocket": True,
+            })
+        completed_now.append({
+            "kind": "rocket",
+            "tech_id": rid,
+            "name": rocket.get("name") or rid,
+            "branch": "missiles",
+            "branch_name": "Ракеты и топливо",
+            "level": rcls,
+            "level_name": rocket_level_names.get(rcls, rcls),
+            "effects": "Именная ракета",
+            "description": "",
+            "stats": [
+                f"Дальность: {rocket.get('range')}",
+                f"Боевая часть: {rocket.get('warhead')}",
+            ],
+            "secret": bool(rocket.get("secret")),
+            "known_to_all": bool(rocket.get("known_to_all", False)),
+            "message_id": rocket.get("message_id"),
+            "rocket": True,
         })
     if not completed_now:
         return []

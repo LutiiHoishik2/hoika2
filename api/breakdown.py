@@ -170,15 +170,17 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
     r_md = max(0, _int(country.get("r_md")))
     r_hi = max(0, _int(country.get("r_hi")))
     r_vh = max(0, _int(country.get("r_vh")))
+    num_military_factories = max(0, _int(country.get("num_military_factories")))
 
     expenses_breakdown = {
         "soldiers": soldiers * 5,
         "light_tech": light_tech * 20,
         "heavy_tech": heavy_tech * 50,
         "rockets": r_sm *15 + r_md * 30 + r_hi * 50 + r_vh * 75,
+        "military_factories": num_military_factories * 100,
     }
     expenses_daily = calculate_daily_expense(
-        soldiers, light_tech, heavy_tech, r_sm, r_md, r_hi, r_vh
+        soldiers, light_tech, heavy_tech, r_sm, r_md, r_hi, r_vh, num_military_factories
     )
     income_breakdown = {
         "base": base_income,
@@ -212,6 +214,7 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
         "income_bonus": round(bonus + stability_bonus, 4),
         "num_schools": num_schools,
         "num_factories": num_factories,
+        "num_military_factories": num_military_factories,
         "num_ports": num_ports,
         "num_trade_deals": num_trade_deals,
         "stability_penalty": stability_penalty,

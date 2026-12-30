@@ -23,6 +23,16 @@ TAX_LEVEL_RATES: dict[str, float] = {
 }
 
 
+START_NUM_FACTORIES = 2
+START_NUM_MIL_FACTORIES = 1
+START_INDUSTRY_JSON = '{"factory": 2, "military_factory": 1}'
+
+
+def start_industry_json() -> str:
+    """Стартовый набор индустрии новой страны: 2 фабрики + 1 военный завод."""
+    return START_INDUSTRY_JSON
+
+
 def resolve_tax_rate(data: dict[str, Any]) -> float:
     """Числовая налоговая ставка из tax_rate или текстового tax_level."""
     raw_rate = data.get("tax_rate")
@@ -122,10 +132,12 @@ def calculate_daily_expense(
     r_md: int,
     r_hi: int,
     r_vh: int,
+    num_military_factories: int = 0,
 ) -> int:
     """
     Expense = soldiers*5 + light_tech*20 + heavy_tech*50
               + r_sm*15 + r_md*30 + r_hi*50 + r_vh*75
+              + num_military_factories*100 (содержание военных заводов)
     """
     return math.floor(
         soldiers * 5
@@ -135,6 +147,7 @@ def calculate_daily_expense(
         + r_md * 30
         + r_hi * 50
         + r_vh * 75
+        + int(num_military_factories or 0) * 100
     )
 
 
@@ -225,6 +238,7 @@ def apply_economy_tick(
         data.get("r_md", 0),
         data.get("r_hi", 0),
         data.get("r_vh", 0),
+        int(data.get("num_military_factories", 0) or 0),
     )
 
     budget, income_acc = apply_tick_income(

@@ -241,14 +241,28 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         cap_value = calculate_capacity_from_settlements(settlements_value)
 
         now = _now_iso()
+        from core.economy import start_industry_json
+
+        num_factories = int(data.get("num_factories", 2) or 2)
+        num_military_factories = int(data.get("num_military_factories", 1) or 1)
+        if data.get("expenses_daily") is None:
+            expenses_value = num_military_factories * 100
+        else:
+            try:
+                expenses_value = int(data.get("expenses_daily"))
+            except (TypeError, ValueError):
+                expenses_value = num_military_factories * 100
+        industry_value = str(data.get("industry_json") or start_industry_json())
         conn.execute(
             """INSERT INTO countries (
                 name, status, population, population_capacity, settlements_json, budget,
                 income_daily, expenses_daily, army_infantry, army_light_vehicles,
                 army_heavy_wheeled, army_artillery, army_drones, army_navy,
                 stability, happiness, war_support, tax_level, ruler, party,
-                ideology, color, ruler_user_id, flag_file_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ideology, color, ruler_user_id, flag_file_id,
+                num_factories, num_military_factories, industry_json,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 data["name"],
                 data.get("status", "active"),
@@ -257,7 +271,7 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 settlements_value,
                 data.get("budget", 100000),
                 data.get("income_daily", 0),
-                data.get("expenses_daily", 0),
+                expenses_value,
                 army_value,
                 data.get("army_light_vehicles", 0),
                 data.get("army_heavy_wheeled", 0),
@@ -274,6 +288,9 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 data.get("color", ""),
                 data.get("ruler_user_id"),
                 data.get("flag_file_id", ""),
+                num_factories,
+                num_military_factories,
+                industry_value,
                 now,
                 now,
             ),

@@ -199,6 +199,15 @@ def build_country_card(
     )
     support_gov_dyn = _delta_label(support_gov_prev, support_gov)
 
+    # Учёт вооружения/ракет и содержания военных заводов
+    light_tech = int(safe_get(country, "light_tech") or safe_get(country, "army_light_vehicles") or 0)
+    heavy_tech = int(safe_get(country, "heavy_tech") or safe_get(country, "army_heavy_wheeled") or 0)
+    r_sm = int(safe_get(country, "r_sm") or 0)
+    r_md = int(safe_get(country, "r_md") or 0)
+    r_hi = int(safe_get(country, "r_hi") or 0)
+    r_vh = int(safe_get(country, "r_vh") or 0)
+    num_mil_factories = int(safe_get(country, "num_military_factories") or 0)
+
     # Итоги за 2 часа (краткий пересказ последних новостей)
     summary_value = summary if summary is not None else safe_get(country, "summary")
     if not summary_value:
@@ -213,7 +222,11 @@ def build_country_card(
         "<blockquote>"
         f"👥 Население: <b>{_fmt_int(pop)}{pop_dyn} / {_fmt_int(cap)}</b>\n"
         f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽{budget_dyn}\n"
+        f"💸 Доход: +{_fmt_money(income)} ₽ | Расход: -{_fmt_money(expenses)} ₽ /день\n"
         f"🪖 Армия: <b>{_fmt_int(army)}{army_dyn}</b>\n"
+        f"🚙 Техника: <b>{_fmt_int(light_tech)}/({_fmt_int(heavy_tech)} тяж.)</b>\n"
+        f"🚀 Ракеты: м. {_fmt_int(r_sm)} / с. {_fmt_int(r_md)} / в. {_fmt_int(r_hi)} / о.в. {_fmt_int(r_vh)}\n"
+        f"🏭 Военные заводы: <b>{_fmt_int(num_mil_factories)}</b> (содержание {_fmt_money(num_mil_factories * 100)} ₽/день)\n"
         f"🛡 Стабильность: <b>{_fmt_pct(stability)}%{stability_dyn}</b>\n"
         f"😊 Счастье: <b>{_fmt_pct(happiness)}%{happiness_dyn}</b>\n"
         f"⚔️ Поддержка войны: <b>{_fmt_pct(war_support)}%{war_support_dyn}</b>\n"

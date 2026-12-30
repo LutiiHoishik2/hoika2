@@ -444,10 +444,19 @@ class Scheduler:
                     reason="research_done",
                     entity="country",
                 )
-                if not comp.get("secret"):
+                if (not comp.get("secret") or bool(comp.get("known_to_all"))) and comp.get("kind") == "research":
                     try:
                         from core.research_publish import publish_research_finish
-                        await publish_research_finish(self.bot, name, comp["tech_id"])
+
+                        message_id = comp.get("message_id")
+                        known_to_all = comp.get("known_to_all")
+                        await publish_research_finish(
+                            self.bot,
+                            name,
+                            comp["tech_id"],
+                            message_id=message_id,
+                            known_to_all=known_to_all,
+                        )
                     except Exception as e:  # noqa: BLE001
                         log.warning("Публикация завершения исследования %s: %s", comp["tech_id"], e)
 

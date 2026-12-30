@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "branches": [
     {
       "id": "firearm",
@@ -31,7 +31,7 @@
     },
     {
       "id": "missiles",
-      "name": "Ракеты",
+      "name": "Ракеты и топливо",
       "icon": "🚀",
       "color": "#ef4444",
       "secret": false
@@ -51,15 +51,15 @@
       "secret": false
     },
     {
-      "id": "infrastructure",
-      "name": "Инфраструктура",
-      "icon": "🏗",
-      "color": "#a16207",
+      "id": "chem",
+      "name": "Химические боеприпасы",
+      "icon": "☣",
+      "color": "#65a30d",
       "secret": false
     },
     {
       "id": "secret",
-      "name": "Секретно",
+      "name": "Секретно: ОЯТ и токсины",
       "icon": "🔒",
       "color": "#991b1b",
       "secret": true
@@ -86,7 +86,8 @@
         "Ускорение прицеливания",
         "Применение: автоматы и пулемёты"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_improved_barrel",
@@ -107,7 +108,8 @@
         "Ресурс ствола: +30%",
         "Кучность: +15%"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_tactical_scope",
@@ -130,7 +132,8 @@
         "Кратность: 1–6x",
         "Дальность прицельной стрельбы: до 600 м"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_lmg",
@@ -153,7 +156,8 @@
         "Калибр: до 12.7 мм",
         "Темп стрельбы: до 600 выстр./мин"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_gl",
@@ -174,7 +178,8 @@
         "Калибр: 40–73 мм",
         "Дальность: до 500 м"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_sniper",
@@ -197,7 +202,8 @@
         "Калибр: 7.62–12.7 мм",
         "Дальность: до 1500 м"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_night_optics",
@@ -220,7 +226,8 @@
         "Дистанция обнаружения: до 800 м",
         "Режимы: ночь и тепловизор"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_atgm_manpads",
@@ -246,7 +253,8 @@
         "Дальность ПЗРК: до 6 км",
         "Расчёт: 2–3 человека"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "fa_mortar120",
@@ -272,7 +280,8 @@
         "Дальность: до 7 км",
         "Расчёт: 3–5 человек"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_uniform",
@@ -293,7 +302,8 @@
         "Комплект: форма и разгрузка",
         "Защита: базовая"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_medkit",
@@ -313,7 +323,8 @@
       "stats": [
         "Состав: перевязка, жгут, обезболивающее"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_vest2",
@@ -336,7 +347,8 @@
         "Класс защиты: 2",
         "Вес: до 5 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_vest4",
@@ -359,7 +371,8 @@
         "Класс защиты: 4",
         "Вес: до 11 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_bv2k",
@@ -382,7 +395,8 @@
         "Класс защиты: 2–3",
         "Вес: 1.2–1.5 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_helmet_comm",
@@ -405,7 +419,8 @@
         "Связь: гарнитура и рация",
         "Защита: класс 2–3"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_light_armor",
@@ -428,7 +443,8 @@
         "Класс: противопульная",
         "Толщина: 4–8 мм"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ar_vest5",
@@ -453,7 +469,8 @@
         "Класс защиты: 5",
         "Вес: до 15 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ve_truck_lmtv",
@@ -475,7 +492,8 @@
         "Колёсная формула: 4×4",
         "Экипаж: 2 + 12 десант"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ve_modular_lvv",
@@ -499,7 +517,8 @@
         "Колёсная формула: 6×6",
         "Модули: связь, мастерская, госпиталь"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ve_armored_pickup",
@@ -522,7 +541,8 @@
         "Броня: противопульная",
         "Вооружение: пулемёт до 12.7 мм"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ve_uvs8i",
@@ -546,7 +566,8 @@
         "Экипаж: до 6 человек",
         "Скорость: до 110 км/ч"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ve_brdm",
@@ -572,15 +593,16 @@
         "Вооружение: пулемёт до 14.5 мм",
         "Экипаж: 4–5 человек"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "dr_control",
       "name": "Станция управления дронами",
       "branch": "drones",
-      "level": "medium",
-      "cost": 7000,
-      "hours": 24,
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
       "requires": {
         "building": null,
         "buildings": {},
@@ -593,11 +615,35 @@
         "Радиус связи: до 15 км",
         "Каналов: 4"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "dr_recon",
+      "name": "Разведывательные дроны",
+      "branch": "drones",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Разведка и целеуказание",
+      "image": "/img/research/dr_recon.svg",
+      "description": "Разведывательные дроны с оптикой и передачей данных.",
+      "stats": [
+        "Дальность: до 50 км",
+        "Время полёта: до 3 ч",
+        "Оптика: камера и тепловизор"
+      ],
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "dr_fpv",
-      "name": "FPV-дроны",
+      "name": "FPV-дроны камикадзе",
       "branch": "drones",
       "level": "heavy",
       "cost": 15000,
@@ -617,11 +663,12 @@
         "Боевая часть: до 3 кг",
         "Управление: видео FPV"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
-      "id": "dr_recon",
-      "name": "Разведывательные дроны",
+      "id": "dr_drop",
+      "name": "Дроны со сбросом взрывчатки",
       "branch": "drones",
       "level": "heavy",
       "cost": 15000,
@@ -633,15 +680,16 @@
         },
         "previous": []
       },
-      "effects": "Разведка и целеуказание",
-      "image": "/img/research/dr_recon.svg",
-      "description": "Разведывательные дроны с оптикой и передачей данных.",
+      "effects": "Многоразовые удары по укрытиям",
+      "image": null,
+      "description": "Дроны с подвесом для сброса взрывчатки над позициями противника.",
       "stats": [
-        "Дальность: до 50 км",
-        "Время полёта: до 3 ч",
-        "Оптика: камера и тепловизор"
+        "Дальность: до 15 км",
+        "Нагрузка: до 4 кг",
+        "Тип: многоразовый"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "dr_strike",
@@ -656,8 +704,8 @@
           "research_center": 1
         },
         "previous": [
-          "dr_recon",
-          "dr_fpv"
+          "dr_fpv",
+          "dr_drop"
         ]
       },
       "effects": "Удары по целям в оперативной глубине",
@@ -668,7 +716,8 @@
         "Время полёта: до 6 ч",
         "Нагрузка: до 50 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ms_short",
@@ -691,7 +740,8 @@
         "Дальность: 1 квадрат",
         "Боевая часть: до 100 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ms_medium",
@@ -716,7 +766,8 @@
         "Дальность: 3 квадрата",
         "Боевая часть: до 350 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ms_long",
@@ -742,7 +793,8 @@
         "Дальность: 6 квадратов",
         "Боевая часть: до 750 кг"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "ms_vlong",
@@ -769,7 +821,80 @@
         "Боевая часть: до 2000 кг",
         "Лимит запаса: не более 20 шт"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "ms_fuel_basic",
+      "name": "Улучшенное топливо",
+      "branch": "missiles",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": []
+      },
+      "effects": "Дальность и скорость ракет +5%",
+      "image": null,
+      "description": "Сбалансированная рецептура топлива для серийных ракет.",
+      "stats": [
+        "Дальность: +5%",
+        "Скорость: +5%"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "ms_fuel_adv",
+      "name": "Высокоэнергетическое топливо",
+      "branch": "missiles",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ms_fuel_basic"
+        ]
+      },
+      "effects": "Дальность +10%, боевая часть +5%",
+      "image": null,
+      "description": "Плотное высокоэнергетическое топливо для ракет средней дальности.",
+      "stats": [
+        "Дальность: +10%",
+        "Боевая часть: +5%"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "ms_fuel_high",
+      "name": "Форсированное топливо",
+      "branch": "missiles",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "ms_fuel_adv"
+        ]
+      },
+      "effects": "Дальность +15%, скорость +15%",
+      "image": null,
+      "description": "Форсированное топливо для ракет большой дальности и стратегических систем.",
+      "stats": [
+        "Дальность: +15%",
+        "Скорость: +15%"
+      ],
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "pv_gun30",
@@ -791,7 +916,8 @@
         "Дальность: до 3 км",
         "Высота: до 2 км"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "pv_radar",
@@ -812,7 +938,8 @@
         "Дальность обнаружения: до 150 км",
         "Сектор: 360°"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "pv_ew",
@@ -837,7 +964,8 @@
         "Радиус подавления: до 30 км",
         "Диапазоны: связь, навигация, дроны"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "pv_sam",
@@ -863,7 +991,8 @@
         "Высота: до 15 км",
         "Цели: дроны, ракеты, воздушные цели"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_motorboat",
@@ -884,7 +1013,8 @@
         "Скорость: до 60 км/ч",
         "Экипаж: до 8 человек"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_mines",
@@ -905,7 +1035,8 @@
         "Тип: контактные и неконтактные",
         "Установка: с катеров и судов"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_patrol_boat",
@@ -929,7 +1060,8 @@
         "Вооружение: пулемёт до 12.7 мм",
         "Скорость: до 50 узлов"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_landing_boat",
@@ -952,7 +1084,8 @@
         "Вместимость: до 30 человек",
         "Скорость: до 35 узлов"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_armored_launch",
@@ -976,7 +1109,8 @@
         "Экипаж: до 10 человек",
         "Скорость: до 45 км/ч"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_small_ship",
@@ -999,7 +1133,8 @@
         "Водоизмещение: до 100 т",
         "Вооружение: пулемёты и малокалиберная артиллерия"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_trade_ship",
@@ -1022,7 +1157,8 @@
         "Дедвейт: 300–1000 т",
         "Дальность: морские маршруты"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_armored_boat",
@@ -1047,7 +1183,8 @@
         "Вооружение: пулемёты до 14.5 мм и автоматические пушки",
         "Экипаж: до 12 человек"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_sea_drone",
@@ -1073,7 +1210,8 @@
         "Боевая часть: до 200 кг",
         "Скорость: до 60 км/ч"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
       "id": "nv_medium_ship",
@@ -1100,211 +1238,152 @@
         "Вооружение: пушки до 76 мм и зенитные установки",
         "Автономность: до 30 суток"
       ],
-      "secret": false
+      "secret": false,
+      "known_to_all": false
     },
     {
-      "id": "in_polygon",
-      "name": "Полигон",
-      "branch": "infrastructure",
-      "level": "light",
-      "cost": 3000,
-      "hours": 12,
-      "requires": {
-        "building": null,
-        "buildings": {},
-        "previous": []
-      },
-      "effects": "Ускорение подготовки личного состава",
-      "image": "/img/research/in_polygon.svg",
-      "description": "Учебный полигон для подготовки подразделений и испытаний.",
-      "stats": [
-        "Площадь: до 50 га",
-        "Назначение: боевая подготовка"
-      ],
-      "secret": false
-    },
-    {
-      "id": "in_mil_base",
-      "name": "Военная база",
-      "branch": "infrastructure",
-      "level": "light",
-      "cost": 3000,
-      "hours": 12,
-      "requires": {
-        "building": null,
-        "buildings": {},
-        "previous": []
-      },
-      "effects": "Размещение и снабжение войск",
-      "image": "/img/research/in_mil_base.svg",
-      "description": "Военная база для размещения гарнизона и складов.",
-      "stats": [
-        "Личный состав: до 500 человек",
-        "Склады: оружие, боеприпасы, ГСМ"
-      ],
-      "secret": false
-    },
-    {
-      "id": "in_radar",
-      "name": "Радарная станция",
-      "branch": "infrastructure",
-      "level": "medium",
-      "cost": 7000,
-      "hours": 24,
-      "requires": {
-        "building": null,
-        "buildings": {},
-        "previous": []
-      },
-      "effects": "Контроль воздушного пространства",
-      "image": "/img/research/in_radar.svg",
-      "description": "Стационарная радарная станция для контроля территории и воздушного пространства.",
-      "stats": [
-        "Дальность: до 200 км",
-        "Режим: круглосуточный"
-      ],
-      "secret": false
-    },
-    {
-      "id": "in_bunker",
-      "name": "Бункер",
-      "branch": "infrastructure",
-      "level": "medium",
-      "cost": 7000,
-      "hours": 24,
-      "requires": {
-        "building": null,
-        "buildings": {},
-        "previous": []
-      },
-      "effects": "Защищённые командные пункты",
-      "image": "/img/research/in_bunker.svg",
-      "description": "Защищённый бункер для командных пунктов и складов.",
-      "stats": [
-        "Защита: противоартиллерийская",
-        "Автономность: до 14 суток"
-      ],
-      "secret": false
-    },
-    {
-      "id": "in_port",
-      "name": "Порт",
-      "branch": "infrastructure",
-      "level": "medium",
-      "cost": 7000,
-      "hours": 24,
-      "requires": {
-        "building": null,
-        "buildings": {},
-        "previous": []
-      },
-      "effects": "Морские перевозки и базирование",
-      "image": "/img/research/in_port.svg",
-      "description": "Порт для приёма судов, разгрузки и морских перевозок.",
-      "stats": [
-        "Причалов: до 3",
-        "Обработка судов: до 500 т/сутки",
-        "Условие: только у воды"
-      ],
-      "secret": false
-    },
-    {
-      "id": "in_shipyard",
-      "name": "Верфь",
-      "branch": "infrastructure",
-      "level": "heavy",
-      "cost": 15000,
-      "hours": 48,
-      "requires": {
-        "building": "military_factory",
-        "buildings": {
-          "military_factory": 1
-        },
-        "previous": [
-          "in_port"
-        ]
-      },
-      "effects": "Строительство и ремонт флота",
-      "image": "/img/research/in_shipyard.svg",
-      "description": "Верфь для строительства и ремонта катеров и судов.",
-      "stats": [
-        "Доков: до 2",
-        "Ремонт и постройка судов до 1500 т"
-      ],
-      "secret": false
-    },
-    {
-      "id": "in_research_center",
-      "name": "Исследовательский центр",
-      "branch": "infrastructure",
-      "level": "heavy",
-      "cost": 15000,
-      "hours": 48,
-      "requires": {
-        "building": "military_factory",
-        "buildings": {
-          "military_factory": 1
-        },
-        "previous": []
-      },
-      "effects": "Открывает сверхтяжёлые и стратегические исследования",
-      "image": "/img/research/in_research_center.svg",
-      "description": "Исследовательский центр для прорывных разработок.",
-      "stats": [
-        "Лабораторий: до 6",
-        "Доступ: сверхтяжёлые исследования"
-      ],
-      "secret": false
-    },
-    {
-      "id": "sec_incendiary",
+      "id": "chem_incendiary",
       "name": "Зажигательные боеприпасы",
-      "branch": "secret",
-      "level": "medium",
-      "cost": 7000,
-      "hours": 24,
+      "branch": "chem",
+      "level": "special",
+      "cost": 45000,
+      "hours": 96,
       "requires": {
-        "building": null,
-        "buildings": {},
-        "previous": []
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 2,
+          "military_factory": 1
+        },
+        "previous": [],
+        "conditions": {
+          "stability_min": 60,
+          "war_support_min": 40,
+          "budget_multiplier": 1.5
+        }
       },
       "effects": "Усиление огневого воздействия по позициям",
-      "image": "/img/research/sec_incendiary.svg",
+      "image": null,
       "description": "Зажигательные боеприпасы для подавления позиций и уничтожения техники.",
       "stats": [
         "Тип: зажигательный",
-        "Носители: пехота, миномёты"
+        "Носители: пехота, миномёты",
+        "Условия: стабильность ≥60, поддержка войны ≥40"
       ],
-      "secret": true
+      "secret": false,
+      "known_to_all": false,
+      "conditions": {
+        "stability_min": 60,
+        "war_support_min": 40,
+        "budget_multiplier": 1.5
+      }
     },
     {
-      "id": "sec_thermobaric",
+      "id": "chem_thermobaric",
       "name": "Термобарические боеприпасы",
-      "branch": "secret",
-      "level": "heavy",
-      "cost": 15000,
-      "hours": 48,
+      "branch": "chem",
+      "level": "special",
+      "cost": 45000,
+      "hours": 96,
       "requires": {
-        "building": "military_factory",
+        "building": "research_center+military_factory",
         "buildings": {
+          "research_center": 2,
           "military_factory": 1
         },
         "previous": [
-          "sec_incendiary"
-        ]
+          "chem_incendiary"
+        ],
+        "conditions": {
+          "stability_min": 60,
+          "war_support_min": 40,
+          "budget_multiplier": 1.5
+        }
       },
       "effects": "Мощное огневое подавление укреплённых позиций",
-      "image": "/img/research/sec_thermobaric.svg",
+      "image": null,
       "description": "Термобарические боеприпасы повышенной эффективности для тактических задач.",
       "stats": [
         "Тип: термобарический",
-        "Применение: пехота и бронетехника"
+        "Применение: пехота и бронетехника",
+        "Условия: стабильность ≥60, поддержка войны ≥40"
       ],
-      "secret": true
+      "secret": false,
+      "known_to_all": false,
+      "conditions": {
+        "stability_min": 60,
+        "war_support_min": 40,
+        "budget_multiplier": 1.5
+      }
     },
     {
-      "id": "sec_chem",
+      "id": "chem_toxic",
       "name": "Химические боеприпасы",
+      "branch": "chem",
+      "level": "strategic",
+      "cost": 60000,
+      "hours": 120,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 2,
+          "military_factory": 1
+        },
+        "previous": [
+          "chem_thermobaric"
+        ],
+        "conditions": {
+          "stability_min": 60,
+          "war_support_min": 40,
+          "budget_multiplier": 1.5
+        }
+      },
+      "effects": "Специальные задачи повышенной сложности",
+      "image": null,
+      "description": "Химические боеприпасы тактического назначения для специальных операций.",
+      "stats": [
+        "Тип: химический",
+        "Применение: специальные операции",
+        "Условия: стабильность ≥60, поддержка войны ≥40"
+      ],
+      "secret": false,
+      "known_to_all": false,
+      "conditions": {
+        "stability_min": 60,
+        "war_support_min": 40,
+        "budget_multiplier": 1.5
+      }
+    },
+    {
+      "id": "sec_oyat_r",
+      "name": "ОЯТ-Р",
+      "branch": "secret",
+      "level": "special",
+      "cost": 45000,
+      "hours": 96,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 1,
+          "military_factory": 1
+        },
+        "previous": []
+      },
+      "effects": "Специальные задачи с применением ОЯТ",
+      "image": null,
+      "description": "Особо ядовитые токсины и вымышленный ресурс ОЯТ: рецептура ОЯТ-Р.",
+      "stats": [
+        "Тип: секретный",
+        "Доступ: только Паониция"
+      ],
+      "secret": true,
+      "known_to_all": false,
+      "allowed_countries": [
+        "Паониция"
+      ]
+    },
+    {
+      "id": "sec_oyat_d",
+      "name": "ОЯТ-Д",
       "branch": "secret",
       "level": "special",
       "cost": 45000,
@@ -1316,17 +1395,83 @@
           "military_factory": 1
         },
         "previous": [
-          "sec_thermobaric"
+          "sec_oyat_r"
         ]
       },
-      "effects": "Специальные задачи повышенной сложности",
-      "image": "/img/research/sec_chem.svg",
-      "description": "Химические боеприпасы тактического назначения для специальных операций.",
+      "effects": "Усиленные составы на основе ОЯТ",
+      "image": null,
+      "description": "Особо ядовитые токсины и вымышленный ресурс ОЯТ: рецептура ОЯТ-Д.",
       "stats": [
-        "Тип: химический",
-        "Применение: специальные операции"
+        "Тип: секретный",
+        "Доступ: только Паониция"
       ],
-      "secret": true
+      "secret": true,
+      "known_to_all": false,
+      "allowed_countries": [
+        "Паониция"
+      ]
+    },
+    {
+      "id": "sec_oyat_499",
+      "name": "ОЯТ (>499 л)",
+      "branch": "secret",
+      "level": "strategic",
+      "cost": 60000,
+      "hours": 120,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 2,
+          "military_factory": 1
+        },
+        "previous": [
+          "sec_oyat_d"
+        ]
+      },
+      "effects": "Промышленные объёмы ОЯТ",
+      "image": null,
+      "description": "Особо ядовитые токсины и вымышленный ресурс ОЯТ: партии свыше 499 литров.",
+      "stats": [
+        "Тип: секретный",
+        "Объём: >499 л",
+        "Доступ: только Паониция"
+      ],
+      "secret": true,
+      "known_to_all": false,
+      "allowed_countries": [
+        "Паониция"
+      ]
+    },
+    {
+      "id": "sec_tx999",
+      "name": "ТХ-999",
+      "branch": "secret",
+      "level": "strategic",
+      "cost": 60000,
+      "hours": 120,
+      "requires": {
+        "building": "research_center+military_factory",
+        "buildings": {
+          "research_center": 2,
+          "military_factory": 1
+        },
+        "previous": [
+          "sec_oyat_499"
+        ]
+      },
+      "effects": "Токсины повышенной стойкости",
+      "image": null,
+      "description": "Особо ядовитые токсины и вымышленный ресурс ОЯТ: состав ТХ-999.",
+      "stats": [
+        "Тип: секретный",
+        "Стойкость: повышенная",
+        "Доступ: только Паониция"
+      ],
+      "secret": true,
+      "known_to_all": false,
+      "allowed_countries": [
+        "Паониция"
+      ]
     }
   ]
 }

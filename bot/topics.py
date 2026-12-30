@@ -922,6 +922,13 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
                    VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (country_name, ruler, government_type, color, flag_file_id, ideology, new_population, start_capacity, start_settlements, new_soldiers, new_budget, new_stability, now_iso, now_iso),
             )
+            from core.economy import START_NUM_FACTORIES, START_NUM_MIL_FACTORIES, start_industry_json
+
+            conn.execute(
+                "UPDATE countries SET num_factories = ?, num_military_factories = ?, "
+                "industry_json = ?, expenses_daily = expenses_daily + ? WHERE name = ?",
+                (START_NUM_FACTORIES, START_NUM_MIL_FACTORIES, start_industry_json(), START_NUM_MIL_FACTORIES * 100, country_name),
+            )
             conn.commit()
 
             save_change_log(
