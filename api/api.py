@@ -369,6 +369,9 @@ def api_research_tree(request: Request, country: str | None = None):
     tree = get_research_tree(str(target["name"]), include_secret=is_admin(user))
     if not tree:
         raise HTTPException(status_code=404, detail="Страна не найдена")
+    from core.research_publish import research_topic_url
+
+    tree["research_topic_url"] = research_topic_url()
     return tree
 
 
@@ -393,24 +396,39 @@ async def api_research_start(request: Request, body: dict | None = None):
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     data = data or {}
+    published = False
     if (not data.get("secret")) or bool(data.get("known_to_all")):
         try:
-            from core.research_publish import publish_research_start
+            from core.research_publish import publish_research_start, research_topic_url
             from api.research_service import set_active_message_id
 
-            message_id = await publish_research_start(
+            message_id, published = await publish_research_start(
                 None,
                 str(target["name"]),
                 tech_id,
                 known_to_all=bool(data.get("known_to_all")),
             )
-            if message_id is not None:
-                set_active_message_id(str(target["name"]), tech_id, message_id)
+            set_active_message_id(
+                str(target["name"]),
+                tech_id,
+                message_id,
+                published=bool(published),
+                topic_url=research_topic_url(),
+            )
         except Exception as exc:  # noqa: BLE001
             import logging
 
             logging.getLogger("api.research").warning("Публикация старта исследования: %s", exc)
-    return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
+    from core.research_publish import research_topic_url
+
+    return {
+        "ok": True,
+        "message": msg,
+        "country": target["name"],
+        "published": bool(published),
+        "research_topic_url": research_topic_url(),
+        **(data or {}),
+    }
 
 
 @app.post("/api/research/cancel")
@@ -432,7 +450,15 @@ async def api_research_cancel(request: Request, body: dict | None = None):
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    return {"ok": True, "message": msg, "country": target["name"], **(data or {})}
+    from core.research_publish import research_topic_url
+
+    return {
+        "ok": True,
+        "message": msg,
+        "country": target["name"],
+        "research_topic_url": research_topic_url(),
+        **(data or {}),
+    }
 
 
 @app.get("/api/research/rockets")

@@ -294,6 +294,7 @@
                 <button class="tab-btn" data-tab="requests" data-i18n="admin_tab_requests" onclick="switchAdminTab('requests')">📥 Заявки</button>
                 <button class="tab-btn" data-tab="factions" data-i18n="admin_tab_factions" onclick="switchAdminTab('factions')">🏛 Группировки</button>
                 <button class="tab-btn" data-tab="tops" data-i18n="admin_tab_tops" onclick="switchAdminTab('tops')">🏆 Топы</button>
+                <button class="tab-btn" data-tab="research" onclick="switchAdminTab('research')">🔬 Исследования</button>
                 <button class="tab-btn" data-tab="assistant" onclick="switchAdminTab('assistant')">🤖 Запросы ассистента</button>
             </div>
 
@@ -368,6 +369,25 @@
                         <button class="btn btn-primary" style="width:auto" data-i18n="admin_create_top" onclick="openCreateTopModal()">➕ Создать топ</button>
                     </div>
                     <div id="tops-table-wrap"><p class="empty-state" data-i18n="loading">Загрузка...</p></div>
+                </div>
+            </section>
+
+            <section id="tab-research" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header">
+                        <h2>🔬 Мгновенное завершение исследований</h2>
+                        <button class="btn btn-secondary" style="width:auto" onclick="loadResearchTab()">Обновить</button>
+                    </div>
+                    <div class="filter-row" style="flex-wrap:wrap">
+                        <select id="research-country-select" onchange="loadActiveResearch()" style="min-width:220px">
+                            <option value="">— выберите страну —</option>
+                        </select>
+                        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.85rem;color:var(--muted)">
+                            <input type="checkbox" id="research-deduct-cost"> Списать стоимость исследования
+                        </label>
+                    </div>
+                    <div id="research-active-list"><p class="empty-state">Выберите страну, чтобы увидеть активные исследования.</p></div>
+                    <p style="margin-top:10px;font-size:0.8rem;color:var(--muted)">По умолчанию деньги не списываются (исследование уже оплачено при старте). Включите чекбокс, если нужно списать стоимость сейчас.</p>
                 </div>
             </section>
 
@@ -606,7 +626,73 @@
             if(tabName==='requests') loadRequests();
             if(tabName==='factions') loadFactions();
             if(tabName==='tops') loadTops();
+            if(tabName==='research') loadResearchTab();
             if(tabName==='assistant') loadAssistantRequests();
+        }
+        var RESEARCH_ACTIVE_COUNTRY = '';
+        async function loadResearchTab() {
+            var sel = document.getElementById('research-country-select');
+            if(!sel) return;
+            try {
+                var data = await apiGetCountries();
+                var countries = Array.isArray(data) ? data : (data.countries || []);
+                window.allCountries = countries;
+                ADMIN_CACHE.countries = countries;
+                var prev = sel.value || RESEARCH_ACTIVE_COUNTRY;
+                sel.innerHTML = '<option value="">— выберите страну —</option>' +
+                    countries.map(function(c){
+                        return '<option value="'+escapeHtml(c.name)+'">'+escapeHtml(c.name)+'</option>';
+                    }).join('');
+                if(prev) sel.value = prev;
+                if(sel.value) loadActiveResearch();
+            } catch(err) {
+                notify(tr("error_load_prefix",{v:err.message}));
+            }
+        }
+        async function loadActiveResearch() {
+            var sel = document.getElementById('research-country-select');
+            var wrap = document.getElementById('research-active-list');
+            if(!sel || !wrap) return;
+            var country = sel.value;
+            RESEARCH_ACTIVE_COUNTRY = country;
+            if(!country) { wrap.innerHTML = '<p class="empty-state">Выберите страну, чтобы увидеть активные исследования.</p>'; return; }
+            wrap.innerHTML = '<div class="skeleton skeleton-row"></div>';
+            try {
+                var tree = await api('/api/research/tree?country='+encodeURIComponent(country), 'GET');
+                var active = (tree && tree.active) || [];
+                if(!active.length) {
+                    wrap.innerHTML = '<p class="empty-state">Нет активных исследований.</p>';
+                    return;
+                }
+                wrap.innerHTML = '<div class="table-wrap"><table class="countries-table"><thead><tr>' +
+                    '<th>Исследование</th><th>Стоимость</th><th>Осталось</th><th>Оплачено при старте</th><th>Действие</th>' +
+                    '</tr></thead><tbody>' + active.map(function(a){
+                        var rem = Math.max(0, Number(a.remaining_seconds || 0));
+                        var hours = Math.floor(rem/3600), mins = Math.floor((rem%3600)/60);
+                        var paid = (a.published || a.message_id) ? 'да' : 'н/д';
+                        return '<tr>' +
+                            '<td><strong>'+escapeHtml(a.name || a.tech_id)+'</strong></td>' +
+                            '<td>'+Number(a.cost || 0).toLocaleString()+' ₽</td>' +
+                            '<td>'+hours+' ч '+mins+' мин</td>' +
+                            '<td>'+paid+'</td>' +
+                            '<td><button class="btn btn-sm btn-primary" data-country="'+escapeHtml(country)+'" data-tech="'+escapeHtml(a.tech_id)+'" onclick="completeResearchNow(this.dataset.country,this.dataset.tech)">✅ Завершить сейчас</button></td>' +
+                            '</tr>';
+                    }).join('') + '</tbody></table></div>';
+            } catch(err) {
+                wrap.innerHTML = '<p class="empty-state">'+escapeHtml(tr("error_load_prefix",{v:err.message}))+'</p>';
+            }
+        }
+        async function completeResearchNow(country, techId) {
+            var chk = document.getElementById('research-deduct-cost');
+            var deduct = !!(chk && chk.checked);
+            try {
+                var res = await api('/api/admin/research/complete', 'POST', {country: country, tech_id: techId, deduct_cost: deduct});
+                notify((res && res.message) || 'Исследование завершено', 'success');
+                await loadActiveResearch();
+                ADMIN_CACHE.countries = null;
+            } catch(err) {
+                notify(tr("error_save_prefix",{v:err.message}));
+            }
         }
         var ASSISTANT_PAGE = { limit: 50, offset: 0 };
         async function loadAssistantRequests(offset) {

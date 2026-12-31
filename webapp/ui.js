@@ -1,36 +1,11 @@
 
-// Localization dictionary (RU/EN)
-const RU = {
-    admin_panel: 'Админ-панель',
-    my_country: 'Моя страна',
-    my_faction: 'Моя группировка',
-    war_support: 'Поддержка войны',
-    support_gov: 'Поддержка правительства',
-    happiness: 'Счастье',
-    stability: 'Стабильность',
-    military_factories: 'Военные заводы',
-    income_daily: 'Доход в день',
-    expenses_daily: 'Расход в день',
-    population_capacity: 'Вместимость',
+/* Global t(): делегирует в WarlordUI.t (словарь RU/EN и переключение языка в ui.js). */
+function t(key, params) {
+    if (window.WarlordUI && typeof window.WarlordUI.t === "function") {
+        return window.WarlordUI.t(key, params);
+    }
+    return key;
 }
-
-const EN = {
-    admin_panel: 'Admin Panel',
-    my_country: 'My Country',
-    my_faction: 'My Faction',
-    war_support: 'War Support',
-    support_gov: 'Government Support',
-    happiness: 'Happiness',
-    stability: 'Stability',
-    military_factories: 'Military Factories',
-    income_daily: 'Daily Income',
-    expenses_daily: 'Daily Expenses',
-    population_capacity: 'Capacity',
-}
-
-// Get current language from page data or default to RU
-const currentLang = window.__warlord_lang || 'ru';
-const t = (key) => (currentLang === 'en' ? EN[key] || key : RU[key] || key);
 
 
 /* Warlord RP UI: theme (dark/light) + language (RU/EN). Applied before paint. */
@@ -418,7 +393,29 @@ const t = (key) => (currentLang === 'en' ? EN[key] || key : RU[key] || key);
             saved_notice: "✅ Сохранено",
             admin_table_actions: "Действия",
             admin_table_happiness: "Счастье",
-            admin_table_stability: "Стабильность"
+            admin_table_stability: "Стабильность",
+            admin_panel: "Админ-панель",
+            my_country: "Моя страна",
+            my_faction: "Моя группировка",
+            military_factories: "Военные заводы",
+            population_capacity: "Вместимость населения",
+            label_population_capacity: "Вместимость населения",
+            label_income_daily: "Доход в день",
+            label_expenses_daily: "Расход в день",
+            label_support_gov: "Поддержка правительства (%)",
+            label_settlements_json: "Населённые пункты (JSON)",
+            label_industry_json: "Промышленность (JSON)",
+            label_research_json: "Исследования (JSON)",
+            label_resources_json: "Ресурсы (JSON)",
+            admin_tab_factions: "🏛 Группировки",
+            admin_factions_title: "🏛 Управление группировками",
+            admin_table_strength: "Численность",
+            label_commander: "Командир",
+            label_relation: "Отношение",
+            label_reputation: "Репутация",
+            research_start: "Начато исследование",
+            research_done: "Исследование завершено",
+            manual_edit: "Ручная правка"
         },
         en: {
             lang_toggle: "RU / EN",
@@ -786,7 +783,29 @@ const t = (key) => (currentLang === 'en' ? EN[key] || key : RU[key] || key);
             saved_notice: "✅ Saved",
             admin_table_actions: "Actions",
             admin_table_happiness: "Happiness",
-            admin_table_stability: "Stability"
+            admin_table_stability: "Stability",
+            admin_panel: "Admin Panel",
+            my_country: "My Country",
+            my_faction: "My Faction",
+            military_factories: "Military Factories",
+            population_capacity: "Population Capacity",
+            label_population_capacity: "Population Capacity",
+            label_income_daily: "Daily Income",
+            label_expenses_daily: "Daily Expenses",
+            label_support_gov: "Government Support (%)",
+            label_settlements_json: "Settlements (JSON)",
+            label_industry_json: "Industry (JSON)",
+            label_research_json: "Research (JSON)",
+            label_resources_json: "Resources (JSON)",
+            admin_tab_factions: "🏛 Factions",
+            admin_factions_title: "🏛 Faction Management",
+            admin_table_strength: "Strength",
+            label_commander: "Commander",
+            label_relation: "Relation",
+            label_reputation: "Reputation",
+            research_start: "Research Started",
+            research_done: "Research Completed",
+            manual_edit: "Manual Edit"
         }
     };
 
@@ -797,6 +816,7 @@ const t = (key) => (currentLang === 'en' ? EN[key] || key : RU[key] || key);
             value = I18N.ru[key];
         }
         if (value === undefined || value === null) {
+            try { console.warn("[i18n] missing key:", key); } catch (e) {}
             value = key;
         }
         if (params) {

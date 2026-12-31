@@ -84,10 +84,21 @@ _warned_unknown_countries: set[str] = set()
 COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "пао": ("паониция",),
     "pao": ("паониция",),
+    "паония": ("паониция",),
+    "паониция": ("паониция",),
     "рк": ("руска краина",),
     "руска": ("руска краина",),
+    "руска краина": ("руска краина",),
+    "русь": ("руска краина",),
     "рейх": ("великий рейх",),
     "сф": ("силезия", "силезская федерация"),
+    "новослободск": ("новослободск", "novoslobodsk"),
+    "новослободская республика": ("новослободск", "novoslobodsk"),
+    "novoslobodsk republic": ("новослободск", "novoslobodsk"),
+    "nővőslőbődskie": ("новослободск", "novoslobodsk"),
+    "nővőslőbődskiē": ("новослободск", "novoslobodsk"),
+    "rēpublika nővőslőbődskiē": ("новослободск", "novoslobodsk"),
+    "rēpublikā nővőslőbődskie": ("новослободск", "novoslobodsk"),
     "силезия": ("силезия", "силезская федерация"),
     "силезская федерация": ("силезия", "силезская федерация"),
     "silesia": ("силезия", "silesia", "silesian federation"),
@@ -525,6 +536,31 @@ _FACTION_PREFIXES = {
     "чвк", "мво", "дшрг", "легион", "группировка", "фракция", "отряд", "организация",
 }
 
+# Алиасы группировок: вариант написания → каноническое имя группировки в БД
+FACTION_ALIASES: dict[str, tuple[str, ...]] = {
+    "мво": ("мво ратич",),
+    "ратич": ("мво ратич",),
+    "мво ратич": ("мво ратич",),
+    "легион": ("легион фраусваффен",),
+    "фраусваффен": ("легион фраусваффен",),
+    "легион фраусваффен": ("легион фраусваффен",),
+    "фраусваффен легион": ("легион фраусваффен",),
+}
+
+
+def _faction_alias_targets(query: str) -> list[str]:
+    """Канонические имена группировок, на которые указывает алиас/запрос."""
+    q = _normalize_country_name(query)
+    if not q:
+        return []
+    out: list[str] = []
+    for alias, targets in FACTION_ALIASES.items():
+        if _normalize_country_name(alias) == q:
+            for tgt in targets:
+                if tgt not in out:
+                    out.append(tgt)
+    return out
+
 
 def _faction_name_variants(faction_name: str) -> list[list[str]]:
     """Варианты названия группировки: полное, без префикса и значимое слово."""
@@ -557,7 +593,14 @@ def _faction_mentioned_in_text(text: str, faction_name: str) -> bool:
     tokens = re.findall(r"\w+", text_norm, flags=re.UNICODE)
     if not tokens:
         return False
-    for variant in _faction_name_variants(faction_name):
+    norms = _faction_name_variants(faction_name)
+    fn_norm = _normalize_country_name(faction_name)
+    for alias, targets in FACTION_ALIASES.items():
+        if any(_normalize_country_name(t) == fn_norm for t in targets):
+            toks = _normalize_country_name(alias).split()
+            if toks and toks not in norms:
+                norms.append(toks)
+    for variant in norms:
         size = len(variant)
         if size == 0:
             continue
@@ -612,6 +655,24 @@ def _find_faction_by_name_or_alias(name: str) -> dict[str, Any] | None:
             vtext = " ".join(variant)
             if len(vtext) >= 4 and _faction_mentioned_in_text(fn, vtext):
                 return f
+    # 4. Явные алиасы группировок (МВО/Ратич, Легион/Фраусваффен и т.п.)
+    target_names = _faction_alias_targets(raw)
+    if target_names:
+        for f in factions:
+            fn = str(safe_get(f, "name") or "")
+            fn_norm = _normalize_country_name(fn)
+            if fn and any(_normalize_country_name(t) == fn_norm for t in target_names):
+                return f
+        for f in factions:
+            fn = str(safe_get(f, "name") or "")
+            if fn and any(t and _faction_mentioned_in_text(fn, t) for t in target_names):
+                return f
+    log.warning(
+        "Группировка/алиас '%s' не найдена (normalized='%s'), known_entities=%s",
+        raw,
+        _normalize_country_name(raw),
+        [str(safe_get(f, "name") or "") for f in factions[:10]],
+    )
     return None
 
 
@@ -3149,12 +3210,18 @@ async def _apply_research_event(event: dict[str, Any]) -> bool:
         return False
 
     cid = int(country["id"])
+    try:
+        from core.research_publish import research_topic_url
+        topic_url = research_topic_url()
+    except Exception:  # noqa: BLE001
+        topic_url = "https://t.me/c/2446986804/238416"
     item = {
         "type": "research",
         "name": name[:160],
         "status": "в процессе",
         "started_at": _now_iso(),
         "summary": summary[:200],
+        "research_topic_url": topic_url,
     }
     added = _append_country_json_object(cid, "research_json", item)
     save_change_log(
@@ -3162,7 +3229,7 @@ async def _apply_research_event(event: dict[str, Any]) -> bool:
         content=(
             f"[research] {name}: статус «в процессе»"
             + (", добавлено в research_json" if added else "")
-            + f", summary={summary[:200]}, reason=research"
+            + f", summary={summary[:200]}, reason=research, research_topic_url={topic_url}"
         ),
         event_type="research",
         field="research_json",

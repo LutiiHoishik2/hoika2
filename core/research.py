@@ -222,8 +222,75 @@ def get_branches() -> list[dict[str, str]]:
     return [dict(b) for b in BRANCHES]
 
 
+# Алиасы/синонимы исследований → id узлов каталога
+RESEARCH_ALIASES: dict[str, tuple[str, ...]] = {
+    "оят": ("sec_oyat_r", "sec_oyat_d", "sec_oyat_499"),
+    "о я т": ("sec_oyat_r", "sec_oyat_d", "sec_oyat_499"),
+    "особо ядовитые токсины": ("sec_oyat_r", "sec_oyat_d", "sec_oyat_499"),
+    "тх-999": ("sec_tx999",),
+    "тх999": ("sec_tx999",),
+    "tx-999": ("sec_tx999",),
+    "tx999": ("sec_tx999",),
+    "fpv": ("dr_fpv",),
+    "fpv-дроны": ("dr_fpv",),
+    "fpv дроны": ("dr_fpv",),
+    "дроны-камикадзе": ("dr_fpv",),
+    "дроны камикадзе": ("dr_fpv",),
+    "ударные дроны": ("dr_strike",),
+    "ракеты малой дальности": ("ms_short",),
+    "ракета малой дальности": ("ms_short",),
+    "малая ракета": ("ms_short",),
+    "ракеты средней дальности": ("ms_medium",),
+    "ракета средней дальности": ("ms_medium",),
+    "средняя ракета": ("ms_medium",),
+    "ракеты высокой дальности": ("ms_long",),
+    "ракета высокой дальности": ("ms_long",),
+    "высокая ракета": ("ms_long",),
+    "ракеты очень высокой дальности": ("ms_vlong",),
+    "ракета очень высокой дальности": ("ms_vlong",),
+    "очень высокая ракета": ("ms_vlong",),
+}
+
+
+def _normalize_research_query(value: Any) -> str:
+    import re
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower().replace("ё", "е")
+    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE).replace("_", " ")
+    return " ".join(text.split())
+
+
+def find_tech_by_alias(query: str) -> dict[str, Any] | None:
+    """Найти узел исследований по id, названию или алиасу."""
+    catalog = get_catalog()["nodes"]
+    raw = str(query or "").strip()
+    if not raw:
+        return None
+    if raw in catalog:
+        return catalog[raw]
+    q = _normalize_research_query(raw)
+    if not q:
+        return None
+    for tid, tech in catalog.items():
+        if _normalize_research_query(tech.get("name")) == q:
+            return tech
+    ids = RESEARCH_ALIASES.get(q)
+    if ids:
+        for tid in ids:
+            if tid in catalog:
+                return catalog[tid]
+    log.warning(
+        "Исследование/алиас '%s' не найдено, known_entities=%s",
+        raw,
+        list(catalog.keys())[:15],
+    )
+    return None
+
+
 def get_tech(tech_id: str) -> dict[str, Any] | None:
-    return get_catalog()["nodes"].get(str(tech_id or "").strip())
+    return find_tech_by_alias(tech_id)
 
 
 def branch_icon(branch: str) -> str:
@@ -302,6 +369,9 @@ def normalize_state(raw: Any, now: datetime | None = None) -> dict[str, Any]:
         }
         if item.get("message_id") is not None:
             entry["message_id"] = item.get("message_id")
+        entry["published"] = bool(item.get("published", item.get("message_id") is not None))
+        if item.get("topic_url"):
+            entry["topic_url"] = str(item.get("topic_url"))
         if "secret" in item:
             entry["secret"] = bool(item.get("secret"))
         if "known_to_all" in item:
@@ -640,6 +710,7 @@ def make_active_item(tech: dict[str, Any], now: datetime | None = None) -> dict[
         "hours": int(tech["hours"]),
         "secret": bool(tech.get("secret")),
         "known_to_all": bool(tech.get("known_to_all", False)),
+        "published": False,
     }
 
 
@@ -848,6 +919,8 @@ def complete_due_research(country_data: dict[str, Any], now: datetime | None = N
             "secret": bool(tech.get("secret")),
             "known_to_all": bool(item.get("known_to_all", tech.get("known_to_all", False))),
             "message_id": item.get("message_id"),
+            "published": bool(item.get("published", item.get("message_id") is not None)),
+            "topic_url": item.get("topic_url"),
         })
     # Именные ракеты (custom_rockets): in_progress с истёкшим ends_at → completed
     rocket_level_names = {"small": "Малая", "medium": "Средняя", "high": "Высокая", "vh": "Очень высокая"}

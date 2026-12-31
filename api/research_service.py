@@ -45,6 +45,14 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _topic_url() -> str:
+    try:
+        from core.research_publish import research_topic_url
+        return research_topic_url()
+    except Exception:  # noqa: BLE001
+        return "https://t.me/c/2446986804/238416"
+
+
 def _write_research_log(
     conn: sqlite3.Connection,
     country_name: str,
@@ -56,6 +64,7 @@ def _write_research_log(
     new_value: Any,
     admin_id: int | None = None,
     secret: bool = False,
+    cost_deducted: bool | None = None,
 ) -> None:
     """Записать старт/отмена/ракету в changes_log (country + tech_id)."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
@@ -63,6 +72,8 @@ def _write_research_log(
         f"[{reason}] {country_name}: {action} tech_id={tech_id} ({tech_name}), "
         f"reason={reason}" + (", secret=true" if secret else "")
     )
+    if cost_deducted is not None:
+        content += f", deduct_cost={'true' if cost_deducted else 'false'}"
     names = [
         "country_name", "content", "event_type", "field", "old_value",
         "new_value", "reason", "entity", "admin_id", "created_at",
@@ -197,6 +208,7 @@ def start_research(
             "slots_max": MAX_RESEARCH_SLOTS,
             "secret": secret,
             "known_to_all": bool(tech.get("known_to_all", False)),
+            "research_topic_url": _topic_url(),
         }
     except Exception:  # noqa: BLE001
         try:
@@ -283,9 +295,11 @@ def cancel_research(
 def set_active_message_id(
     country_name: str,
     tech_id: str,
-    message_id: int,
+    message_id: int | None = None,
+    published: bool = True,
+    topic_url: str | None = None,
 ) -> bool:
-    """Сохранить message_id опубликованной карточки исследования в research_json.active."""
+    """Сохранить публикацию карточки (message_id/published/topic_url) в research_json."""
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -294,10 +308,28 @@ def set_active_message_id(
             conn.rollback()
             return False
         state = normalize_state(row.get("research_json"))
+        url = topic_url or _topic_url()
+        found = False
         for item in state["active"]:
             if str(item.get("tech_id") or "").strip() == tech_id:
-                item["message_id"] = int(message_id)
+                if message_id is not None:
+                    item["message_id"] = int(message_id)
+                item["published"] = bool(published)
+                item["topic_url"] = url
+                found = True
                 break
+        if not found:
+            for item in state.get("unlocked") or []:
+                if isinstance(item, dict) and str(item.get("tech_id") or "").strip() == tech_id:
+                    if message_id is not None:
+                        item["message_id"] = int(message_id)
+                    item["published"] = bool(published)
+                    item["topic_url"] = url
+                    found = True
+                    break
+        if not found:
+            conn.rollback()
+            return False
         new_json = serialize_state(state)
         _save_country_state(conn, row, new_json)
         conn.commit()
@@ -556,6 +588,124 @@ def start_fuel_research(country_name: str, tech_id: str | None = None) -> tuple[
         if not ok:
             return False, msg, None
         return True, msg, data
+    finally:
+        conn.close()
+
+
+def complete_research_admin(
+    country_name: str,
+    tech_id: str,
+    deduct_cost: bool = False,
+    actor_id: int | None = None,
+    allow_secret: bool = True,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Админ: мгновенно завершить активное исследование страны.
+
+    deduct_cost=False — деньги не списываются (оплачено при старте);
+    deduct_cost=True — проверить достаточность бюджета и списать cost.
+    """
+    tech_id = str(tech_id or "").strip()
+    tech = get_tech(tech_id)
+    if not tech:
+        return False, "Исследование не найдено", None
+    secret = bool(tech.get("secret"))
+    if secret and not (allow_secret or _secret_allowed_by_country(tech, country_name)):
+        return False, "Исследование не найдено", None
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _fetch_country(conn, country_name)
+        if not row:
+            conn.rollback()
+            return False, f"Страна '{country_name}' не найдена", None
+        state = normalize_state(row.get("research_json"))
+        active_item = None
+        for item in state.get("active") or []:
+            if str(item.get("tech_id") or "").strip() == tech_id:
+                active_item = item
+                break
+        if active_item is None:
+            conn.rollback()
+            if tech_id in set(state.get("completed") or []):
+                return False, "Исследование уже завершено", None
+            return False, "Активное исследование не найдено", None
+        cost = int(active_item.get("cost") if active_item.get("cost") is not None else tech["cost"])
+        try:
+            budget_old = float(row.get("budget") or 0)
+        except (TypeError, ValueError):
+            budget_old = 0.0
+        if deduct_cost:
+            if budget_old < cost:
+                conn.rollback()
+                return False, "Недостаточно средств", None
+            budget_new = budget_old - cost
+            if abs(budget_new - round(budget_new)) < 1e-9:
+                budget_new = int(round(budget_new))
+        else:
+            budget_new = row.get("budget", 0)
+        state["active"] = [a for a in state.get("active") or [] if str(a.get("tech_id") or "").strip() != tech_id]
+        if tech_id not in state["completed"]:
+            state["completed"].append(tech_id)
+        now = _now_iso()
+        if not any(isinstance(u, dict) and u.get("tech_id") == tech_id for u in state.get("unlocked") or []):
+            state.setdefault("unlocked", []).append({
+                "tech_id": tech_id,
+                "name": tech.get("name", tech_id),
+                "branch": tech.get("branch", ""),
+                "applied_at": now,
+                "effects": tech.get("effects") or "",
+                "cost": cost,
+                "hours": int(active_item.get("hours") if active_item.get("hours") is not None else tech["hours"]),
+                "secret": secret,
+            })
+        new_json = serialize_state(state)
+        try:
+            conn.execute(
+                "UPDATE countries SET budget = ?, research_json = ?, res_slots_used = ?, updated_at = ? WHERE id = ?",
+                (budget_new, new_json, active_slots_used(state), now, row["id"]),
+            )
+        except sqlite3.OperationalError:
+            conn.execute(
+                "UPDATE countries SET budget = ?, research_json = ?, updated_at = ? WHERE id = ?",
+                (budget_new, new_json, now, row["id"]),
+            )
+        _write_research_log(
+            conn,
+            country_name,
+            tech_id,
+            tech.get("name", tech_id),
+            action=(
+                "админ-завершение исследования"
+                + (f" (списано {cost})" if deduct_cost else " (без списания)")
+            ),
+            reason="admin_research_complete",
+            old_value=f"{tech_id}: in_progress",
+            new_value=f"{tech_id}: completed, deduct_cost={'true' if deduct_cost else 'false'}",
+            admin_id=actor_id,
+            secret=secret,
+            cost_deducted=bool(deduct_cost),
+        )
+        conn.commit()
+        published = bool(active_item.get("published", active_item.get("message_id") is not None))
+        return True, f"Исследование завершено: {tech.get('name', tech_id)}", {
+            "tech_id": tech_id,
+            "name": tech.get("name", tech_id),
+            "completed_at": now,
+            "cost": cost,
+            "deduct_cost": bool(deduct_cost),
+            "budget": budget_new,
+            "message_id": active_item.get("message_id"),
+            "published": published,
+            "secret": secret,
+            "known_to_all": bool(active_item.get("known_to_all", tech.get("known_to_all", False))),
+            "research_topic_url": _topic_url(),
+        }
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     finally:
         conn.close()
 

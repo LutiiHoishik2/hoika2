@@ -502,22 +502,109 @@ async def api_admin_research_start(
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     data = data or {}
+    published = False
     if (not data.get("secret")) or bool(data.get("known_to_all")):
         try:
-            from core.research_publish import publish_research_start
+            from core.research_publish import publish_research_start, research_topic_url
             from api.research_service import set_active_message_id
 
-            message_id = await publish_research_start(
+            message_id, published = await publish_research_start(
                 None,
                 name,
                 tech_id,
                 known_to_all=bool(data.get("known_to_all")),
             )
-            if message_id is not None:
-                set_active_message_id(name, tech_id, message_id)
+            set_active_message_id(
+                name,
+                tech_id,
+                message_id,
+                published=bool(published),
+                topic_url=research_topic_url(),
+            )
         except Exception:  # noqa: BLE001
             pass
-    return {"ok": True, "message": msg, "country": name, **(data or {})}
+    from core.research_publish import research_topic_url
+
+    return {
+        "ok": True,
+        "message": msg,
+        "country": name,
+        "published": bool(published),
+        "research_topic_url": research_topic_url(),
+        **(data or {}),
+    }
+
+
+@router.post("/research/complete")
+async def api_admin_research_complete(
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Мгновенно завершить активное исследование страны (только admin).
+
+    Тело: {country, tech_id, deduct_cost: bool}. deduct_cost по умолчанию False.
+    """
+    body = body or {}
+    country = str(body.get("country") or body.get("name") or "").strip()
+    tech_id = str(body.get("tech_id") or "").strip()
+    deduct_cost = bool(body.get("deduct_cost", False))
+    if not country:
+        raise HTTPException(status_code=400, detail="Нужен параметр country")
+    if not tech_id:
+        raise HTTPException(status_code=400, detail="Нужен параметр tech_id")
+    try:
+        from bot.news import _find_country_by_name_or_alias
+        country = _find_country_by_name_or_alias(country) or country
+    except Exception:  # noqa: BLE001
+        pass
+    from .research_service import complete_research_admin, set_active_message_id
+
+    ok, msg, data = complete_research_admin(
+        country,
+        tech_id,
+        deduct_cost=deduct_cost,
+        actor_id=user.get("id") or user.get("telegram_id"),
+        allow_secret=True,
+    )
+    if not ok:
+        detail = msg
+        low = msg.lower()
+        status = 404 if ("не найдена" in low or "не найдено" in low or "не запущено" in low or "уже завершено" in low) else 400
+        raise HTTPException(status_code=status, detail=detail)
+    data = data or {}
+    published = False
+    if (not data.get("secret")) or bool(data.get("known_to_all")):
+        try:
+            from core.research_publish import publish_research_finish, research_topic_url
+
+            mid, published = await publish_research_finish(
+                None,
+                country,
+                tech_id,
+                message_id=data.get("message_id"),
+                known_to_all=bool(data.get("known_to_all")),
+                published=data.get("published"),
+            )
+            if published:
+                set_active_message_id(
+                    country,
+                    tech_id,
+                    mid,
+                    published=True,
+                    topic_url=research_topic_url(),
+                )
+        except Exception:  # noqa: BLE001
+            pass
+    from core.research_publish import research_topic_url
+
+    return {
+        "ok": True,
+        "message": msg,
+        "country": country,
+        "published": bool(published),
+        "research_topic_url": research_topic_url(),
+        **data,
+    }
 
 
 @router.post("/country/{name}/research/cancel")

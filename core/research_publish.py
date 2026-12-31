@@ -2,7 +2,8 @@
 core/research_publish.py
 Публикация карточек исследований в тему (старт/завершение).
 Секретные исследования (secret=true, известно всем = false) не публикуются.
-При завершении редактируется ТО ЖЕ сообщение (message_id), дубля нет.
+Если карточка старта не выложилась (published=false) — при завершении публикуется
+новая финальная карточка. Если выложилась — редактируется то же сообщение.
 """
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ from core.research import get_tech
 log = logging.getLogger("warlord.research.publish")
 
 DEFAULT_CHAT_ID = -1002446986804
-DEFAULT_TOPIC_ID = 65881
+DEFAULT_TOPIC_ID = 238416
+DEFAULT_TOPIC_URL = "https://t.me/c/2446986804/238416"
 
 
 def research_chat_id() -> int:
@@ -38,6 +40,23 @@ def research_topic_id() -> int:
         return int(getattr(config, "NEWS_TOPIC_ID", 0) or DEFAULT_TOPIC_ID)
     except Exception:  # noqa: BLE001
         return DEFAULT_TOPIC_ID
+
+
+def research_topic_url() -> str:
+    """Явная ссылка на тему исследований (RESEARCH_TOPIC_URL или из chat/topic id)."""
+    try:
+        from bot import config
+        url = str(getattr(config, "RESEARCH_TOPIC_URL", "") or "").strip()
+        if url:
+            return url
+        chat_id = int(getattr(config, "TARGET_CHAT_ID", 0) or DEFAULT_CHAT_ID)
+        topic = int(getattr(config, "RESEARCH_TOPIC_ID", 0) or DEFAULT_TOPIC_ID)
+        chat_part = str(abs(chat_id)).removeprefix("100")
+        if chat_part and topic > 0:
+            return f"https://t.me/c/{chat_part}/{topic}"
+    except Exception:  # noqa: BLE001
+        pass
+    return DEFAULT_TOPIC_URL
 
 
 def get_runtime_bot() -> Any:
@@ -63,6 +82,11 @@ def _short_details(tech: dict[str, Any]) -> str:
     return text
 
 
+def _topic_link_line() -> str:
+    url = html.escape(research_topic_url())
+    return f'🔗 <b>Тема исследований:</b> <a href="{url}">открыть</a>'
+
+
 def publish_allowed(tech: dict[str, Any], known_to_all: bool | None = None) -> bool:
     """Секретное исследование публикуется только при known_to_all=True."""
     if not tech.get("secret"):
@@ -86,6 +110,7 @@ def build_research_start_text(country_name: str, tech: dict[str, Any]) -> str:
     )
     if details:
         text += f" {details}."
+    text += f"\n{_topic_link_line()}"
     return text
 
 
@@ -95,9 +120,10 @@ def build_research_finish_text(country_name: str, tech: dict[str, Any]) -> str:
     branch = html.escape(str(tech.get("branch_name") or tech.get("branch") or ""))
     level = html.escape(str(tech.get("level_name") or tech.get("level") or ""))
     text = (
-        f"✅ <b>Страна {country}</b> завершил исследование <b>{name}</b> "
+        f"✅ <b>Страна {country}</b> завершила исследование <b>{name}</b> "
         f"(<i>{branch}, {level}</i>). ✅ Исследовано."
     )
+    text += f"\n{_topic_link_line()}"
     return text
 
 
@@ -117,12 +143,12 @@ def _message_id_of(bot_result: Any) -> int | None:
     return None
 
 
-async def _send_research_card(bot: Any, text: str) -> int | None:
+async def _send_research_card(bot: Any, text: str) -> tuple[int | None, bool]:
     if bot is None:
         bot = get_runtime_bot()
     if bot is None:
-        log.debug("Публикация исследования пропущена: бот не запущен")
-        return None
+        log.warning("Публикация исследования пропущена: бот не запущен")
+        return None, False
     try:
         msg = await bot.send_message(
             chat_id=research_chat_id(),
@@ -130,10 +156,14 @@ async def _send_research_card(bot: Any, text: str) -> int | None:
             parse_mode=ParseMode.HTML,
             message_thread_id=research_topic_id(),
         )
-        return _message_id_of(msg)
+        message_id = _message_id_of(msg)
+        if message_id is None:
+            log.warning("Публикация исследования: Telegram не вернул message_id")
+            return None, False
+        return message_id, True
     except Exception as e:  # noqa: BLE001
         log.warning("Не удалось опубликовать карточку исследования: %s", e)
-        return None
+        return None, False
 
 
 async def publish_research_start(
@@ -141,10 +171,11 @@ async def publish_research_start(
     country_name: str,
     tech_id: str,
     known_to_all: bool | None = None,
-) -> int | None:
+) -> tuple[int | None, bool]:
+    """Опубликовать карточку старта. Возвращает (message_id, published)."""
     tech = get_tech(tech_id)
     if not tech or not publish_allowed(tech, known_to_all):
-        return None
+        return None, False
     return await _send_research_card(bot, build_research_start_text(country_name, tech))
 
 
@@ -154,16 +185,21 @@ async def publish_research_finish(
     tech_id: str,
     message_id: int | None = None,
     known_to_all: bool | None = None,
-) -> int | None:
+    published: bool | None = None,
+) -> tuple[int | None, bool]:
+    """Завершить публикацию: редактировать старт (если он был выложен) или
+    опубликовать финальную карточку (fallback). Возвращает (message_id, published)."""
     tech = get_tech(tech_id)
     if not tech or not publish_allowed(tech, known_to_all):
-        return None
-    if message_id is not None:
+        return None, False
+    if published is None:
+        published = message_id is not None
+    if message_id is not None and published:
         if bot is None:
             bot = get_runtime_bot()
         if bot is None:
             log.warning("Не удалось отредактировать сообщение исследования: бот не запущен")
-            return None
+            return None, False
         try:
             await bot.edit_message_text(
                 chat_id=research_chat_id(),
@@ -171,9 +207,12 @@ async def publish_research_finish(
                 text=build_research_finish_text(country_name, tech),
                 parse_mode=ParseMode.HTML,
             )
-            return int(message_id)
+            return int(message_id), True
         except Exception as e:  # noqa: BLE001
-            log.warning("Не удалось отредактировать сообщение исследования %s: %s", message_id, e)
-            return None
-    # Нет сохранённого message_id — публикуем новое только если разрешено
+            log.warning(
+                "Не удалось отредактировать сообщение исследования %s: %s — публикую новое",
+                message_id,
+                e,
+            )
+    # Старт не выложен или редактирование не удалось — публикуем одно финальное
     return await _send_research_card(bot, build_research_finish_text(country_name, tech))
