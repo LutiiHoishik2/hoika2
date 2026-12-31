@@ -24,6 +24,18 @@ WARLORD_WAR_BOT_TOKEN: str = os.getenv("WARLORD_WAR_BOT_TOKEN", "")
 WARLORD_ADMIN_PASSWORD: str = os.getenv("WARLORD_ADMIN_PASSWORD", "larpim333666999")
 
 # =====================================================================
+# ИСТОЧНИКИ НОВОСТЕЙ
+# =====================================================================
+# Доверенные пользователи (ID через запятую; ADMIN_ID добавляется автоматически)
+NEWS_TRUSTED_USER_IDS_RAW: str = (
+    os.getenv("NEWS_TRUSTED_USER_IDS", "")
+    or os.getenv("NEWS_TRUSTED_SENDERS", "")
+)
+# Доверенные каналы (ссылки t.me/..., @username или ID через запятую).
+# Каналы, указанные в анкетах стран (countries.channel_link), доверены автоматически.
+NEWS_TRUSTED_CHANNELS_RAW: str = os.getenv("NEWS_TRUSTED_CHANNELS", "")
+
+# =====================================================================
 # USERBOT (Telethon) — чтение истории тем
 # =====================================================================
 # Поддерживаются оба формата имён переменных: TG_API_ID / API_ID

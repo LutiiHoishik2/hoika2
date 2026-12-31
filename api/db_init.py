@@ -77,7 +77,9 @@ _SQL = [
         army_drones INTEGER DEFAULT 0,
         army_navy INTEGER DEFAULT 0,
         settlements_json TEXT DEFAULT '[]',
-        industry_json TEXT DEFAULT '[]',
+        industry_json TEXT DEFAULT '{"factory": 2, "military_factory": 1}',
+        num_factories INTEGER DEFAULT 2,
+        num_military_factories INTEGER DEFAULT 1,
         research_json TEXT DEFAULT '[]',
         resources_json TEXT DEFAULT '[]',
         stability REAL DEFAULT 70,
@@ -91,6 +93,7 @@ _SQL = [
         color TEXT DEFAULT '',
         owner_telegram_id INTEGER,
         flag_file_id TEXT DEFAULT '',
+        channel_link TEXT DEFAULT '',
         status TEXT DEFAULT 'active',
         last_summary_key TEXT DEFAULT '',
         last_summary_news_ids TEXT DEFAULT '',
@@ -133,6 +136,9 @@ _SQL = [
         message_id INTEGER,
         chat_id INTEGER,
         thread_id INTEGER,
+        sender_id INTEGER,
+        sender_chat_id INTEGER,
+        sender_chat_username TEXT,
         created_at TEXT NOT NULL,
         processed INTEGER DEFAULT 0
     )
@@ -289,6 +295,21 @@ def init_db() -> None:
                     "reason TEXT",
                 ),
             ),
+            (
+                "pending_news",
+                (
+                    "sender_id INTEGER",
+                    "sender_chat_id INTEGER",
+                    "sender_chat_username TEXT",
+                ),
+            ),
+            (
+                "topic_queue",
+                (
+                    "sender_chat_id INTEGER",
+                    "sender_chat_username TEXT",
+                ),
+            ),
         ):
             table_cols = {r[1] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
             if not table_cols:
@@ -326,6 +347,7 @@ def init_db() -> None:
             "color": "TEXT DEFAULT ''",
             "owner_telegram_id": "INTEGER",
             "flag_file_id": "TEXT DEFAULT ''",
+            "channel_link": "TEXT DEFAULT ''",
             "status": "TEXT DEFAULT 'active'",
             "ruler_user_id": "INTEGER",
             "army_accumulator": "REAL DEFAULT 0",
@@ -334,8 +356,8 @@ def init_db() -> None:
             "expense_accumulator": "REAL DEFAULT 0",
             "pop_accumulator": "REAL DEFAULT 0",
             "tech_stock": "INTEGER DEFAULT 0",
-            "num_factories": "INTEGER DEFAULT 0",
-            "num_military_factories": "INTEGER DEFAULT 0",
+            "num_factories": "INTEGER DEFAULT 2",
+            "num_military_factories": "INTEGER DEFAULT 1",
             "num_ports": "INTEGER DEFAULT 0",
             "num_schools": "INTEGER DEFAULT 0",
             "num_trade_deals": "INTEGER DEFAULT 0",
@@ -352,7 +374,7 @@ def init_db() -> None:
             "np_slots_used": "INTEGER DEFAULT 0",
             "res_slots_used": "INTEGER DEFAULT 0",
             "settlements_json": "TEXT DEFAULT '[]'",
-            "industry_json": "TEXT DEFAULT '[]'",
+            "industry_json": "TEXT DEFAULT '{\"factory\": 2, \"military_factory\": 1}'",
             "research_json": "TEXT DEFAULT '[]'",
             "resources_json": "TEXT DEFAULT '[]'",
             "support_gov": "REAL DEFAULT 50",
@@ -386,6 +408,13 @@ def init_db() -> None:
               ) > 0
             """
         )
+
+        # Backfill стартовой индустрии: 2 фабрики + 1 военный завод у каждой страны
+        try:
+            from core.economy import backfill_start_industry_sync
+            backfill_start_industry_sync(conn)
+        except Exception:
+            pass
 
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         cur.execute(

@@ -82,11 +82,16 @@ async def handle_any_topic(message: Message) -> None:
     if not text.strip():
         return
 
+    from .news_sources import telegram_sender_fields
+
+    sender_fields = telegram_sender_fields(message)
     queue_id = save_topic_message(
         topic_id=thread_id,
         message_id=message.message_id,
         content=text,
-        sender_id=message.from_user.id if message.from_user else None,
+        sender_id=sender_fields.get("sender_id"),
+        sender_chat_id=sender_fields.get("sender_chat_id"),
+        sender_chat_username=sender_fields.get("sender_chat_username"),
     )
     log.info(
         "Сообщение из темы '%s' (topic_id=%s) сохранено в очередь id=%s",
@@ -792,7 +797,10 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
         text, 0, ["территория на которой", "территория", "местоположение и название", "местоположение"]
     )
     channel_link = _extract_anketa_field(text, 0, ["ссылка на канал страны", "ссылка на канал"])
-    _ = (territory, channel_link)
+    from .news_sources import normalize_channel_ref
+
+    channel_ref = normalize_channel_ref(channel_link)
+    _ = territory
 
     # --- Числовые поля (None = в анкете не указано, брать дефолт/не трогать) ---
     def _extract_with_unit(patterns: list[str]) -> int | None:
@@ -853,6 +861,12 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             if flag_file_id:
                 conn.execute("UPDATE countries SET flag_file_id = ? WHERE name = ?", (flag_file_id, country_name))
                 updates.append("flag_file_id")
+            if channel_ref:
+                conn.execute(
+                    "UPDATE countries SET channel_link = ? WHERE name = ?",
+                    (channel_ref, country_name),
+                )
+                updates.append("channel_link")
             if ideology:
                 conn.execute("UPDATE countries SET ideology = ? WHERE name = ?", (ideology, country_name))
                 updates.append("ideology")
@@ -918,16 +932,44 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             now_iso = _now_iso()
             conn.execute(
                 """INSERT INTO countries
-                   (name, status, ruler, party, color, flag_file_id, ideology, population, population_capacity, settlements_json, army_infantry, budget, stability, created_at, updated_at)
-                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (country_name, ruler, government_type, color, flag_file_id, ideology, new_population, start_capacity, start_settlements, new_soldiers, new_budget, new_stability, now_iso, now_iso),
+                   (name, status, ruler, party, color, flag_file_id, channel_link, ideology, population, population_capacity, settlements_json, army_infantry, budget, stability, created_at, updated_at)
+                   VALUES (?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (country_name, ruler, government_type, color, flag_file_id, channel_ref, ideology, new_population, start_capacity, start_settlements, new_soldiers, new_budget, new_stability, now_iso, now_iso),
             )
-            from core.economy import START_NUM_FACTORIES, START_NUM_MIL_FACTORIES, start_industry_json
+            from core.economy import (
+                START_NUM_FACTORIES,
+                START_NUM_MIL_FACTORIES,
+                start_industry_json,
+                calculate_factory_income,
+                calculate_daily_income,
+                calculate_income_bonus,
+                calculate_stability_income_bonus,
+            )
 
+            try:
+                stability_f = float(new_stability or 70)
+                bonus = calculate_income_bonus(0, stability_f)
+                daily_income = calculate_daily_income(
+                    int(new_population or 0),
+                    1.0,
+                    calculate_factory_income(START_NUM_FACTORIES, bonus),
+                    0,
+                    0,
+                    stability_bonus=calculate_stability_income_bonus(stability_f),
+                )
+            except Exception:  # noqa: BLE001
+                daily_income = 0
             conn.execute(
                 "UPDATE countries SET num_factories = ?, num_military_factories = ?, "
-                "industry_json = ?, expenses_daily = expenses_daily + ? WHERE name = ?",
-                (START_NUM_FACTORIES, START_NUM_MIL_FACTORIES, start_industry_json(), START_NUM_MIL_FACTORIES * 100, country_name),
+                "industry_json = ?, expenses_daily = ?, income_daily = ? WHERE name = ?",
+                (
+                    START_NUM_FACTORIES,
+                    START_NUM_MIL_FACTORIES,
+                    start_industry_json(),
+                    int(new_soldiers or 0) * 5,
+                    daily_income,
+                    country_name,
+                ),
             )
             conn.commit()
 
@@ -1211,7 +1253,8 @@ async def process_applications(bot: Bot) -> dict[str, int]:
 async def process_news_from_queue(bot: Bot) -> int:
     """Переносит необработанные новости из темы новостей в pending_news,
     откуда их подхватит process_pending_news (извлечение событий + карточки стран)."""
-    from .db import get_active_countries, safe_get, save_pending_news
+    from .db import get_active_countries, save_pending_news
+    from .news_sources import is_trusted_news_source
 
     items = get_unprocessed_by_topic(TOPIC_NEWS_COUNTRIES, limit=50)
     processed = 0
@@ -1219,14 +1262,22 @@ async def process_news_from_queue(bot: Bot) -> int:
         qid = item["id"]
         text = item["content"]
         try:
-            # Пробуем определить страну по названию в тексте
+            sender_id = item.get("sender_id")
+            sender_chat_id = item.get("sender_chat_id")
+            sender_chat_username = item.get("sender_chat_username")
+            if not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username):
+                log.warning(
+                    "Новость из topic_queue id=%s отклонена: недоверенный источник "
+                    "(sender_id=%s, sender_chat_id=%s, username=%s)",
+                    qid, sender_id, sender_chat_id, sender_chat_username,
+                )
+                mark_topic_message_processed(qid)
+                continue
+
+            # Пробуем определить страну по названию/алиасу в тексте
             countries = get_active_countries()
-            country_name = None
-            for c in countries:
-                cn = safe_get(c, "name")
-                if cn and cn in text:
-                    country_name = cn
-                    break
+            found_countries = _find_countries_in_text(text, countries)
+            country_name = found_countries[0] if found_countries else None
 
             save_pending_news(
                 country_name=country_name,
@@ -1234,6 +1285,9 @@ async def process_news_from_queue(bot: Bot) -> int:
                 message_id=item["message_id"],
                 chat_id=item.get("chat_id") or TARGET_CHAT_ID,
                 thread_id=item.get("thread_id") or TOPIC_NEWS_COUNTRIES,
+                sender_id=sender_id,
+                sender_chat_id=sender_chat_id,
+                sender_chat_username=sender_chat_username,
             )
             mark_topic_message_processed(qid)
             processed += 1
@@ -1277,6 +1331,8 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
         total_processed += sum(app_stats.values())
 
     # 2. Собираем все необработанные сообщения из новостных тем в pending_news
+    from .news_sources import is_trusted_news_source
+
     for topic_id in NEWS_TOPICS:
         if not topic_id:
             continue
@@ -1285,6 +1341,18 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
             qid = item["id"]
             text = item["content"]
             try:
+                sender_id = item.get("sender_id")
+                sender_chat_id = item.get("sender_chat_id")
+                sender_chat_username = item.get("sender_chat_username")
+                if not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username):
+                    log.warning(
+                        "Новость из topic_queue id=%s отклонена: недоверенный источник "
+                        "(sender_id=%s, sender_chat_id=%s, username=%s)",
+                        qid, sender_id, sender_chat_id, sender_chat_username,
+                    )
+                    mark_topic_message_processed(qid)
+                    continue
+
                 # Определяем страну по названию/алиасу в тексте
                 countries = get_active_countries()
                 found_countries = _find_countries_in_text(text, countries)
@@ -1296,6 +1364,9 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
                     message_id=item["message_id"],
                     chat_id=item.get("chat_id") or TARGET_CHAT_ID,
                     thread_id=item.get("thread_id") or topic_id,
+                    sender_id=sender_id,
+                    sender_chat_id=sender_chat_id,
+                    sender_chat_username=sender_chat_username,
                 )
                 mark_topic_message_processed(qid)
                 total_processed += 1

@@ -326,6 +326,8 @@ class Scheduler:
             # 5. Прирост добровольцев (дробная ставка 0..+5/сутки) и дезертирство (%),
             #    12 тиков в сутках. Добровольцы переходят из населения в солдат;
             #    дезертиры возвращаются в население.
+            #    Только для активных стран: у inactive/afk/neutral и т.п. армия
+            #    и население заморожены (никаких добровольцев/дезертиров).
             pop = max(0, int(data.get("population", 0) or 0))
             army = max(0, int(data.get("army_infantry", 0) or 0))
             old_army_before_transfer = army
@@ -333,66 +335,68 @@ class Scheduler:
             transfer_count = 0
             transfer_reason = ""
             army_reason = ""
-            growth = volunteer_growth(
-                data.get("stability", 70),
-                data.get("happiness", 50),
-                data.get("war_support", 50),
-                data.get("support_gov", 50),
-                budget_now,
-                neg_days,
-            )
-            # Лимит доли армии: не выше 40% населения. При превышении добровольцев нет,
-            # включается лёгкое дезертирство 1%/сутки; сильное дезертирство (стабильность/бюджет)
-            # не ослабляем.
-            max_army_by_pop = int(pop * 0.40) if pop > 0 else 0
-            if growth >= 0 and pop > 0 and army > max_army_by_pop:
-                growth = -1.0
-            elif growth > 0 and pop > 0 and army >= max_army_by_pop:
-                growth = 0.0
             army_acc = float(data.get("army_accumulator", 0.0) or 0.0)
-            if growth > 0:
-                if army_acc < 0:
-                    army_acc = 0.0
-                army_acc += float(growth) / 12.0
-                # Точность накопителя: 0.5/12 * 24 может быть чуть меньше 1.0
-                recruits = int(army_acc + 1e-9)
-                if recruits > 0:
-                    recruits = min(
-                        recruits,
-                        max(0, max_army_by_pop - army),
-                        max(0, pop - army - 1),
-                    )
+            country_status = str(data.get("status") or "active").strip().lower()
+            if country_status == "active":
+                growth = volunteer_growth(
+                    data.get("stability", 70),
+                    data.get("happiness", 50),
+                    data.get("war_support", 50),
+                    data.get("support_gov", 50),
+                    budget_now,
+                    neg_days,
+                )
+                # Лимит доли армии: не выше 40% населения. При превышении добровольцев нет,
+                # включается лёгкое дезертирство 1%/сутки; сильное дезертирство (стабильность/бюджет)
+                # не ослабляем.
+                max_army_by_pop = int(pop * 0.40) if pop > 0 else 0
+                if growth >= 0 and pop > 0 and army > max_army_by_pop:
+                    growth = -1.0
+                elif growth > 0 and pop > 0 and army >= max_army_by_pop:
+                    growth = 0.0
+                if growth > 0:
+                    if army_acc < 0:
+                        army_acc = 0.0
+                    army_acc += float(growth) / 12.0
+                    # Точность накопителя: 0.5/12 * 24 может быть чуть меньше 1.0
+                    recruits = int(army_acc + 1e-9)
                     if recruits > 0:
-                        army_acc -= recruits
-                        if army_acc < 1e-9:
-                            army_acc = 0.0
-                        pop -= recruits
-                        army += recruits
-                        transfer_count = recruits
-                        transfer_reason = "volunteer"
-                        army_reason = "volunteer"
-            elif growth < 0:
-                if army_acc > 0:
-                    army_acc = 0.0
-                if army > 0:
-                    pct = min(100.0, float(abs(growth)))
-                    # Отрицательный аккумулятор копит долю суток; раз в 12 тиков —
-                    # дезертирство floor(soldiers * pct%) за сутки (минимум 1 при pct > 0).
-                    army_acc -= 1.0 / 12.0
-                    if army_acc <= -0.999:
-                        deserters = min(
-                            army,
-                            max(1, int(army * (pct / 100.0))) if pct > 0 else 0,
+                        recruits = min(
+                            recruits,
+                            max(0, max_army_by_pop - army),
+                            max(0, pop - army - 1),
                         )
-                        army_acc += 1.0
-                        if deserters > 0:
-                            army -= deserters
-                            pop += deserters
-                            transfer_count = deserters
-                            transfer_reason = "desertion"
-                            army_reason = "desertion"
-                else:
-                    army_acc = 0.0
+                        if recruits > 0:
+                            army_acc -= recruits
+                            if army_acc < 1e-9:
+                                army_acc = 0.0
+                            pop -= recruits
+                            army += recruits
+                            transfer_count = recruits
+                            transfer_reason = "volunteer"
+                            army_reason = "volunteer"
+                elif growth < 0:
+                    if army_acc > 0:
+                        army_acc = 0.0
+                    if army > 0:
+                        pct = min(100.0, float(abs(growth)))
+                        # Отрицательный аккумулятор копит долю суток; раз в 12 тиков —
+                        # дезертирство floor(soldiers * pct%) за сутки (минимум 1 при pct > 0).
+                        army_acc -= 1.0 / 12.0
+                        if army_acc <= -0.999:
+                            deserters = min(
+                                army,
+                                max(1, int(army * (pct / 100.0))) if pct > 0 else 0,
+                            )
+                            army_acc += 1.0
+                            if deserters > 0:
+                                army -= deserters
+                                pop += deserters
+                                transfer_count = deserters
+                                transfer_reason = "desertion"
+                                army_reason = "desertion"
+                    else:
+                        army_acc = 0.0
             data["army_infantry"] = army
             data["soldiers"] = army
             data["army_accumulator"] = army_acc

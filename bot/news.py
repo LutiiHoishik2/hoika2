@@ -68,6 +68,7 @@ from .cards import (
     remember_country_stats,
     seed_previous_country_stats,
 )
+from .news_sources import is_trusted_news_source, telegram_sender_fields
 from .ai import DeepSeekHTTPError, deepseek_chat_completion, deepseek_chat_url
 from core.military import apply_stability_change
 
@@ -198,18 +199,44 @@ def _name_stems_match(a: str, b: str) -> bool:
 
 
 def _same_country_name(a: str, b: str) -> bool:
-    """Сравнивает нормализованные названия (включая падежи и варианты через запятую)."""
+    """Сравнивает названия стран (падежи, диакритика, варианты через запятую).
+
+    Сравнение идёт по целым словам: «Новая Паониция» и «Паониция» — разные названия,
+    подстрочное вхождение не считается совпадением.
+    """
     if not a or not b:
         return False
-    if a == b or (min(len(a), len(b)) >= 3 and (a in b or b in a)):
-        return True
-    wa = [w for w in a.split() if w]
-    wb = [w for w in b.split() if w]
-    if not wa or not wb:
+    na = _normalize_country_name(a)
+    nb = _normalize_country_name(b)
+    if not na or not nb:
         return False
-    return all(any(_name_stems_match(x, y) for y in wb) for x in wa) and all(
-        any(_name_stems_match(y, x) for x in wa) for y in wb
-    )
+    if na == nb:
+        return True
+
+    def tokens_eq(x: str, y: str) -> bool:
+        wx = _significant_words(x.split())
+        wy = _significant_words(y.split())
+        if not wx or not wy or len(wx) != len(wy):
+            return False
+        return all(
+            x1 == y1
+            or _name_stems_match(x1, y1)
+            or _transliterate(x1) == _transliterate(y1)
+            or _name_stems_match(_transliterate(x1), _transliterate(y1))
+            for x1, y1 in zip(wx, wy)
+        )
+
+    if tokens_eq(na, nb):
+        return True
+    parts_a = _country_name_parts(a)
+    parts_b = _country_name_parts(b)
+    if len(parts_a) > 1 or len(parts_b) > 1:
+        for pa in parts_a:
+            na_p = _normalize_country_name(pa)
+            for pb in parts_b:
+                if na_p and tokens_eq(na_p, _normalize_country_name(pb)):
+                    return True
+    return False
 
 
 # Служебные слова, которые не являются отличительной частью названия страны
@@ -297,7 +324,11 @@ def _significant_words(words: list[str]) -> list[str]:
 
 
 def _norm_names_match(a: str, b: str) -> bool:
-    """Сравнение двух нормализованных имён/ключей: падежи, основы слов, вхождение."""
+    """Сравнение двух нормализованных имён/ключей по целым словам (падежи/основы).
+
+    Подстрочное вхождение и совпадение одного слова с частью многословного названия
+    запрещены: «новая паониция» не совпадает с «паониция».
+    """
     if not a or not b:
         return False
     if a == b:
@@ -306,15 +337,9 @@ def _norm_names_match(a: str, b: str) -> bool:
     wb = _significant_words(b.split())
     if not wa or not wb:
         return False
-    if len(wa) == len(wb) and all(_name_stems_match(x, y) for x, y in zip(wa, wb)):
-        return True
-    if len(wa) == 1 and any(_name_stems_match(wa[0], y) for y in wb):
-        return True
-    if len(wb) == 1 and any(_name_stems_match(wb[0], x) for x in wa):
-        return True
-    if len(a) >= 5 and len(b) >= 5 and (a in b or b in a):
-        return True
-    return False
+    if len(wa) != len(wb):
+        return False
+    return all(_name_stems_match(x, y) for x, y in zip(wa, wb))
 
 
 def _alias_matches(alias: str, norm: str) -> bool:
@@ -331,9 +356,7 @@ def _alias_matches(alias: str, norm: str) -> bool:
         if len(alias_norm) >= 4 and norm.startswith(alias_norm) and 0 < len(norm) - len(alias_norm) <= 2:
             return True
         return False
-    if _norm_names_match(norm, alias_norm):
-        return True
-    return len(alias_norm) >= 5 and alias_norm in norm
+    return _norm_names_match(norm, alias_norm)
 
 
 def _key_matches_target(key: str, target_norm: str) -> bool:
@@ -403,22 +426,7 @@ def _find_country_by_name_or_alias(name: str) -> str | None:
         ):
             return cn
 
-    # 4. Частичное совпадение / по первому слову
-    if len(norm) >= 3:
-        norm_first = norm.split()[0]
-        for cn, keys in entries:
-            for key in keys:
-                if len(key) >= 3 and (key in norm or norm in key):
-                    return cn
-                key_first = key.split()[0]
-                if (
-                    len(norm_first) >= 4
-                    and norm_first not in _COUNTRY_PREFIX_WORDS
-                    and _name_stems_match(norm_first, key_first)
-                ):
-                    return cn
-
-    # 5. Явные алиасы (с той же нормализацией: регистр, диакритика, пунктуация)
+    # 4. Явные алиасы (с той же нормализацией: регистр, диакритика, пунктуация)
     for alias, targets in COUNTRY_ALIASES.items():
         if not _alias_matches(alias, norm):
             continue
@@ -438,58 +446,140 @@ def _find_country_by_name_or_alias(name: str) -> str | None:
     return None
 
 
-def _find_countries_in_text(text: str, countries: list[dict] | None = None) -> list[str]:
-    """Находит в тексте упоминания стран/алиасов (с учётом падежей и пунктуации);
-    возвращает названия из БД в порядке упоминания."""
+# Служебные слова, которые могут стоять прямо перед упоминанием страны
+# (предлоги/союзы/титулы). Если перед названием стоит другое слово с заглавной
+# буквы (например, «Новая» в «Новая Паониция»), это часть более длинного имени.
+_SAFE_PREV_WORDS = {
+    "в", "во", "на", "о", "об", "обо", "от", "ото", "до", "из", "изо", "к", "ко",
+    "по", "с", "со", "у", "за", "над", "под", "пред", "при", "про", "для", "без",
+    "через", "между", "перед", "около", "после", "вокруг", "против", "среди",
+    "возле", "ради", "сквозь", "вдоль", "благодаря", "несмотря",
+    "и", "а", "но", "или", "либо", "да", "же", "что", "чтобы", "как", "когда",
+    "если", "то", "так", "не", "ни", "это", "этот", "эта", "эти", "тот", "та", "те",
+    "его", "ее", "её", "их", "свой", "своя", "свое", "своё", "наш", "наша", "ваш",
+    "все", "всех", "весь", "вся", "всё", "также", "тоже", "уже", "ещё", "еще",
+    "был", "была", "были", "было", "будет", "стал", "стала", "стали", "стало",
+    "the", "a", "an", "of", "in", "on", "at", "to", "from", "by", "with", "for",
+    "and", "or", "but", "as", "is", "are", "was", "were", "that", "this", "these",
+    "those", "its", "their", "his", "her",
+    "президент", "президента", "премьер", "министр", "министра", "король",
+    "короля", "королева", "император", "императора", "канцлер", "канцлера",
+    "глава", "главы", "правительство", "правительства", "парламент", "парламента",
+    "сенат", "сената", "армия", "армии", "флот", "флота", "народ", "народа",
+    "население", "населения", "столица", "столицы", "город", "города",
+    "республика", "республики", "федерация", "федерации", "администрация",
+    "администрации", "жители", "жителей", "граждане", "граждан", "военные",
+    "войска", "войск", "полиция", "полиции", "представитель", "представители",
+}
+
+# Модификаторы, которые превращают название в другое («Новая Паониция»)
+_NAME_MODIFIER_WORDS = {
+    "новая", "новый", "новое", "новые", "нового", "новой", "старая", "старый",
+    "старое", "старые", "старой", "великая", "великий", "великое", "великие",
+    "великой", "северная", "северный", "северное", "северные", "южная", "южный",
+    "южное", "южные", "восточная", "восточный", "восточное", "восточные",
+    "западная", "западный", "западное", "западные", "малая", "малый", "малое",
+    "малые", "большая", "большой", "большое", "большие", "верхняя", "верхний",
+    "нижняя", "нижний", "объединённая", "объединенная", "объединённый",
+    "объединенный", "федеративная", "федеративный", "независимая", "независимый",
+    "свободная", "свободный", "демократическая", "демократический", "народная",
+    "народный", "республиканская", "республиканский", "нова", "ново",
+}
+
+
+def _token_meta(text: str) -> list[tuple[str, str, int, int]]:
+    """Токены текста: (нормализованное слово, исходное слово, start, end)."""
     import re
 
-    from .db import get_active_countries
+    meta: list[tuple[str, str, int, int]] = []
+    for m in re.finditer(r"[^\W_]+", text, flags=re.UNICODE):
+        raw = m.group(0)
+        for part in _normalize_country_name(raw).split():
+            if part:
+                meta.append((part, raw, m.start(), m.end()))
+    return meta
 
-    text_norm = _normalize_country_name(text)
-    if not text_norm:
+
+def _mention_allowed(text: str, meta: list[tuple[str, str, int, int]], idx: int) -> bool:
+    """Не является ли упоминание частью более длинного имени («Новая Паониция»)."""
+    import re
+
+    if idx <= 0:
+        return True
+    prev_norm, prev_raw, _prev_start, prev_end = meta[idx - 1]
+    cur_start = meta[idx][2]
+    gap = text[prev_end:cur_start] if 0 <= prev_end <= cur_start <= len(text) else ""
+    if re.search(r"[.!?;:\n\r]", gap):
+        return True
+    if prev_norm in _NAME_MODIFIER_WORDS:
+        return False
+    if prev_norm in _SAFE_PREV_WORDS:
+        return True
+    for ch in prev_raw:
+        if ch.isalpha():
+            if ch.isupper():
+                return False
+            break
+    return True
+
+
+def _find_variant_spans(
+    meta: list[tuple[str, str, int, int]],
+    text: str,
+    variant: list[str],
+) -> list[tuple[int, int]]:
+    """Все вхождения варианта названия (по целым словам) с учётом границ имени."""
+    if not variant:
         return []
+    size = len(variant)
+    if size > len(meta):
+        return []
+    spans: list[tuple[int, int]] = []
+    for i in range(0, len(meta) - size + 1):
+        ok = True
+        for j, vw in enumerate(variant):
+            if not _token_matches(meta[i + j][0], vw):
+                ok = False
+                break
+        if ok and _mention_allowed(text, meta, i):
+            spans.append((i, i + size))
+    return spans
+
+
+def _find_countries_in_text(text: str, countries: list[dict] | None = None) -> list[str]:
+    """Находит в тексте упоминания стран/алиасов (с учётом падежей и пунктуации);
+    возвращает названия из БД в порядке упоминания.
+
+    Совпадения только по целым словам; вложенные совпадения отбрасываются,
+    а слова-модификаторы перед названием («Новая Паониция») не дают ложного матча.
+    """
     if countries is None:
+        from .db import get_active_countries
+
         countries = get_active_countries()
 
-    tokens = [(m.group(0), m.start()) for m in re.finditer(r"\w+", text_norm, flags=re.UNICODE)]
-    if not tokens:
+    meta = _token_meta(str(text or ""))
+    if not meta:
         return []
 
-    found: list[tuple[int, str]] = []
-    seen: set[str] = set()
+    # (start_tok, end_tok, start_pos, country_name)
+    matches: list[tuple[int, int, int, str]] = []
 
-    def add(pos: int, country_name: str | None) -> None:
-        if country_name and country_name not in seen:
-            seen.add(country_name)
-            found.append((pos, country_name))
-
-    def find_variant(variant: list[str]) -> int | None:
-        if not variant:
-            return None
-        size = len(variant)
-        for i in range(0, len(tokens) - size + 1):
-            ok = True
-            for j, vw in enumerate(variant):
-                tw = tokens[i + j][0]
-                if not _token_matches(tw, vw):
-                    ok = False
-                    break
-            if ok:
-                return tokens[i][1]
-        return None
+    def add_spans(spans: list[tuple[int, int]], country_name: str | None) -> None:
+        if not country_name:
+            return
+        for start, end in spans:
+            matches.append((start, end, meta[start][2], country_name))
 
     # Страны из БД (полное название, части двойного названия, варианты без префиксов)
     for c in countries:
         cn = safe_get(c, "name")
-        if not cn:
-            continue
-        if not _normalize_country_name(cn):
+        if not cn or not _normalize_country_name(cn):
             continue
         for variant in _country_name_variants(cn):
-            pos = find_variant(variant)
-            if pos is not None:
-                add(pos, cn)
-                break
+            spans = _find_variant_spans(meta, text, variant)
+            if spans:
+                add_spans(spans, cn)
 
     # Алиасы (однословные и многословные) с резолвом в страну по ключам
     country_entries = [
@@ -497,18 +587,22 @@ def _find_countries_in_text(text: str, countries: list[dict] | None = None) -> l
         for c in countries
         if safe_get(c, "name")
     ]
+    alias_matches: list[tuple[int, int, str]] = []
     for alias, targets in COUNTRY_ALIASES.items():
         alias_tokens = _normalize_country_name(alias).split()
         if not alias_tokens:
             continue
-        match_pos = find_variant(alias_tokens)
-        if match_pos is None and len(alias_tokens) == 1 and len(alias_tokens[0]) >= 4:
+        spans = _find_variant_spans(meta, text, alias_tokens)
+        if not spans and len(alias_tokens) == 1 and len(alias_tokens[0]) >= 4:
             aw = alias_tokens[0]
-            for tw, pos in tokens:
-                if tw.startswith(aw) and 0 < len(tw) - len(aw) <= 2:
-                    match_pos = pos
-                    break
-        if match_pos is None:
+            for idx, (tw, _raw, _st, _en) in enumerate(meta):
+                if (
+                    tw.startswith(aw)
+                    and 0 < len(tw) - len(aw) <= 2
+                    and _mention_allowed(text, meta, idx)
+                ):
+                    spans.append((idx, idx + 1))
+        if not spans:
             continue
         resolved: str | None = None
         for target in targets:
@@ -522,10 +616,37 @@ def _find_countries_in_text(text: str, countries: list[dict] | None = None) -> l
         if not resolved:
             resolved = _find_country_by_name_or_alias(alias)
         if resolved:
-            add(match_pos, resolved)
+            for start, end in spans:
+                alias_matches.append((start, end, resolved))
 
-    found.sort(key=lambda item: item[0])
-    return [cn for _, cn in found]
+    for start, end, resolved in alias_matches:
+        matches.append((start, end, meta[start][2], resolved))
+
+    if not matches:
+        return []
+
+    # Отбрасываем короткие совпадения, вложенные в более длинные
+    def is_nested(match: tuple[int, int, int, str]) -> bool:
+        s, e = match[0], match[1]
+        size = e - s
+        for other in matches:
+            if other is match:
+                continue
+            os_, oe = other[0], other[1]
+            if (oe - os_) > size and os_ <= s and e <= oe:
+                return True
+        return False
+
+    filtered = [m for m in matches if not is_nested(m)]
+    filtered.sort(key=lambda m: (m[2], m[0], -(m[1] - m[0])))
+
+    result: list[str] = []
+    seen: set[str] = set()
+    for _s, _e, _pos, cn in filtered:
+        if cn not in seen:
+            seen.add(cn)
+            result.append(cn)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -702,51 +823,28 @@ def _country_news_subject_match(text: str, country_name: str) -> bool:
         found = []
     mentioned = any(_same_country_name(f, country_name) for f in found) or _find_country_by_name_or_alias(country_name) in found
     # Проверяем варианты имени/алиаса прямо в тексте (включая страны вне БД)
-    tokens_text = norm_content.split()
     variants = _country_name_variants(country_name)
     for alias_variant in _country_alias_targets(country_name):
         if alias_variant not in variants:
             variants.append(alias_variant)
     positions: list[int] = []
+    meta_content = _token_meta(content)
     for variant in variants:
-        size = len(variant)
-        if not size:
-            continue
-        for i in range(0, len(tokens_text) - size + 1):
-            if all(
-                _token_matches(tokens_text[i + j], variant[j])
-                for j in range(size)
-            ):
-                positions.append(i)
-                break
+        for start_idx, _end_idx in _find_variant_spans(meta_content, content, variant):
+            positions.append(start_idx)
     if not mentioned and not positions:
         return False
 
     # Если в новости несколько стран, целевая должна быть упомянута первой
     # (главный субъект), иначе это чужая новость со вскользь упомянутой страной.
     if found:
-        norm_low = norm_content
-        earliest_name: str | None = None
-        earliest_pos: int | None = None
-        for f_name in found:
-            for part in _country_name_parts(f_name):
-                sig = [
-                    w for w in _normalize_country_name(part).split()
-                    if w not in _COUNTRY_PREFIX_WORDS and len(w) >= 3
-                ]
-                if not sig:
-                    continue
-                pos = norm_low.find(sig[0])
-                if pos >= 0 and (earliest_pos is None or pos < earliest_pos):
-                    earliest_pos = pos
-                    earliest_name = f_name
-                break
-        if earliest_name and not _same_country_name(earliest_name, country_name):
+        earliest_name = found[0]
+        if not _same_country_name(earliest_name, country_name):
             try:
                 resolved = _find_country_by_name_or_alias(country_name)
             except Exception:  # noqa: BLE001
                 resolved = None
-            if resolved != earliest_name:
+            if not _same_country_name(str(resolved or ""), earliest_name):
                 return False
 
     # Явное действие рядом с упоминанием (до/после в пределах ~12 слов)
@@ -762,21 +860,17 @@ def _country_news_subject_match(text: str, country_name: str) -> bool:
     if not plain_tokens:
         return mentioned
     head_part = " ".join(plain_tokens[:18])
-    # Заголовок/первое предложение (до ~160 символов) с упоминанием страны/алиаса
-    first_chunk = _normalize_country_name(re.split(r"[.!?\n]+", content.strip())[0][:200])
-    first_chunk_tokens = set(first_chunk.split())
+    # Заголовок/первое предложение (до ~200 символов) с упоминанием страны/алиаса
+    first_sentence = re.split(r"[.!?\n]+", content.strip())[0][:220]
+    meta_first = _token_meta(first_sentence)
 
     def _variant_in_chunk(variant: list[str]) -> bool:
         if not variant:
             return False
         if len(variant) == 1 and len(variant[0]) <= 3:
-            return variant[0] in first_chunk_tokens
-        significant = [w for w in variant if w not in _COUNTRY_PREFIX_WORDS]
-        if not significant:
-            return " ".join(variant) in first_chunk
-        if significant[0] in first_chunk:
-            return True
-        return len(significant) > 1 and " ".join(significant) in first_chunk
+            return any(tok[0] == variant[0] for tok in meta_first)
+        significant = [w for w in variant if w not in _COUNTRY_PREFIX_WORDS] or variant
+        return bool(_find_variant_spans(meta_first, first_sentence, significant))
 
     if any(_variant_in_chunk(v) for v in variants):
         return True
@@ -935,6 +1029,18 @@ async def handle_news_topic(message: Message) -> None:
     if not text.strip():
         return
 
+    sender_fields = telegram_sender_fields(message)
+    if not is_trusted_news_source(**sender_fields):
+        log.warning(
+            "Новость из темы отклонена: недоверенный источник "
+            "(message_id=%s, sender_id=%s, sender_chat_id=%s, username=%s)",
+            message.message_id,
+            sender_fields.get("sender_id"),
+            sender_fields.get("sender_chat_id"),
+            sender_fields.get("sender_chat_username"),
+        )
+        return
+
     # Пытаемся определить страну по названию/алиасу в тексте
     found_countries = _find_countries_in_text(text)
     country_name: str | None = found_countries[0] if found_countries else None
@@ -945,6 +1051,7 @@ async def handle_news_topic(message: Message) -> None:
         message_id=message.message_id,
         chat_id=message.chat.id,
         thread_id=message.message_thread_id,
+        **sender_fields,
     )
     log.info("Новость сохранена в pending_news id=%s country=%s", news_id, country_name)
 
@@ -4122,6 +4229,35 @@ async def process_pending_news(
         news_id = news["id"]
         text = str(news.get("content") or "")
         message_id = news.get("message_id")
+        sender_id = safe_get(news, "sender_id")
+        sender_chat_id = safe_get(news, "sender_chat_id")
+        sender_chat_username = safe_get(news, "sender_chat_username")
+        if not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username):
+            log.warning(
+                "Новость id=%s пропущена: недоверенный источник "
+                "(sender_id=%s, sender_chat_id=%s, username=%s)",
+                news_id,
+                sender_id,
+                sender_chat_id,
+                sender_chat_username,
+            )
+            mark_news_processed(news_id)
+            if message_id is not None:
+                save_change_log(
+                    country_name=None,
+                    content=(
+                        f"[untrusted_source] message_id={int(message_id)} "
+                        f"thread_id={int(news.get('thread_id') or 0)} "
+                        f"sender_id={sender_id} sender_chat_id={sender_chat_id} "
+                        f"sender_chat_username={sender_chat_username}"
+                    ),
+                    event_type="news_skipped",
+                    field="news",
+                    reason="untrusted_source",
+                    message_id=message_id,
+                )
+            processed += 1
+            continue
         msg_key = (news.get("chat_id"), news.get("thread_id"), message_id)
         if message_id is not None:
             if msg_key in seen_message_keys:

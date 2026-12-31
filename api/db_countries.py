@@ -241,28 +241,85 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
         cap_value = calculate_capacity_from_settlements(settlements_value)
 
         now = _now_iso()
-        from core.economy import start_industry_json
+        from core.economy import (
+            START_NUM_FACTORIES,
+            START_NUM_MIL_FACTORIES,
+            start_industry_json,
+        )
 
-        num_factories = int(data.get("num_factories", 2) or 2)
-        num_military_factories = int(data.get("num_military_factories", 1) or 1)
+        # На старте у каждой страны 2 фабрики + 1 военный завод
+        try:
+            num_factories = max(START_NUM_FACTORIES, int(data.get("num_factories") or START_NUM_FACTORIES))
+        except (TypeError, ValueError):
+            num_factories = START_NUM_FACTORIES
+        try:
+            num_military_factories = max(
+                START_NUM_MIL_FACTORIES, int(data.get("num_military_factories") or START_NUM_MIL_FACTORIES)
+            )
+        except (TypeError, ValueError):
+            num_military_factories = START_NUM_MIL_FACTORIES
         if data.get("expenses_daily") is None:
-            expenses_value = num_military_factories * 100
+            try:
+                from core.economy import calculate_daily_expense
+                expenses_value = calculate_daily_expense(
+                    army_value,
+                    int(data.get("army_light_vehicles", 0) or 0),
+                    int(data.get("army_heavy_wheeled", 0) or 0),
+                    0, 0, 0, 0, 0,
+                )
+            except Exception:  # noqa: BLE001
+                expenses_value = 0
         else:
             try:
                 expenses_value = int(data.get("expenses_daily"))
             except (TypeError, ValueError):
-                expenses_value = num_military_factories * 100
-        industry_value = str(data.get("industry_json") or start_industry_json())
+                expenses_value = 0
+        raw_industry = str(data.get("industry_json") or "").strip()
+        industry_value = (
+            raw_industry
+            if raw_industry and raw_industry not in ("[]", "{}", "null", "None")
+            else start_industry_json()
+        )
+        # Стартовый доход считаем формулой (база 1000 = две стартовые фабрики)
+        income_value = data.get("income_daily", 0)
+        if not income_value:
+            try:
+                from core.economy import (
+                    calculate_factory_income,
+                    calculate_daily_income,
+                    calculate_income_bonus,
+                    calculate_stability_income_bonus,
+                    resolve_tax_rate,
+                )
+                stability_val = float(data.get("stability", 70) or 70)
+                bonus = calculate_income_bonus(int(data.get("num_schools", 0) or 0), stability_val)
+                factory_income = calculate_factory_income(num_factories, bonus)
+                income_value = calculate_daily_income(
+                    pop_value,
+                    resolve_tax_rate(data),
+                    factory_income,
+                    0,
+                    0,
+                    stability_bonus=calculate_stability_income_bonus(stability_val),
+                )
+            except Exception:  # noqa: BLE001
+                income_value = 0
+        try:
+            from bot.news_sources import normalize_channel_ref
+
+            channel_ref = normalize_channel_ref(data.get("channel_link"))
+        except Exception:  # noqa: BLE001
+            channel_ref = str(data.get("channel_link") or "").strip()
         conn.execute(
             """INSERT INTO countries (
                 name, status, population, population_capacity, settlements_json, budget,
                 income_daily, expenses_daily, army_infantry, army_light_vehicles,
                 army_heavy_wheeled, army_artillery, army_drones, army_navy,
                 stability, happiness, war_support, tax_level, ruler, party,
-                ideology, color, ruler_user_id, flag_file_id,
+                ideology, color, ruler_user_id, flag_file_id, channel_link,
                 num_factories, num_military_factories, industry_json,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 data["name"],
                 data.get("status", "active"),
@@ -270,7 +327,7 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 cap_value,
                 settlements_value,
                 data.get("budget", 100000),
-                data.get("income_daily", 0),
+                income_value,
                 expenses_value,
                 army_value,
                 data.get("army_light_vehicles", 0),
@@ -288,6 +345,7 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
                 data.get("color", ""),
                 data.get("ruler_user_id"),
                 data.get("flag_file_id", ""),
+                channel_ref,
                 num_factories,
                 num_military_factories,
                 industry_value,

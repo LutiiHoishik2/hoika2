@@ -14,6 +14,7 @@ from core.economy import (
     calculate_income_bonus,
     calculate_stability_income_bonus,
     calculate_factory_income,
+    calculate_base_factory_income,
     calculate_port_income,
     calculate_daily_income,
     calculate_daily_expense,
@@ -142,12 +143,14 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
     bonus = calculate_income_bonus(num_schools, stability)
     stability_bonus = calculate_stability_income_bonus(stability)
     factory_raw = calculate_factory_income(num_factories, bonus)
+    base_raw = math.floor(calculate_base_factory_income(num_factories) * (1 + bonus))
     stability_penalty = 25 <= stability <= 49
     factory_income = math.floor(factory_raw * 0.5) if stability_penalty else factory_raw
+    base_income = math.floor(base_raw * 0.5) if stability_penalty else base_raw
+    extra_factory_income = max(0, factory_income - base_income)
     port_income = calculate_port_income(num_ports, bonus)
     taxes = math.floor(population * (3 + tax_rate))
     trade_income = num_trade_deals * 250
-    base_income = 1000
     income_daily = calculate_daily_income(
         population,
         tax_rate,
@@ -177,7 +180,7 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
         "light_tech": light_tech * 20,
         "heavy_tech": heavy_tech * 50,
         "rockets": r_sm *15 + r_md * 30 + r_hi * 50 + r_vh * 75,
-        "military_factories": num_military_factories * 100,
+        "military_factories": 0,
     }
     expenses_daily = calculate_daily_expense(
         soldiers, light_tech, heavy_tech, r_sm, r_md, r_hi, r_vh, num_military_factories
@@ -185,7 +188,7 @@ def _budget_breakdown(country: dict[str, Any]) -> dict[str, Any]:
     income_breakdown = {
         "base": base_income,
         "taxes": taxes,
-        "factories": factory_income,
+        "factories": extra_factory_income,
         "ports": port_income,
         "trade": trade_income,
     }
@@ -255,22 +258,31 @@ def _army_breakdown(country: dict[str, Any], war_support: float, support_gov: fl
     happiness = _float(country.get("happiness"), support_gov)
     budget = _float(country.get("budget"), 0.0)
     neg_days = _int(country.get("negative_budget_days"))
-    volunteer_rate = volunteer_growth(
-        stability, happiness, war_support, support_gov, budget, neg_days
-    )
+    status = str(country.get("status") or "active").strip().lower()
     army_cap = int(population * 0.40) if population > 0 else 0
-    over_cap = population > 0 and army > army_cap
-    if over_cap and volunteer_rate >= 0:
-        volunteer_rate = -1.0
-    volunteers_per_day = round(max(0.0, volunteer_rate), 2)
-
-    if volunteer_rate < 0:
-        volunteer_note = f"Дезертирство: {abs(volunteer_rate):.0f}%/сутки."
-    else:
+    if status != "active":
+        volunteer_rate = 0.0
+        volunteers_per_day = 0.0
         volunteer_note = (
-            f"Добровольцы: {volunteer_rate:.2f}/сутки (накопитель {volunteer_rate:.2f}/12 за тик); "
-            f"лимит доли армии 40% населения (сейчас {army}/{population or 0}, максимум {army_cap})."
+            f"Рост армии заморожен: статус «{status}» (добровольцы и дезертирство "
+            "идут только у active)."
         )
+    else:
+        volunteer_rate = volunteer_growth(
+            stability, happiness, war_support, support_gov, budget, neg_days
+        )
+        over_cap = population > 0 and army > army_cap
+        if over_cap and volunteer_rate >= 0:
+            volunteer_rate = -1.0
+        volunteers_per_day = round(max(0.0, volunteer_rate), 2)
+
+        if volunteer_rate < 0:
+            volunteer_note = f"Дезертирство: {abs(volunteer_rate):.0f}%/сутки."
+        else:
+            volunteer_note = (
+                f"Добровольцы: {volunteer_rate:.2f}/сутки (накопитель {volunteer_rate:.2f}/12 за тик); "
+                f"лимит доли армии 40% населения (сейчас {army}/{population or 0}, максимум {army_cap})."
+            )
     note = (
         f"Лимит мобилизации: {limit_percent:.0f}% (ПВ {war_support:.0f}%, ПП {support_gov:.0f}%; "
         f"пороги 80/60/40/20%). {volunteer_note} "

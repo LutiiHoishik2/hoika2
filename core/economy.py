@@ -13,6 +13,9 @@ from .military import clamp_army, mark_army_reduction
 
 
 FACTORY_INCOME_TABLE: list[int] = [500, 450, 400, 350, 300, 250, 200, 150, 100, 50]
+# Базовый доход 1000 ВР — это две стартовые фабрики (2-я и последующие
+# дополнительные фабрики дают убывающий доход из хвоста таблицы).
+EXTRA_FACTORY_INCOME_TABLE: list[int] = [400, 350, 300, 250, 200, 150, 100, 50]
 
 TICKS_PER_DAY = 12
 
@@ -31,6 +34,29 @@ START_INDUSTRY_JSON = '{"factory": 2, "military_factory": 1}'
 def start_industry_json() -> str:
     """Стартовый набор индустрии новой страны: 2 фабрики + 1 военный завод."""
     return START_INDUSTRY_JSON
+
+
+START_INDUSTRY_BACKFILL_SQL = """
+UPDATE countries
+SET num_factories = ?, num_military_factories = ?, industry_json = ?
+WHERE COALESCE(num_factories, 0) <= 0
+  AND COALESCE(num_military_factories, 0) <= 0
+  AND (industry_json IS NULL OR TRIM(industry_json) IN ('', '[]', '{}', 'null'))
+"""
+
+
+def start_industry_backfill_params() -> tuple[int, int, str]:
+    """Параметры для backfill стартовой индустрии (2 фабрики + 1 военный завод)."""
+    return START_NUM_FACTORIES, START_NUM_MIL_FACTORIES, start_industry_json()
+
+
+def backfill_start_industry_sync(conn: Any) -> int:
+    """Проставить стартовую индустрию существующим странам без неё (sync sqlite3)."""
+    try:
+        cur = conn.execute(START_INDUSTRY_BACKFILL_SQL, start_industry_backfill_params())
+        return int(cur.rowcount or 0)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def resolve_tax_rate(data: dict[str, Any]) -> float:
@@ -84,18 +110,35 @@ def calculate_stability_income_bonus(stability: float) -> float:
     return 0.10 if _stability_float(stability) >= 80 else 0.0
 
 
+def calculate_base_factory_income(num_factories: int) -> int:
+    """Базовый доход от стартовых фабрик: 2 фабрики = 1000 ВР, 1 = 500, 0 = 0."""
+    n = max(0, int(num_factories or 0))
+    if n >= START_NUM_FACTORIES:
+        return 1000
+    if n == 1:
+        return 500
+    return 0
+
+
+def calculate_extra_factory_income(num_factories: int) -> int:
+    """Доход дополнительных фабрик сверх двух стартовых (3-я = 400, ...)."""
+    n = max(0, int(num_factories or 0))
+    extra_count = max(0, n - START_NUM_FACTORIES)
+    extra_sum = 0
+    for i in range(extra_count):
+        if i < len(EXTRA_FACTORY_INCOME_TABLE):
+            extra_sum += EXTRA_FACTORY_INCOME_TABLE[i]
+    return extra_sum
+
+
 def calculate_factory_income(num_factories: int, bonus: float) -> int:
     """
-    F_sum: 1st=500, 2nd=450, 3rd=400, 4th=350, 5th=300,
-           6th=250, 7th=200, 8th=150, 9th=100, 10th=50, 11+=0.
-    F_sum = F_sum * (1 + B)
+    Доход фабрик = (база 2 стартовых фабрик = 1000 + доп. фабрики 400/350/...)
+                   * (1 + B).
+    Итого 0 фабрик = 0, 1 = 500, 2 = 1000, 3 = 1400, 4 = 1750 и т.д.
     """
-    f_sum = 0
-    for i in range(num_factories):
-        if i < len(FACTORY_INCOME_TABLE):
-            f_sum += FACTORY_INCOME_TABLE[i]
-        # 11th and beyond contribute 0
-    return math.floor(f_sum * (1 + bonus))
+    raw = calculate_base_factory_income(num_factories) + calculate_extra_factory_income(num_factories)
+    return math.floor(raw * (1 + bonus))
 
 
 def calculate_port_income(num_ports: int, bonus: float) -> int:
@@ -114,11 +157,14 @@ def calculate_daily_income(
     stability_bonus: float = 0.0,
 ) -> int:
     """
-    Income = (1000 + population * (3 + tax_rate) + F_sum + P + num_trade_deals * 250)
+    Income = (population * (3 + tax_rate) + F_sum + P + num_trade_deals * 250)
              * (1 + stability_bonus)
+
+    F_sum уже включает базовые 1000 ВР за две стартовые фабрики
+    (см. calculate_factory_income) — отдельно 1000 не прибавляется.
     """
     total = (
-        1000 + population * (3 + tax_rate) + factory_income + port_income
+        population * (3 + tax_rate) + factory_income + port_income
         + num_trade_deals * 250
     )
     return math.floor(total * (1 + stability_bonus))
@@ -137,7 +183,9 @@ def calculate_daily_expense(
     """
     Expense = soldiers*5 + light_tech*20 + heavy_tech*50
               + r_sm*15 + r_md*30 + r_hi*50 + r_vh*75
-              + num_military_factories*100 (содержание военных заводов)
+
+    Содержания военных заводов нет (rules.txt, [6] ЭКОНОМИКА).
+    Параметр num_military_factories оставлен для обратной совместимости.
     """
     return math.floor(
         soldiers * 5
@@ -147,7 +195,6 @@ def calculate_daily_expense(
         + r_md * 30
         + r_hi * 50
         + r_vh * 75
-        + int(num_military_factories or 0) * 100
     )
 
 

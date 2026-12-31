@@ -54,13 +54,14 @@ class CountryDB:
                     color TEXT DEFAULT '',
                     owner_telegram_id INTEGER,
                     flag_file_id TEXT DEFAULT '',
+                    channel_link TEXT DEFAULT '',
                     status TEXT DEFAULT 'active',
                     income_accumulator REAL DEFAULT 0,
                     expense_accumulator REAL DEFAULT 0,
                     pop_accumulator REAL DEFAULT 0,
                     tech_stock INTEGER DEFAULT 0,
-                    num_factories INTEGER DEFAULT 0,
-                    num_military_factories INTEGER DEFAULT 0,
+                    num_factories INTEGER DEFAULT 2,
+                    num_military_factories INTEGER DEFAULT 1,
                     num_ports INTEGER DEFAULT 0,
                     num_schools INTEGER DEFAULT 0,
                     num_trade_deals INTEGER DEFAULT 0,
@@ -77,7 +78,7 @@ class CountryDB:
                     np_slots_used INTEGER DEFAULT 0,
                     res_slots_used INTEGER DEFAULT 0,
                     settlements_json TEXT DEFAULT '[]',
-                    industry_json TEXT DEFAULT '[]',
+                    industry_json TEXT DEFAULT '{"factory": 2, "military_factory": 1}',
                     research_json TEXT DEFAULT '[]',
                     resources_json TEXT DEFAULT '[]',
                     army_accumulator REAL DEFAULT 0,
@@ -131,6 +132,9 @@ class CountryDB:
                     message_id INTEGER,
                     chat_id INTEGER,
                     thread_id INTEGER,
+                    sender_id INTEGER,
+                    sender_chat_id INTEGER,
+                    sender_chat_username TEXT,
                     created_at TEXT NOT NULL,
                     processed INTEGER DEFAULT 0
                 );
@@ -169,6 +173,8 @@ class CountryDB:
                     message_id INTEGER NOT NULL,
                     content TEXT NOT NULL,
                     sender_id INTEGER,
+                    sender_chat_id INTEGER,
+                    sender_chat_username TEXT,
                     created_at TEXT NOT NULL,
                     processed INTEGER DEFAULT 0,
                     UNIQUE(topic_id, message_id)
@@ -230,8 +236,8 @@ class CountryDB:
                 "ALTER TABLE countries ADD COLUMN updated_at TEXT",
                 # Экономика/население/технологии: старые БД могли не иметь этих колонок
                 "ALTER TABLE countries ADD COLUMN tech_stock INTEGER DEFAULT 0",
-                "ALTER TABLE countries ADD COLUMN num_factories INTEGER DEFAULT 0",
-                "ALTER TABLE countries ADD COLUMN num_military_factories INTEGER DEFAULT 0",
+                "ALTER TABLE countries ADD COLUMN num_factories INTEGER DEFAULT 2",
+                "ALTER TABLE countries ADD COLUMN num_military_factories INTEGER DEFAULT 1",
                 "ALTER TABLE countries ADD COLUMN num_ports INTEGER DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN num_schools INTEGER DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN num_trade_deals INTEGER DEFAULT 0",
@@ -248,7 +254,7 @@ class CountryDB:
                 "ALTER TABLE countries ADD COLUMN np_slots_used INTEGER DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN res_slots_used INTEGER DEFAULT 0",
                 "ALTER TABLE countries ADD COLUMN settlements_json TEXT DEFAULT '[]'",
-                "ALTER TABLE countries ADD COLUMN industry_json TEXT DEFAULT '[]'",
+                "ALTER TABLE countries ADD COLUMN industry_json TEXT DEFAULT '{\"factory\": 2, \"military_factory\": 1}'",
                 "ALTER TABLE countries ADD COLUMN research_json TEXT DEFAULT '[]'",
                 "ALTER TABLE countries ADD COLUMN resources_json TEXT DEFAULT '[]'",
                 "ALTER TABLE countries ADD COLUMN support_gov REAL DEFAULT 50",
@@ -257,6 +263,12 @@ class CountryDB:
                 "ALTER TABLE countries ADD COLUMN last_summary_text TEXT DEFAULT ''",
                 "ALTER TABLE countries ADD COLUMN manual_override_json TEXT DEFAULT '{}'",
                 "ALTER TABLE countries ADD COLUMN manual_override_until TEXT DEFAULT ''",
+                "ALTER TABLE countries ADD COLUMN channel_link TEXT DEFAULT ''",
+                "ALTER TABLE pending_news ADD COLUMN sender_id INTEGER",
+                "ALTER TABLE pending_news ADD COLUMN sender_chat_id INTEGER",
+                "ALTER TABLE pending_news ADD COLUMN sender_chat_username TEXT",
+                "ALTER TABLE topic_queue ADD COLUMN sender_chat_id INTEGER",
+                "ALTER TABLE topic_queue ADD COLUMN sender_chat_username TEXT",
                 "ALTER TABLE factions ADD COLUMN card_message_id INTEGER",
                 "ALTER TABLE factions ADD COLUMN commander TEXT DEFAULT ''",
                 "ALTER TABLE factions ADD COLUMN base TEXT DEFAULT ''",
@@ -300,6 +312,14 @@ class CountryDB:
                 """
             )
             await conn.commit()
+
+            # Backfill стартовой индустрии: у каждой страны 2 фабрики + 1 военный завод
+            try:
+                from .economy import START_INDUSTRY_BACKFILL_SQL, start_industry_backfill_params
+                await conn.execute(START_INDUSTRY_BACKFILL_SQL, start_industry_backfill_params())
+                await conn.commit()
+            except Exception:
+                pass
 
             # Армия не может быть >= населения: режем только реальное превышение,
             # мобилизационный лимит существующую армию не урезает
@@ -488,13 +508,27 @@ class CountryDB:
         message_id: int | None = None,
         chat_id: int | None = None,
         thread_id: int | None = None,
+        sender_id: int | None = None,
+        sender_chat_id: int | None = None,
+        sender_chat_username: str | None = None,
     ) -> int:
         async with self._connect() as conn:
             cur = await conn.execute(
                 """INSERT INTO pending_news
-                   (country_name, content, message_id, chat_id, thread_id, created_at, processed)
-                   VALUES (?, ?, ?, ?, ?, ?, 0)""",
-                (country_name, content, message_id, chat_id, thread_id, self._now_iso()),
+                   (country_name, content, message_id, chat_id, thread_id,
+                    sender_id, sender_chat_id, sender_chat_username, created_at, processed)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                (
+                    country_name,
+                    content,
+                    message_id,
+                    chat_id,
+                    thread_id,
+                    sender_id,
+                    sender_chat_id,
+                    sender_chat_username,
+                    self._now_iso(),
+                ),
             )
             await conn.commit()
             return cur.lastrowid
