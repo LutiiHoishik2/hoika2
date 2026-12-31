@@ -79,15 +79,60 @@ START_KEYBOARD = ReplyKeyboardMarkup(
 )
 
 
+def _start_webapp_keyboard() -> InlineKeyboardMarkup | None:
+    """Инлайн-кнопки WebApp: сайт, заявки, стройка, набор группировки (блоки 3/9/10)."""
+    if not WEBAPP_URL:
+        return None
+    base = WEBAPP_URL.rstrip("/")
+
+    def _btn(text: str, hash_path: str) -> InlineKeyboardButton:
+        url = f"{base}/{hash_path}" if hash_path else base
+        try:
+            return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+        except Exception:  # noqa: BLE001
+            return InlineKeyboardButton(text=text, url=url)
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("🌐 Открыть сайт", "")],
+            [
+                _btn("🔫 Заявка на технику/оружие", "#weapon-request"),
+                _btn("🏗 Построить / купить", "#buildings"),
+            ],
+            [_btn("📣 Набор в группировку", "#faction-recruit")],
+        ]
+    )
+
+
 @router.message(Command("start"))
 async def cmd_start(message: Message) -> None:
     await message.answer(
         "🤖 <b>Warlord RP Bot</b>\n\n"
         "Я — ассистент по WARLORD RP.\n"
-        "Используйте кнопки ниже или команды /help, /admin.",
+        "Используйте кнопки ниже или команды /help, /admin.\n\n"
+        "🌐 Через сайт можно подать заявку на технику/оружие, построить объект "
+        "в населённом пункте и пополнить группировку.",
         reply_markup=START_KEYBOARD,
         parse_mode=ParseMode.HTML,
     )
+    kb = _start_webapp_keyboard()
+    if kb is not None:
+        try:
+            await message.answer(
+                "📱 <b>Быстрые действия (WebApp):</b>",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:  # noqa: BLE001 — если WebApp недоступен, не падаем
+            try:
+                await message.answer(
+                    f"🌐 Сайт: {WEBAPP_URL}\n"
+                    f"🔫 Заявки: {WEBAPP_URL}/#weapon-request\n"
+                    f"🏗 Стройка: {WEBAPP_URL}/#buildings",
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:  # noqa: BLE001
+                pass
 
 
 @router.message(Command("help"))

@@ -2054,7 +2054,19 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
             # ищем число
             num_m = re.search(r"(\d+)\s*бойц", text_lower) or re.search(r"(\d+)\s*человек", text_lower) or re.search(r"\+(\d+)", text_lower)
             count = int(num_m.group(1)) if num_m else 1
-            return {"event_type": "faction_recruit", "faction_name": faction_name, "count": count}
+            try:
+                from core.faction_recruit import detect_recruit_type
+
+                recruit_type = detect_recruit_type(text_lower)
+            except Exception:  # noqa: BLE001
+                recruit_type = "volunteers"
+            return {
+                "event_type": "faction_recruit",
+                "faction_name": faction_name,
+                "count": count,
+                "recruit_type": recruit_type,
+                "summary": stripped[:300],
+            }
 
     # --- Определяем упомянутые страны (алиасы, падежи, пунктуация) ---
     found_countries = _find_countries_in_text(text, countries)
@@ -2135,10 +2147,17 @@ def extract_event_fallback(text: str, countries: list[dict] | None = None) -> di
                 or re.search(r"(\d+)", text_lower)
             )
             count = int(num_m.group(1)) if num_m else 0
+            try:
+                from core.faction_recruit import detect_recruit_type
+
+                recruit_type = detect_recruit_type(text_lower)
+            except Exception:  # noqa: BLE001
+                recruit_type = "volunteers"
             return {
                 "event_type": "faction_recruit",
                 "faction_name": detected_faction,
                 "count": count,
+                "recruit_type": recruit_type,
                 "summary": stripped[:300],
             }
         if re.search(
@@ -2717,7 +2736,50 @@ async def _apply_faction_event(event: dict[str, Any]) -> tuple[bool, str | None]
     changed = False
     conn = _connect()
     try:
-        if event_type in ("faction_recruit", "faction_production"):
+        if event_type == "faction_recruit":
+            # Блок 3: набор без населения, жёсткие +1 (листовки/агитация) и
+            # +2 (призыв/добровольцы), кулдаун 24ч на тип и лимит +3/сутки.
+            # Число из LLM/текста не используется для расчёта — формула в Python.
+            try:
+                from core.faction_recruit import detect_recruit_type, recruit_faction
+
+                recruit_text = " ".join([
+                    str(event.get("recruit_type") or ""),
+                    str(event.get("summary") or ""),
+                    str(event.get("description") or ""),
+                    summary,
+                ])
+                rtype = detect_recruit_type(recruit_text, event)
+                result = recruit_faction(
+                    int(fid),
+                    resolved_name,
+                    rtype,
+                    source="news_event",
+                )
+                if result.get("ok"):
+                    changed = True
+                    log.info(
+                        "Группировка %s: набор %s +%s → %s",
+                        resolved_name, rtype, result.get("delta"), result.get("new_strength"),
+                    )
+                else:
+                    # Понятная причина отказа (кулдаун/дневной лимит) — в changes_log
+                    save_change_log(
+                        country_name=None,
+                        content=(
+                            f"[faction_recruit] {resolved_name}: набор отклонён "
+                            f"({result.get('type_label')}): {result.get('message')} "
+                            f"(reason=faction_recruit_{result.get('reason')})"
+                        ),
+                        event_type="faction_recruit",
+                        field="strength",
+                        old_value=int(row.get("strength") or 0),
+                        new_value=int(row.get("strength") or 0),
+                        reason=f"faction_recruit_{result.get('reason')}",
+                    )
+            except Exception as e:  # noqa: BLE001
+                log.warning("faction_recruit %s: ошибка применения: %s", resolved_name, e)
+        elif event_type == "faction_production":
             try:
                 count = int(float(event.get("count") or event.get("strength_delta") or 0))
             except (TypeError, ValueError):
@@ -2760,7 +2822,7 @@ async def _apply_faction_event(event: dict[str, Any]) -> tuple[bool, str | None]
                     )
                     log.info("Группировка %s: strength → %s (%s)", resolved_name, new_strength, event_type)
                     changed = True
-            if event_type == "faction_production" and not changed:
+            if not changed:
                 save_change_log(
                     country_name=None,
                     content=f"[faction_production] {resolved_name}: {summary or 'производство без числа'}",

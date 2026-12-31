@@ -144,6 +144,21 @@ def init_auth_tables() -> None:
         top_cols = {r[1] for r in conn.execute("PRAGMA table_info(top_tables)").fetchall()}
         if top_cols and "entity_type" not in top_cols:
             conn.execute("ALTER TABLE top_tables ADD COLUMN entity_type TEXT DEFAULT 'country'")
+        try:
+            from core.roles import ROLE_SUPREME
+
+            conn.execute(
+                "UPDATE users SET role = ? WHERE role = 'admin'",
+                (ROLE_SUPREME,),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from core.extra_tables import ensure_extra_tables
+
+            ensure_extra_tables(conn)
+        except Exception:  # noqa: BLE001
+            pass
         conn.commit()
     finally:
         conn.close()
@@ -343,18 +358,20 @@ def admin_login(password: str) -> dict[str, Any]:
             (ADMIN_ID,)
         )
         admin = cur.fetchone()
+        from core.roles import ROLE_SUPREME
+
         if not admin:
             cur.execute(
                 """INSERT INTO users (telegram_id, telegram_username, password_hash, role, country_name, is_confirmed, created_at)
-                   VALUES (?, 'admin', ?, 'admin', '', 1, ?)""",
-                (ADMIN_ID, _hash_password(WARLORD_ADMIN_PASSWORD), _now_iso())
+                   VALUES (?, 'admin', ?, ?, '', 1, ?)""",
+                (ADMIN_ID, _hash_password(WARLORD_ADMIN_PASSWORD), ROLE_SUPREME, _now_iso())
             )
             admin_id = cur.lastrowid
         else:
-            # Обновляем роль на admin, если пользователь уже существует
+            # Админ по паролю из .env — верховный администратор
             cur.execute(
-                "UPDATE users SET role = 'admin', is_confirmed = 1 WHERE id = ?",
-                (admin["id"],)
+                "UPDATE users SET role = ?, is_confirmed = 1 WHERE id = ?",
+                (ROLE_SUPREME, admin["id"])
             )
             admin_id = admin["id"]
         conn.commit()
@@ -376,8 +393,10 @@ def admin_login(password: str) -> dict[str, Any]:
     finally:
         conn.close()
 
+    from core.roles import ROLE_SUPREME
+
     return {
-        "role": "admin",
+        "role": ROLE_SUPREME,
         "telegram_id": ADMIN_ID,
         "token": token,
         "expires_at": expires_at,
@@ -427,6 +446,12 @@ def verify_session(token: str) -> Optional[dict[str, Any]]:
         conn.commit()
 
         user = dict(row)
+        try:
+            from core.roles import normalize_role
+
+            user["role"] = normalize_role(user.get("role"))
+        except Exception:  # noqa: BLE001
+            pass
         user["session_expires_at"] = new_expires_at
         return user
     finally:
@@ -448,18 +473,107 @@ def logout_user(token: str) -> None:
 # =====================================================================
 
 def is_admin(user: dict) -> bool:
-    return user.get("role") == "admin"
+    try:
+        from core.roles import is_admin_user
+
+        return is_admin_user(user)
+    except Exception:  # noqa: BLE001
+        return user.get("role") in ("admin", "supreme_admin", "war_curator", "moderator")
 
 
-def make_admin(telegram_id: int) -> bool:
+def make_admin(telegram_id: int, role: str = "supreme_admin") -> bool:
+    """Назначить роль администратора. Допустимые роли — core.roles.ADMIN_ROLES."""
+    from core.roles import ADMIN_ROLES, normalize_role
+
+    norm = normalize_role(role)
+    if norm not in ADMIN_ROLES:
+        return False
     conn = _connect()
     try:
         cur = conn.execute(
-            "UPDATE users SET role = 'admin' WHERE telegram_id = ?",
-            (telegram_id,)
+            "UPDATE users SET role = ? WHERE telegram_id = ?",
+            (norm, telegram_id)
         )
         conn.commit()
         return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def set_user_role_by_id(user_id: int, role: str) -> bool:
+    """Сменить роль пользователя по id (users.id). Player допустим (снятие роли)."""
+    from core.roles import ROLE_PLAYER, normalize_role
+
+    raw = str(role or "").strip().lower()
+    norm = ROLE_PLAYER if raw in ("player", "none", "remove", "") else normalize_role(raw)
+    conn = _connect()
+    try:
+        cur = conn.execute("UPDATE users SET role = ? WHERE id = ?", (norm, user_id))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def count_supreme_admins(exclude_user_id: int | None = None) -> int:
+    from core.roles import ROLE_SUPREME
+
+    conn = _connect()
+    try:
+        if exclude_user_id is None:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM users WHERE role IN (?, 'admin')",
+                (ROLE_SUPREME,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM users WHERE role IN (?, 'admin') AND id != ?",
+                (ROLE_SUPREME, exclude_user_id),
+            ).fetchone()
+        return int(row["cnt"] or 0) if row else 0
+    finally:
+        conn.close()
+
+
+def get_user_by_telegram_id(telegram_id: int) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM users WHERE telegram_id = ?", (telegram_id,)
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            from core.roles import normalize_role
+
+            d["role"] = normalize_role(d.get("role"))
+        except Exception:  # noqa: BLE001
+            pass
+        return d
+    finally:
+        conn.close()
+
+
+def get_users_by_role(role: str) -> list[dict[str, Any]]:
+    from core.roles import ROLE_SUPREME, normalize_role
+
+    norm = normalize_role(role)
+    conn = _connect()
+    try:
+        if norm == ROLE_SUPREME:
+            rows = conn.execute(
+                "SELECT id, telegram_id, telegram_username, role, is_confirmed FROM users "
+                "WHERE role IN (?, 'admin') AND telegram_id IS NOT NULL",
+                (ROLE_SUPREME,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, telegram_id, telegram_username, role, is_confirmed FROM users "
+                "WHERE role = ? AND telegram_id IS NOT NULL",
+                (norm,),
+            ).fetchall()
+        return [dict(r) for r in rows]
     finally:
         conn.close()
 

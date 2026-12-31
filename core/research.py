@@ -249,6 +249,35 @@ RESEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "ракеты очень высокой дальности": ("ms_vlong",),
     "ракета очень высокой дальности": ("ms_vlong",),
     "очень высокая ракета": ("ms_vlong",),
+    # Block 8: алиасы новых узлов (текущие не удаляются)
+    "улучшенные автоматы": ("fa_improved_rifle",),
+    "улучшенные винтовки": ("fa_improved_rifle",),
+    "улучшенное стрелковое оружие": ("fa_improved_rifle",),
+    "голографический прицел": ("fa_holo_sight",),
+    "голографические прицелы": ("fa_holo_sight",),
+    "глушители": ("fa_silencer",),
+    "глушитель": ("fa_silencer",),
+    "рации": ("ar_radio", "ar_radio_field"),
+    "базовые рации": ("ar_radio",),
+    "полевые рации": ("ar_radio_field",),
+    "усиленное оружие": ("fa_heavy_rifle",),
+    "усиленные винтовки": ("fa_heavy_rifle",),
+    "осколочные гранаты": ("fa_frag_grenade",),
+    "снайперские комплексы": ("fa_sniper_complex",),
+    "снайперский комплекс": ("fa_sniper_complex",),
+    "пулемёты до 14.5": ("fa_hmg145",),
+    "пулеметы до 14.5": ("fa_hmg145",),
+    "птур": ("fa_atgm",),
+    "птрк": ("fa_atgm", "fa_atgm_manpads"),
+    "пзрк": ("fa_manpads", "fa_atgm_manpads"),
+    "орудия до 105": ("fa_gun105",),
+    "орудие до 105 мм": ("fa_gun105",),
+    "разведдроны": ("dr_recon_long", "dr_recon"),
+    "разведывательные дроны дальнего действия": ("dr_recon_long",),
+    "тяжёлые fpv-дроны": ("dr_fpv_heavy",),
+    "тяжелые fpv-дроны": ("dr_fpv_heavy",),
+    "радары дальнего обнаружения": ("pv_radar_long",),
+    "рлс дальнего обнаружения": ("pv_radar_long",),
 }
 
 
@@ -277,6 +306,13 @@ def find_tech_by_alias(query: str) -> dict[str, Any] | None:
         if _normalize_research_query(tech.get("name")) == q:
             return tech
     ids = RESEARCH_ALIASES.get(q)
+    if not ids:
+        # Устойчивое сопоставление: ключи алиасов в словаре могут содержать
+        # ё/пунктуацию — сравниваем их нормализованные формы.
+        for alias_key, alias_ids in RESEARCH_ALIASES.items():
+            if _normalize_research_query(alias_key) == q:
+                ids = alias_ids
+                break
     if ids:
         for tid in ids:
             if tid in catalog:
@@ -785,6 +821,25 @@ def research_tree_for_country(
         out["requirements_text"] = requirements_text(tech)
         out["icon"] = branch_icon(tech["branch"])
         out["secret"] = bool(tech.get("secret"))
+        # Block 2: характеристики исследования из core/tech_specs.py
+        try:
+            from core.tech_specs import get_tech_spec, spec_lines
+
+            out["specs"] = get_tech_spec(tech["id"], tech)
+            slines = spec_lines(tech["id"], tech)
+            out["spec_lines"] = slines
+            base_stats = [str(s) for s in (out.get("stats") or []) if str(s).strip()]
+            existing_stats = {s.casefold() for s in base_stats}
+            for ln in slines:
+                if ln.startswith("Описание:") or ln.startswith("Черновые"):
+                    continue
+                if ln.casefold() not in existing_stats:
+                    base_stats.append(ln)
+                    existing_stats.add(ln.casefold())
+            out["stats"] = base_stats[:24]
+        except Exception:  # noqa: BLE001
+            out["specs"] = {}
+            out["spec_lines"] = []
         active_item = active_by_id.get(tech["id"])
         if status == "in_progress" and active_item:
             ends = _parse_dt(active_item.get("ends_at"))

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from typing import Any
 
 from .military import clamp_army, mobilization_limit_percent
@@ -94,6 +95,147 @@ def calculate_capacity_from_settlements(value: Any) -> int:
 
 def start_settlements_json() -> str:
     return json.dumps(START_SETTLEMENTS, ensure_ascii=False)
+
+
+_SETTLEMENT_TYPE_WORDS: tuple[tuple[str, str], ...] = (
+    ("столиц", "столица"),
+    ("пгт", "пгт"),
+    ("город", "город"),
+    ("посел", "посёлок"),
+    ("посёл", "посёлок"),
+    ("село", "село"),
+    ("сел", "село"),
+    ("дерев", "деревня"),
+)
+
+
+def _settlement_type_from_text(text: str) -> tuple[str, str]:
+    """Вернуть (канонический тип, текст без слов типа)."""
+    low = str(text or "").lower().replace("ё", "е")
+    for prefix, canonical in _SETTLEMENT_TYPE_WORDS:
+        if prefix in low:
+            cleaned = re.sub(
+                r"столиц\w*|пгт|пос[её]л\w*|город\w*|с[её]л\w*|дерев\w*",
+                " ",
+                str(text or ""),
+                flags=re.IGNORECASE,
+            )
+            return canonical, cleaned
+    return "посёлок", str(text or "")
+
+
+def _detect_settlement_type(part: str) -> str | None:
+    low = str(part or "").lower().replace("ё", "е")
+    for prefix, canonical in _SETTLEMENT_TYPE_WORDS:
+        if prefix in low:
+            return canonical
+    return None
+
+
+def parse_settlements_text(text: str) -> list[dict[str, str]]:
+    """Распарсить человекочитаемый список НП.
+
+    Поддерживает: 'Столица: Москва; Город Тула', 'Москва (столица), Тула (город)',
+    'деревня Малая; село Речное', 'Пгт: Север, Юг' (общий тип для списка имён),
+    названия через запятую/новую строку. Без указания типа НП считается посёлком.
+    """
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    raw = str(text or "").replace("ё", "е")
+
+    def _add(stype: str, name: str) -> None:
+        name = re.sub(r"^\s*\d+\s*[).\-–—]?\s*", "", name)
+        name = name.strip(" \t:–—-.,()")
+        name = re.sub(r"\s+", " ", name)
+        if len(name) < 2 or len(name) > 60:
+            return
+        if not re.search(r"[A-Za-zА-Яа-яЁё]", name):
+            return
+        # Если в имени осталось типовое слово в начале — убрать его
+        name = re.sub(
+            r"^(?:столиц\w*|пгт|пос[её]л\w*|город\w*|с[её]л\w*|дерев\w*)\s*[:\-–—]?\s*",
+            "",
+            name,
+            flags=re.IGNORECASE,
+        ).strip(" \t:–—-.,()")
+        if len(name) < 2:
+            return
+        key = name.casefold()
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"type": stype or "посёлок", "name": name})
+
+    type_word_re = re.compile(
+        r"столиц\w*|пгт|пос[её]л\w*|город\w*|с[её]л\w*|дерев\w*",
+        re.IGNORECASE,
+    )
+    for seg in re.split(r"[\n;；]+", raw):
+        # Тип, который наследуют следующие имена через запятую (только префиксный формат «Пгт: А, Б»)
+        inherit_type: str | None = None
+        for part in re.split(r"[,，]", str(seg or "")):
+            p = part.strip()
+            if not p:
+                continue
+            tm = type_word_re.search(p)
+            detected = _detect_settlement_type(p)
+            # Постфиксная пометка («Имя (столица)», «Имя — город»): тип относится только к этому НП
+            postfix = bool(tm and tm.start() > 3)
+            if detected and not postfix:
+                inherit_type = detected
+            stype = detected or inherit_type or "посёлок"
+            name = p
+            # «Имя (тип)» / «Имя — тип»: берём часть до скобки/тире с типом
+            m = re.match(
+                r"^(.*?)\s*[(–—-]\s*(?:столиц\w*|пгт|пос[её]л\w*|город\w*|с[её]л\w*|дерев\w*)\s*\)?\s*$",
+                p,
+                re.IGNORECASE,
+            )
+            if m and m.group(1).strip():
+                name = m.group(1)
+            else:
+                # Убрать типовые слова из начала/середины
+                name = type_word_re.sub(" ", name)
+            _add(stype, name)
+            if postfix:
+                inherit_type = None
+    return out
+
+
+def parse_settlements_input(value: Any) -> list[dict[str, Any]]:
+    """Толерантный разбор поля settlements_json: список, JSON-обёртка или текст."""
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return parse_settlements(value)
+    if isinstance(value, dict):
+        for key in ("settlements", "items", "data", "list", "nodes"):
+            inner = value.get(key)
+            if isinstance(inner, list):
+                return parse_settlements(inner)
+        # {name: type} или {name: {...}}
+        items: list[Any] = []
+        for k, v in value.items():
+            if isinstance(v, dict):
+                item = dict(v)
+                item.setdefault("name", k)
+                items.append(item)
+            else:
+                items.append({"name": k, "type": str(v or "посёлок")})
+        return parse_settlements(items)
+    text = str(value).strip()
+    if not text:
+        return []
+    if text[0] in "[{":
+        try:
+            obj = json.loads(text)
+        except (TypeError, ValueError):
+            obj = None
+        if isinstance(obj, list):
+            return parse_settlements(obj)
+        if isinstance(obj, dict):
+            return parse_settlements_input(obj)
+    return parse_settlements_text(text)
 
 
 def calculate_delta_pop(

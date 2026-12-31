@@ -10,7 +10,6 @@ from fastapi import APIRouter, HTTPException, Request, Depends
 
 from .auth import (
     is_admin,
-    make_admin,
     get_all_users,
     get_registration_requests,
     approve_registration,
@@ -24,6 +23,7 @@ from .db_countries import (
     anreg_country,
     delete_country,
     create_country,
+    create_faction,
     rename_country,
     set_country_status,
     merge_countries,
@@ -134,6 +134,12 @@ def _refresh_faction_card(faction_id: int) -> None:
         if not row:
             return
         faction = dict(row)
+        try:
+            from core.building_limits import list_faction_buildings
+
+            faction["buildings"] = list_faction_buildings(faction_id)
+        except Exception:  # noqa: BLE001
+            faction["buildings"] = []
         text = build_faction_card(faction, summary=faction.get("last_summary_text") if isinstance(faction, dict) else None)
         card_id = faction.get("card_message_id")
         if card_id:
@@ -180,14 +186,29 @@ def _require_admin(user: dict[str, Any] | None) -> dict[str, Any]:
 
 
 async def get_admin_user(request: Request) -> dict[str, Any]:
-    """Извлечь текущего пользователя из cookie и проверить права админа."""
+    """Извлечь пользователя из cookie, проверить админ-роль и конкретное право
+    эндпоинта (единая таблица прав core/roles.py, блок 6)."""
     token = request.cookies.get("session_token")
     if not token:
         raise HTTPException(status_code=401, detail="Не авторизован")
     user = verify_session(token)
     if not user:
         raise HTTPException(status_code=401, detail="Сессия истекла")
-    return _require_admin(user)
+    user = _require_admin(user)
+    try:
+        from core.roles import has_permission, permission_for_request
+
+        required = permission_for_request(request.method, request.url.path)
+        if not has_permission(user, required):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Недостаточно прав: требуется '{required}' (роль: {user.get('role')})",
+            )
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 — если таблица прав недоступна, не блокируем админа
+        pass
+    return user
 
 
 # =====================================================================
@@ -201,20 +222,45 @@ def api_admin_users(user: dict[str, Any] = Depends(get_admin_user)) -> list[dict
 
 
 @router.post("/users/{user_id}/make_admin")
-def api_admin_make_admin(user_id: int, user: dict[str, Any] = Depends(get_admin_user)) -> dict[str, Any]:
-    """Сделать пользователя админом."""
+def api_admin_make_admin(
+    user_id: int,
+    body: dict[str, Any] | None = None,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Назначить пользователю админскую роль (supreme_admin/war_curator/moderator).
+
+    Только supreme_admin (проверка права manage_roles в get_admin_user).
+    Понижение последнего supreme_admin запрещено.
+    """
+    from core.roles import ADMIN_ROLES, ROLE_SUPREME, normalize_role, role_label
+    from api.auth import count_supreme_admins, set_user_role_by_id
+
+    body = body or {}
+    role = normalize_role(body.get("role") or "supreme_admin")
+    if role not in ADMIN_ROLES:
+        raise HTTPException(status_code=400, detail=f"Неизвестная роль: {body.get('role')}")
     conn = _connect()
     try:
-        cur = conn.execute("SELECT telegram_id FROM users WHERE id = ?", (user_id,))
-        row = cur.fetchone()
+        row = conn.execute(
+            "SELECT id, telegram_id, role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
-        telegram_id = row["telegram_id"]
+        target_tg = row["telegram_id"]
+        old_role = normalize_role(row["role"])
+        # Понижение/снятие последнего верховного запрещено
+        if old_role == ROLE_SUPREME and role != ROLE_SUPREME:
+            if count_supreme_admins() <= 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Нельзя понизить последнего верховного администратора",
+                )
     finally:
         conn.close()
-    if make_admin(telegram_id):
-        return {"ok": True, "message": "Пользователь стал админом"}
-    raise HTTPException(status_code=400, detail="Не удалось сделать админом")
+    if not set_user_role_by_id(user_id, role):
+        raise HTTPException(status_code=400, detail="Не удалось изменить роль")
+    _log_role_set(user, user_id, target_tg, old_role, role)
+    return {"ok": True, "message": f"Роль назначена: {role_label(role)}", "role": role}
 
 
 @router.post("/users/{user_id}/ban")
@@ -235,19 +281,80 @@ def api_admin_ban_user(user_id: int, user: dict[str, Any] = Depends(get_admin_us
 
 @router.post("/users/{user_id}/remove_admin")
 def api_admin_remove_admin(user_id: int, user: dict[str, Any] = Depends(get_admin_user)) -> dict[str, Any]:
-    """Снять права администратора."""
+    """Снять админскую роль (→ player). Только supreme_admin.
+
+    Нельзя снять роль у последнего верховного администратора (включая себя,
+    если ты последний).
+    """
+    from core.roles import ROLE_PLAYER, ROLE_SUPREME, normalize_role
+    from api.auth import count_supreme_admins, set_user_role_by_id
+
     conn = _connect()
     try:
-        row = conn.execute("SELECT telegram_id FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = conn.execute(
+            "SELECT id, telegram_id, role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
-        if row["telegram_id"] is not None and row["telegram_id"] == user.get("telegram_id"):
-            raise HTTPException(status_code=400, detail="Нельзя снять права с самого себя")
-        conn.execute("UPDATE users SET role = 'player' WHERE id = ?", (user_id,))
-        conn.commit()
+        target_tg = row["telegram_id"]
+        old_role = normalize_role(row["role"])
+        if old_role == ROLE_SUPREME and count_supreme_admins() <= 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Нельзя снять роль у последнего верховного администратора",
+            )
     finally:
         conn.close()
+    set_user_role_by_id(user_id, ROLE_PLAYER)
+    _log_role_set(user, user_id, target_tg, old_role, ROLE_PLAYER)
     return {"ok": True, "message": "Права администратора сняты"}
+
+
+def _log_role_set(
+    actor: dict[str, Any],
+    target_user_id: int,
+    target_telegram_id: Any,
+    old_role: str,
+    new_role: str,
+) -> None:
+    """changes_log reason=admin_role_set: кто, кому, какая роль."""
+    try:
+        from bot.db import save_change_log
+
+        actor_id = actor.get("telegram_id") or actor.get("id")
+        save_change_log(
+            country_name=None,
+            content=(
+                f"[admin_role_set] admin_id={actor_id} ({actor.get('telegram_username') or ''}) "
+                f"пользователю user_id={target_user_id} tg={target_telegram_id} "
+                f"роль {old_role} → {new_role}"
+            ),
+            event_type="admin_role_set",
+            field="role",
+            old_value=old_role,
+            new_value=new_role,
+            reason="admin_role_set",
+            admin_id=actor_id,
+        )
+    except Exception:  # noqa: BLE001
+        try:
+            conn = _connect()
+            conn.execute(
+                """INSERT INTO changes_log
+                   (country_name, content, event_type, field, old_value, new_value, reason, admin_id, created_at)
+                   VALUES (NULL, ?, 'admin_role_set', 'role', ?, ?, 'admin_role_set', ?, ?)""",
+                (
+                    f"admin_id={actor.get('telegram_id')} user_id={target_user_id} {old_role}->{new_role}",
+                    old_role,
+                    new_role,
+                    actor.get("telegram_id"),
+                    __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(timespec="seconds"),
+                ),
+            )
+            conn.commit()
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @router.post("/users/{user_id}/delete")
@@ -312,6 +419,88 @@ def api_admin_factions(
     if all:
         return get_all_factions()
     return [f for f in get_all_factions() if str(f.get("status") or "") == "active"]
+
+
+@router.post("/factions")
+def api_admin_create_faction(
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Создать группировку из админки (блок 5).
+
+    Поля как у страны, но БЕЗ населения/счастья/поддержки войны.
+    Уникальность имени с учётом алиасов; после создания — карточка в тему 172865
+    и changes_log reason=admin_faction_create с admin_id.
+    Право create_faction есть только у supreme_admin (guard в get_admin_user).
+    """
+    body = body or {}
+    name = str(body.get("name") or "").strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Название группировки слишком короткое")
+    if len(name) > 100:
+        raise HTTPException(status_code=400, detail="Название группировки слишком длинное")
+
+    # Уникальность: точное имя + алиасы/похожие названия
+    try:
+        from bot.news import _find_faction_by_name_or_alias
+
+        alias_row = _find_faction_by_name_or_alias(name)
+        if alias_row and str(alias_row.get("name") or "").strip().casefold() != name.casefold():
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Название или алиас уже заняты группировкой "
+                    f"«{alias_row.get('name')}»"
+                ),
+            )
+        if alias_row:
+            raise HTTPException(status_code=400, detail=f"Группировка «{name}» уже существует")
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 — если поиск алиасов недоступен, проверяем точное имя
+        conn = _connect()
+        try:
+            if conn.execute("SELECT id FROM factions WHERE lower(name) = lower(?)", (name,)).fetchone():
+                raise HTTPException(status_code=400, detail=f"Группировка «{name}» уже существует")
+        finally:
+            conn.close()
+
+    ok, msg = create_faction(body, admin_id=user.get("telegram_id") or user.get("id"))
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT * FROM factions WHERE name = ?", (name,)).fetchone()
+        faction_id = int(row["id"]) if row else None
+    finally:
+        conn.close()
+
+    try:
+        from bot.db import save_change_log
+
+        save_change_log(
+            country_name=None,
+            content=(
+                f"[admin_faction_create] admin_id={user.get('telegram_id') or user.get('id')} "
+                f"создал группировку «{name}» (id={faction_id})"
+            ),
+            event_type="admin_faction_create",
+            field="faction",
+            old_value=None,
+            new_value=name,
+            reason="admin_faction_create",
+            admin_id=user.get("telegram_id") or user.get("id"),
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+    if faction_id is not None:
+        try:
+            _refresh_faction_card(faction_id)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "message": msg, "faction_id": faction_id}
 
 
 @router.get("/faction/{faction_id}")
@@ -523,6 +712,17 @@ async def api_admin_research_start(
             )
         except Exception:  # noqa: BLE001
             pass
+    # Block 7: уведомление кураторам войны (не блокирует ответ)
+    try:
+        import asyncio
+
+        from core.research_publish import notify_research_curators
+
+        asyncio.create_task(
+            notify_research_curators(None, name, tech_id, "start", ends_at=(data or {}).get("ends_at"))
+        )
+    except Exception:  # noqa: BLE001
+        pass
     from core.research_publish import research_topic_url
 
     return {
@@ -595,6 +795,15 @@ async def api_admin_research_complete(
                 )
         except Exception:  # noqa: BLE001
             pass
+    # Block 7: второе уведомление кураторам о завершении
+    try:
+        import asyncio
+
+        from core.research_publish import notify_research_curators
+
+        asyncio.create_task(notify_research_curators(None, country, tech_id, "finish"))
+    except Exception:  # noqa: BLE001
+        pass
     from core.research_publish import research_topic_url
 
     return {
@@ -825,3 +1034,189 @@ def api_admin_assistant_requests(
         limit=limit,
         offset=offset,
     )
+
+
+# =====================================================================
+# Блок 9: очередь заявок на технику/оружие и вердикт куратора
+# =====================================================================
+@router.get("/weapon-requests")
+def api_admin_weapon_requests(
+    status: str | None = None,
+    request_type: str | None = None,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Очередь заявок. Модератор — только просмотр (guard: view_weapon_requests)."""
+    from core.weapon_requests import list_requests
+
+    items = list_requests(status=status)
+    if request_type:
+        items = [x for x in items if x.get("request_type") == request_type]
+    return {"requests": items, "can_review": bool(_can(user, "review_weapons"))}
+
+
+@router.get("/weapon-requests/{request_id}")
+def api_admin_weapon_request_get(
+    request_id: int,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    from core.weapon_requests import get_request
+
+    req = get_request(request_id)
+    if not req:
+        raise HTTPException(status_code=404, detail="Заявка не найдена")
+    return req
+
+
+@router.post("/weapon-requests/{request_id}/review")
+async def api_admin_weapon_request_review(
+    request_id: int,
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Вердикт: approve/reject/rework/ban/info. Право review_weapons (куратор/верховный)."""
+    from core.weapon_requests import review_request
+
+    body = body or {}
+    action = str(body.get("action") or body.get("status") or "").strip()
+    comment = str(body.get("comment") or body.get("decision_comment") or "").strip()
+    result = review_request(request_id, user, action, comment)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message"))
+
+    # Уведомление игроку и главе страны (с комментарием)
+    try:
+        from api.api import notify_user
+
+        status_labels = {
+            "approved": "✅ одобрена",
+            "rejected": "❌ отклонена",
+            "rework": "✏️ отправлена на доработку",
+            "banned": "🚫 запрещена",
+            "info_requested": "❓ запрошены сведения",
+        }
+        status_text = status_labels.get(result.get("status"), result.get("status"))
+        text = (
+            f"📋 Заявка #{request_id} «{result.get('title')}»: {status_text}.\n"
+            f"Комментарий куратора: {comment or '—'}"
+        )
+        tg_id = result.get("notify_telegram_id")
+        if tg_id:
+            await notify_user(int(tg_id), text)
+        # Глава страны
+        country = result.get("country_name")
+        if country:
+            conn = _connect()
+            try:
+                row = conn.execute(
+                    "SELECT owner_telegram_id FROM countries WHERE name = ?", (country,)
+                ).fetchone()
+                head_id = row["owner_telegram_id"] if row else None
+            finally:
+                conn.close()
+            if head_id and head_id != tg_id:
+                await notify_user(int(head_id), f"🏴 {country}: " + text)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return result
+
+
+def _can(user: dict[str, Any], permission: str) -> bool:
+    try:
+        from core.roles import has_permission
+
+        return has_permission(user, permission)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# =====================================================================
+# Блок 10: лимиты построек и ручная правка зданий
+# =====================================================================
+@router.get("/building-limits")
+def api_admin_building_limits_get(
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    from core.building_limits import (
+        BUILDING_CATALOG,
+        LIMITS_DRAFT,
+        SETTLEMENT_TYPES,
+        SETTLEMENT_TYPE_LABELS,
+        get_limits_overrides,
+    )
+
+    overrides = get_limits_overrides()
+    limits: dict[str, dict[str, int]] = {}
+    for btype, row in LIMITS_DRAFT.items():
+        limits[btype] = {}
+        for idx, stype in enumerate(SETTLEMENT_TYPES):
+            val = row[idx]
+            if (stype, btype) in overrides:
+                val = overrides[(stype, btype)]
+            limits[btype][stype] = int(val)
+    return {
+        "settlement_types": [{"id": s, "label": SETTLEMENT_TYPE_LABELS[s]} for s in SETTLEMENT_TYPES],
+        "limits": limits,
+        "catalog": BUILDING_CATALOG,
+        "draft": True,
+    }
+
+
+@router.put("/building-limits")
+def api_admin_building_limits_set(
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Изменить лимит: {settlement_type, building_type, limit}."""
+    from core.building_limits import set_limit_override
+
+    body = body or {}
+    stype = str(body.get("settlement_type") or "").strip()
+    btype = str(body.get("building_type") or "").strip()
+    try:
+        limit = int(body.get("limit"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="limit должен быть числом")
+    if not stype or not btype:
+        raise HTTPException(status_code=400, detail="Нужны settlement_type и building_type")
+    set_limit_override(stype, btype, limit, user.get("telegram_id") or user.get("id"))
+    try:
+        from bot.db import save_change_log
+
+        save_change_log(
+            country_name=None,
+            content=f"[admin_building_limit] {stype}/{btype} = {limit} (admin_id={user.get('telegram_id')})",
+            event_type="admin_building_limit",
+            field="building_limits",
+            old_value=None,
+            new_value=f"{stype}/{btype}={limit}",
+            reason="admin_building_limit",
+            admin_id=user.get("telegram_id"),
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "message": "Лимит обновлён"}
+
+
+@router.post("/country/{name}/buildings")
+def api_admin_country_buildings_edit(
+    name: str,
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Ручная правка зданий пункта: {settlement, building_type, action}."""
+    from core.building_limits import admin_settle_building
+
+    body = body or {}
+    settlement = str(body.get("settlement") or "").strip()
+    btype = str(body.get("building_type") or "").strip()
+    action = str(body.get("action") or "add_built").strip()
+    if not settlement or not btype:
+        raise HTTPException(status_code=400, detail="Нужны settlement и building_type")
+    result = admin_settle_building(
+        name, settlement, btype, action,
+        admin_id=user.get("telegram_id") or user.get("id"),
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message"))
+    return result

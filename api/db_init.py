@@ -466,6 +466,17 @@ def init_db() -> None:
         if "entity_type" not in cols_req:
             cur.execute("ALTER TABLE registration_requests ADD COLUMN entity_type TEXT DEFAULT 'country'")
             cols_req.append("entity_type")
+        try:
+            from core.extra_tables import EXTRA_TABLES_SQL
+            for stmt in EXTRA_TABLES_SQL.split(";"):
+                if stmt.strip():
+                    cur.execute(stmt)
+        except Exception:
+            pass
+        try:
+            cur.execute("UPDATE users SET role = 'supreme_admin' WHERE role = 'admin'")
+        except Exception:
+            pass
         if "telegram_id" in cols_req:
             try:
                 cur.execute("INSERT INTO registration_requests (telegram_id) VALUES (NULL)")

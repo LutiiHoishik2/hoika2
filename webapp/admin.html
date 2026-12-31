@@ -468,7 +468,7 @@
                     </div>
                     <div class="modal-grid" style="margin-top:10px">
                         <div class="modal-col">
-                            <div class="form-group"><label data-i18n="label_settlements_json">Населённые пункты (JSON)</label><textarea id="edit-country-settlements" rows="3" onfocus="showCountryExplain('settlements_json')"></textarea></div>
+                            <div class="form-group"><label data-i18n="label_settlements_json">Населённые пункты (JSON или текст)</label><textarea id="edit-country-settlements" rows="3" placeholder='Можно JSON [{"type":"столица","name":"Москва"}] или текст: Столица: Москва; Город Тула; Пгт Северный; село Речное' onfocus="showCountryExplain('settlements_json')"></textarea></div>
                             <div class="form-group"><label data-i18n="label_industry_json">Промышленность (JSON)</label><textarea id="edit-country-industry" rows="3" onfocus="showCountryExplain('industry_json')"></textarea></div>
                         </div>
                         <div class="modal-col">
@@ -860,11 +860,13 @@
             var stVal=document.getElementById('edit-country-status').value;
             if(stVal) updates.status=stVal;
             try {
-                updates.settlements_json = parseJsonFieldInput('edit-country-settlements');
+                // Населённые пункты: бэкенд принимает и JSON-массив, и обычный текст
+                // («Столица: Москва; Город Тула; Пгт Северный») — JSON-проверка не нужна.
+                updates.settlements_json = document.getElementById('edit-country-settlements').value;
                 updates.industry_json = parseJsonFieldInput('edit-country-industry');
                 updates.research_json = parseJsonFieldInput('edit-country-research');
                 updates.resources_json = parseJsonFieldInput('edit-country-resources');
-            } catch(jsonErr){ notify('Некорректный JSON в одном из полей: '+jsonErr.message); return; }
+            } catch(jsonErr){ notify('Некорректный JSON в полях промышленности/исследований/ресурсов: '+jsonErr.message); return; }
             try {
                 await apiUpdateCountry(name, updates);
                 notify(tr("saved_notice"), "success");
@@ -1226,5 +1228,6 @@
         document.addEventListener('warlord:langchange', rerenderAdminForLanguage);
         function initAdminPage(){ loadCountries(); }
     </script>
+    <script src="/admin_blocks.js" defer></script>
 </body>
 </html>

@@ -282,15 +282,64 @@ class Scheduler:
             cap_total = calculate_growth_capacity(data)
             data["population_capacity"] = cap_total
             components = population_growth_components(data)
-            data = apply_population_tick(
-                data,
-                act=components["act"],
-                life_level_delta=components["life_level_delta"],
-                mood=components["mood"],
-                event_pop=components["event_pop"],
-                cap_total=cap_total,
-            )
+            # Блок 4: активность = одобренные посты/сводки за 24ч.
+            # Суточная дельта распределяется на 12 тиков; счётчик тиков в БД
+            # не даёт начислить её повторно при частых запусках и после рестарта.
+            activity_state = None
+            activity_tick_no = None
+            country_is_active = str(data.get("status") or "active").strip().lower() == "active"
+            if country_is_active:
+                try:
+                    from core.population_activity import (
+                        consume_tick,
+                        ensure_daily_state,
+                        update_daily_delta,
+                    )
+
+                    activity_state = ensure_daily_state(name)
+                    activity_tick_no = consume_tick(name, str(activity_state.get("day") or ""))
+                    if activity_tick_no is not None:
+                        components["act"] = int(activity_state.get("activity_delta") or 0)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Активность населения %s: ошибка: %s", name, e)
+                    activity_state = None
+                    activity_tick_no = 1
+            if (not country_is_active) or activity_tick_no is not None:
+                data = apply_population_tick(
+                    data,
+                    act=components["act"],
+                    life_level_delta=components["life_level_delta"],
+                    mood=components["mood"],
+                    event_pop=components["event_pop"],
+                    cap_total=cap_total,
+                )
+            else:
+                # Суточные 12 тиков уже выбраны — повторно дельту не начисляем
+                data["delta_pop"] = 0
             delta_pop = int(data.get("delta_pop", 0) or 0)
+            # Лог population_activity — один раз в сутки (первый тик)
+            if activity_state is not None and activity_tick_no == 1:
+                try:
+                    update_daily_delta(
+                        name,
+                        str(activity_state.get("day") or ""),
+                        delta_pop,
+                        str(activity_state.get("reason") or ""),
+                    )
+                    await self.db.save_change_log(
+                        name,
+                        f"[population_activity] {name}: постов за 24ч="
+                        f"{activity_state.get('posts_count')}, активность="
+                        f"{activity_state.get('activity_delta')}, итоговая суточная дельта="
+                        f"{delta_pop} (reason=population_activity)",
+                        event_type="population",
+                        field="population",
+                        old_value=old_state.get("population"),
+                        new_value=data.get("population"),
+                        reason="population_activity",
+                    )
+                except Exception as e:  # noqa: BLE001
+                    log.debug("Лог population_activity %s: %s", name, e)
             if not pop_diag_logged and str(data.get("status") or "active").strip().lower() == "active":
                 log.info(
                     "Delta_Pop диагностика: country=%s status=%s Act=%d LS=%d Mood=%d Ev=%d "
@@ -430,9 +479,94 @@ class Scheduler:
             except Exception as e:  # noqa: BLE001
                 log.warning("Завершение исследований %s: ошибка: %s", name, e)
 
+            # Блок 10: завершение строек по таймеру (industry_json)
+            completed_buildings: list[dict] = []
+            try:
+                from core.building_limits import complete_due_buildings
+
+                completed_buildings = complete_due_buildings(data)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Завершение построек %s: ошибка: %s", name, e)
+
+            # Строительство самих населённых пунктов и трасс
+            completed_settlements: list[dict] = []
+            try:
+                from core.building_limits import complete_due_settlements
+
+                completed_settlements = complete_due_settlements(data)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Завершение НП %s: ошибка: %s", name, e)
+
             # Сохраняем в БД
             await self.db.save_country(cid, data)
             updated += 1
+
+            # Блок 10: новость и лог о новых НП/трассах
+            for stl in completed_settlements:
+                try:
+                    kind_label = "Трасса" if stl.get("is_road") else f"Населённый пункт ({stl.get('type_label')})"
+                    await self.db.save_change_log(
+                        name,
+                        f"[building_purchase] {name}: {kind_label} «{stl.get('name')}» построен(а) "
+                        f"(reason=building_purchase)",
+                        event_type="building_purchase",
+                        field="settlements_json",
+                        old_value="construction",
+                        new_value=str(stl.get("name")),
+                        reason="building_purchase",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    from bot.config import NEWS_TOPIC_ID
+
+                    if stl.get("is_road"):
+                        text = f"🛣 В стране <b>{name}</b> построена трасса <b>{stl.get('name')}</b>."
+                    else:
+                        text = (
+                            f"🏘 В стране <b>{name}</b> основан новый населённый пункт "
+                            f"<b>{stl.get('name')}</b> ({stl.get('type_label')})."
+                        )
+                    await self.bot.send_message(
+                        TARGET_CHAT_ID,
+                        text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=NEWS_TOPIC_ID,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    log.debug("Новость о НП %s: %s", name, e)
+
+            # Блок 10: новость и лог о завершённых постройках
+            for bld in completed_buildings:
+                try:
+                    await self.db.save_change_log(
+                        name,
+                        f"[building_complete] {name}: {bld.get('name')} построен(а) в "
+                        f"«{bld.get('settlement_name')}» (reason=building_purchase)",
+                        event_type="building_complete",
+                        field="industry_json",
+                        old_value="building",
+                        new_value="built",
+                        reason="building_purchase",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    from bot.config import NEWS_TOPIC_ID
+
+                    text = (
+                        f"🏗 <b>{name}</b>: в населённом пункте "
+                        f"<b>{bld.get('settlement_name')}</b> завершено строительство: "
+                        f"<b>{bld.get('name')}</b>. {bld.get('effect') or ''}"
+                    )
+                    await self.bot.send_message(
+                        TARGET_CHAT_ID,
+                        text,
+                        parse_mode=ParseMode.HTML,
+                        message_thread_id=NEWS_TOPIC_ID,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    log.debug("Новость о постройке %s: %s", name, e)
 
             # changes_log reason=research_done с country и tech_id
             for comp in completed_research:
@@ -473,6 +607,15 @@ class Scheduler:
                             )
                     except Exception as e:  # noqa: BLE001
                         log.warning("Публикация завершения исследования %s: %s", comp["tech_id"], e)
+                # Block 7: уведомление кураторам о завершении (дедуп внутри)
+                try:
+                    from core.research_publish import notify_research_curators
+
+                    await notify_research_curators(
+                        self.bot, name, comp["tech_id"], "finish"
+                    )
+                except Exception as e:  # noqa: BLE001
+                    log.debug("Уведомление кураторов о завершении %s: %s", comp["tech_id"], e)
 
             # Логируем каждое изменённое формулами поле с причиной economy/population
             for field in (
@@ -561,6 +704,14 @@ class Scheduler:
             if cap <= pop:
                 warnings.append(name)
 
+        # Блок 10 (группировки): завершение строек военных объектов на базе
+        try:
+            from core.building_limits import complete_due_faction_buildings
+
+            complete_due_faction_buildings()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Завершение построек группировок: %s", e)
+
         admin_settings = get_admin_settings()
         if warnings and ADMIN_ID and admin_settings.get("admin_notifications", "1") == "1":
             warn_text = (
@@ -606,7 +757,14 @@ class Scheduler:
             try:
                 summary = await summarize_country_news(name)
                 prev = get_previous_country_stats(name)
-                card_text = build_country_card(row, prev=prev, summary=summary)
+                activity = None
+                try:
+                    from core.population_activity import get_daily_activity
+
+                    activity = get_daily_activity(name)
+                except Exception:  # noqa: BLE001
+                    activity = None
+                card_text = build_country_card(row, prev=prev, summary=summary, activity=activity)
                 card = await self.db.get_card_message(name)
                 updated = False
                 if card:
@@ -683,6 +841,12 @@ class Scheduler:
                 continue
             try:
                 faction_data = dict(row)
+                try:
+                    from core.building_limits import list_faction_buildings
+
+                    faction_data["buildings"] = list_faction_buildings(fid)
+                except Exception:  # noqa: BLE001
+                    faction_data["buildings"] = []
                 summary = await summarize_faction_news(name)
                 card_text = build_faction_card(faction_data, summary=summary)
                 try:

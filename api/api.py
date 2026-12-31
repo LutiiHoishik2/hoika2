@@ -272,14 +272,46 @@ def api_me(request: Request):
     user = verify_session(token)
     if not user:
         raise HTTPException(status_code=401, detail="Сессия истекла")
+    try:
+        from core.roles import permissions_for_user, role_label
+
+        perms = permissions_for_user(user)
+        role_label_text = role_label(user.get("role"))
+    except Exception:  # noqa: BLE001
+        perms = []
+        role_label_text = str(user.get("role") or "")
     return {
         "user_id": user["id"],
         "telegram_id": user["telegram_id"],
         "role": user["role"],
+        "role_label": role_label_text,
+        "permissions": perms,
         "country_name": user.get("country_name"),
         "faction_name": user.get("faction_name"),
+        "entity_type": user.get("entity_type"),
         "is_confirmed": user.get("is_confirmed"),
     }
+
+
+# Поля, которых не должно быть в карточке/JSON группировки (блок 1)
+_FACTION_FORBIDDEN_KEYS = (
+    "population",
+    "population_capacity",
+    "happiness",
+    "war_support",
+    "support_war",
+    "support_gov",
+)
+
+
+def _public_faction(faction: dict[str, Any] | None) -> dict[str, Any]:
+    """Очистить данные группировки от населения/счастья/поддержки войны."""
+    if not faction:
+        return {}
+    data = dict(faction)
+    for key in _FACTION_FORBIDDEN_KEYS:
+        data.pop(key, None)
+    return data
 
 
 def _get_request_user(request: Request) -> dict[str, Any]:
@@ -359,6 +391,63 @@ def api_my_country(request: Request, include: str | None = None, country: str | 
 # Исследования (дерево, старт, отмена)
 # =====================================================================
 
+def _user_owns_country(user: dict[str, Any], country: dict[str, Any]) -> bool:
+    if not user or not country:
+        return False
+    if str(user.get("country_name") or "").strip().casefold() == str(country.get("name") or "").strip().casefold():
+        return True
+    return user.get("telegram_id") is not None and country.get("owner_telegram_id") == user.get("telegram_id")
+
+
+def _assert_can_act_on_country(user: dict[str, Any], country: dict[str, Any], permission: str) -> None:
+    """Игровое изменение страны — только владелец или роль с правом (supreme).
+
+    Куратор/модератор могут смотреть, но не менять экономику/исследования чужой
+    страны (блок 6). Владелец своей страны действует без админ-права.
+    """
+    if _user_owns_country(user, country):
+        return
+    try:
+        from core.roles import has_permission
+
+        if has_permission(user, permission):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    raise HTTPException(status_code=403, detail="Изменять эту страну может только её владелец или верховный администратор")
+
+
+def _can_view_all_secrets(user: dict[str, Any]) -> bool:
+    """Секретные исследования/ОЯТ: верховный и куратор войны (не модератор)."""
+    try:
+        from core.roles import ROLE_CURATOR, ROLE_SUPREME, normalize_role
+
+        return normalize_role(user.get("role")) in (ROLE_SUPREME, ROLE_CURATOR)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _filter_secret_tree(tree: dict[str, Any]) -> dict[str, Any]:
+    """Убрать секретные узлы/активности из дерева (для модератора на чужой стране)."""
+    try:
+        from core.research import get_tech
+
+        def is_secret_id(tid: Any) -> bool:
+            t = get_tech(str(tid or ""))
+            return bool(t and t.get("secret"))
+
+        for branch in tree.get("branches") or []:
+            branch["nodes"] = [n for n in (branch.get("nodes") or []) if not n.get("secret")]
+        tree["active"] = [a for a in (tree.get("active") or []) if not is_secret_id(a.get("tech_id"))]
+        tree["completed"] = [tid for tid in (tree.get("completed") or []) if not is_secret_id(tid)]
+        tree["unlocked"] = [u for u in (tree.get("unlocked") or []) if not is_secret_id(u.get("tech_id"))]
+        tree["rockets"] = [r for r in (tree.get("rockets") or []) if not (isinstance(r, dict) and r.get("secret"))]
+        tree["include_secret"] = False
+    except Exception:  # noqa: BLE001
+        pass
+    return tree
+
+
 @app.get("/api/research/tree")
 def api_research_tree(request: Request, country: str | None = None):
     """Дерево исследований со статусами для своей страны (админу — для любой ?country=)."""
@@ -366,9 +455,15 @@ def api_research_tree(request: Request, country: str | None = None):
     target = _resolve_target_country(user, country)
     from api.research_service import get_research_tree
 
-    tree = get_research_tree(str(target["name"]), include_secret=is_admin(user))
+    can_all_secret = _can_view_all_secrets(user)
+    is_owner = _user_owns_country(user, target)
+    tree = get_research_tree(str(target["name"]), include_secret=can_all_secret)
     if not tree:
         raise HTTPException(status_code=404, detail="Страна не найдена")
+    # Модератор (и любой не-владелец без роли куратора) не видит ОЯТ даже для
+    # страны из allowed_countries при админском просмотре.
+    if not can_all_secret and not is_owner:
+        tree = _filter_secret_tree(tree)
     from core.research_publish import research_topic_url
 
     tree["research_topic_url"] = research_topic_url()
@@ -384,14 +479,23 @@ async def api_research_start(request: Request, body: dict | None = None):
     if not tech_id:
         raise HTTPException(status_code=400, detail="Нужен tech_id")
     target = _resolve_target_country(user, body.get("country"))
-    admin_user = is_admin(user)
+    # Старт исследования меняет бюджет/слоты: только владелец или supreme.
+    _assert_can_act_on_country(user, target, "manage_research")
+    # Секретные исследования через пользовательский API может стартовать только
+    # верховный администратор (куратор/модератор — только просмотр, блок 6/8).
+    try:
+        from core.roles import has_permission
+
+        can_manage_research = has_permission(user, "manage_research")
+    except Exception:  # noqa: BLE001
+        can_manage_research = bool(is_admin(user) and user.get("role") == "admin")
     from api.research_service import start_research
 
     ok, msg, data = start_research(
         str(target["name"]),
         tech_id,
         actor_id=user.get("id") or user.get("telegram_id"),
-        allow_secret=admin_user,
+        allow_secret=can_manage_research,
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
@@ -419,6 +523,23 @@ async def api_research_start(request: Request, body: dict | None = None):
             import logging
 
             logging.getLogger("api.research").warning("Публикация старта исследования: %s", exc)
+    # Block 7: уведомление кураторам войны в ЛС (не блокирует ответ)
+    try:
+        import asyncio
+
+        from core.research_publish import notify_research_curators
+
+        asyncio.create_task(
+            notify_research_curators(
+                bot_instance,
+                str(target["name"]),
+                tech_id,
+                "start",
+                ends_at=(data or {}).get("ends_at"),
+            )
+        )
+    except Exception:  # noqa: BLE001
+        pass
     from core.research_publish import research_topic_url
 
     return {
@@ -440,13 +561,20 @@ async def api_research_cancel(request: Request, body: dict | None = None):
     if not tech_id:
         raise HTTPException(status_code=400, detail="Нужен tech_id")
     target = _resolve_target_country(user, body.get("country"))
+    _assert_can_act_on_country(user, target, "manage_research")
     from api.research_service import cancel_research
 
+    try:
+        from core.roles import has_permission
+
+        can_manage_research = has_permission(user, "manage_research")
+    except Exception:  # noqa: BLE001
+        can_manage_research = False
     ok, msg, data = cancel_research(
         str(target["name"]),
         tech_id,
         actor_id=user.get("id") or user.get("telegram_id"),
-        allow_secret=is_admin(user),
+        allow_secret=can_manage_research,
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
@@ -468,7 +596,10 @@ async def api_research_rockets(request: Request, country: str | None = None):
     target = _resolve_target_country(user, country)
     from api.research_service import list_rockets
 
-    rockets = list_rockets(str(target["name"]), include_secret=is_admin(user))
+    rockets = list_rockets(
+        str(target["name"]),
+        include_secret=_can_view_all_secrets(user) or _user_owns_country(user, target),
+    )
     return {"ok": True, "country": target["name"], "rockets": rockets}
 
 
@@ -544,14 +675,324 @@ async def api_my_faction(request: Request):
     if not summary or summary == "пересказ недоступен":
         summary = str(result.get("description") or "").strip() or "нет новых новостей"
     result["summary"] = summary
-    return result
+    return _public_faction(result)
 
 
 @app.get("/api/factions")
 def api_factions():
     """Вернуть список активных группировок (для выбора при регистрации)."""
     factions = get_active_factions()
-    return {"factions": factions}
+    return {"factions": [_public_faction(dict(f)) for f in factions]}
+
+
+@app.get("/api/faction/recruit/options")
+def api_faction_recruit_options(request: Request):
+    """Варианты набора группировки и их доступность (кулдаун/лимит)."""
+    user = _get_request_user(request)
+    faction = get_faction_for_user(user)
+    if not faction:
+        raise HTTPException(status_code=404, detail="Группировка не привязана")
+    from core.faction_recruit import list_recruit_options
+
+    return {
+        "faction": _public_faction(dict(faction)),
+        "options": list_recruit_options(int(faction["id"])),
+    }
+
+
+@app.post("/api/faction/recruit")
+async def api_faction_recruit(request: Request, body: dict | None = None):
+    """Набор войск группировки без населения (блок 3): листовки +1, призыв +2."""
+    user = _get_request_user(request)
+    body = body or {}
+    faction = get_faction_for_user(user)
+    if not faction:
+        raise HTTPException(status_code=404, detail="Группировка не привязана")
+    from core.faction_recruit import recruit_faction
+
+    result = recruit_faction(
+        int(faction["id"]),
+        str(faction.get("name") or ""),
+        str(body.get("recruit_type") or body.get("type") or "volunteers"),
+        source="webapp",
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message") or "Набор отклонён")
+    try:
+        from bot.news import _publish_faction_card_update
+
+        if bot_instance is not None:
+            await _publish_faction_card_update(bot_instance, str(faction.get("name")))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, **result, "faction": _public_faction(dict(faction))}
+
+
+# =====================================================================
+# Блок 9: заявки на технику/оружие (игровая часть)
+# =====================================================================
+@app.post("/api/weapon-requests")
+def api_weapon_request_create(request: Request, body: dict | None = None):
+    """Подать заявку на технику/оружие/автоматы (привязка к исследованию)."""
+    user = _get_request_user(request)
+    body = body or {}
+    rtype = str(body.get("request_type") or body.get("type") or "").strip().lower()
+    if rtype not in ("vehicle", "weapon", "firearm"):
+        raise HTTPException(status_code=400, detail="Выберите тип заявки: vehicle/weapon/firearm")
+    tech_id = str(body.get("tech_id") or "").strip()
+    research_name = str(body.get("research_name") or "").strip()
+    if tech_id:
+        try:
+            from core.research import get_tech
+
+            tech = get_tech(tech_id)
+            if not tech:
+                raise HTTPException(status_code=400, detail="Исследование (tech_id) не найдено")
+            research_name = research_name or str(tech.get("name") or "")
+        except HTTPException:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        raise HTTPException(status_code=400, detail="Заявка привязывается к исследованию: нужен tech_id")
+
+    # Страна/группировка заявителя. Чужую страну в заявке может указать только
+    # админ с правом управления; игрок — только свою (проверка через resolve).
+    requested_country = str(body.get("country") or body.get("country_name") or "").strip() or None
+    faction_name = str(body.get("faction") or body.get("faction_name") or "").strip() or None
+    country_name = None
+    own_faction = get_faction_for_user(user)
+    if requested_country:
+        target_country = _resolve_target_country(user, requested_country)
+        if not _user_owns_country(user, target_country):
+            try:
+                from core.roles import has_permission
+
+                if not has_permission(user, "manage_countries"):
+                    raise HTTPException(status_code=403, detail="Подача заявки возможна только от своей страны")
+            except HTTPException:
+                raise
+        country_name = str(target_country.get("name"))
+    else:
+        own_country = _get_country_for_user(user)
+        if own_country:
+            country_name = str(own_country.get("name"))
+        elif own_faction:
+            faction_name = faction_name or str(own_faction.get("name"))
+            country_name = str(own_faction.get("base_country") or own_faction.get("depends_on_country") or "") or None
+    if faction_name and not requested_country and not own_faction:
+        # Явно указанная чужая группировка — только админ
+        if not is_admin(user):
+            raise HTTPException(status_code=403, detail="Нельзя подать заявку от чужой группировки")
+    if not country_name and not faction_name:
+        raise HTTPException(status_code=400, detail="Не определена страна или группировка заявителя")
+
+    fields = body.get("fields") if isinstance(body.get("fields"), dict) else {
+        k: v for k, v in body.items()
+        if k not in ("request_type", "type", "tech_id", "research_name", "country",
+                     "country_name", "faction", "faction_name", "secret")
+    }
+    title = str(body.get("title") or fields.get("title") or "").strip()
+    secret = bool(body.get("secret"))
+
+    from core.weapon_requests import create_request
+
+    result = create_request(
+        country_name=country_name,
+        faction_name=faction_name,
+        owner_telegram_id=user.get("telegram_id"),
+        tech_id=tech_id,
+        research_name=research_name,
+        request_type=rtype,
+        title=title,
+        fields=fields,
+        secret=secret,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail={
+            "message": "Заявка не принята",
+            "errors": result.get("errors") or [],
+            "abuse": result.get("abuse") or [],
+        })
+    return {"ok": True, "id": result["id"], "status": result["status"],
+            "abuse_flags": result.get("abuse") or [],
+            "message": "Заявка отправлена на проверку куратору"}
+
+
+@app.get("/api/weapon-requests/mine")
+def api_weapon_requests_mine(request: Request):
+    """Мои заявки (страна/группировка/владелец)."""
+    user = _get_request_user(request)
+    from core.weapon_requests import list_requests
+
+    country_name = user.get("country_name")
+    faction_name = user.get("faction_name")
+    items = list_requests(
+        country_name=country_name or None,
+        faction_name=faction_name or None,
+        owner_telegram_id=user.get("telegram_id") if not (country_name or faction_name) else None,
+    )
+    # Если привязана страна/фракция — показываем все заявки этой сущности;
+    # иначе только личные.
+    if not (country_name or faction_name):
+        items = list_requests(owner_telegram_id=user.get("telegram_id"))
+    return {"requests": items}
+
+
+@app.post("/api/weapon-requests/{request_id}/resubmit")
+def api_weapon_request_resubmit(request_id: int, request: Request, body: dict | None = None):
+    """Повторная подача после доработки (версия ², ³...)."""
+    user = _get_request_user(request)
+    body = body or {}
+    fields = body.get("fields") if isinstance(body.get("fields"), dict) else body
+    from core.weapon_requests import resubmit_request
+
+    result = resubmit_request(
+        request_id,
+        owner_telegram_id=user.get("telegram_id"),
+        fields=fields or {},
+        title=body.get("title"),
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("errors") or result.get("message"))
+    return result
+
+
+# =====================================================================
+# Блок 10: постройки в населённых пунктах
+# =====================================================================
+@app.get("/api/buildings/catalog")
+def api_buildings_catalog(request: Request, country: str | None = None):
+    """Каталог построек, лимиты и слоты выбранной страны."""
+    user = _get_request_user(request)
+    target = _resolve_target_country(user, country)
+    from core.building_limits import (
+        BUILDING_CATALOG,
+        building_slots_view,
+        settlement_construction_view,
+    )
+
+    slots = building_slots_view(target)
+    stl = settlement_construction_view(target)
+    return {
+        "catalog": BUILDING_CATALOG,
+        "settlements": slots,
+        "settlement_catalog": stl["catalog"],
+        "settlement_construction": stl["settlement_construction"],
+        "road_construction": stl["road_construction"],
+        "roads": stl["roads"],
+        "settlement_limit": stl["limit"],
+        "global_concurrent_limit": 3,
+        "draft": True,
+    }
+
+
+@app.get("/api/buildings/slots")
+def api_buildings_slots(request: Request, country: str | None = None):
+    user = _get_request_user(request)
+    target = _resolve_target_country(user, country)
+    from core.building_limits import building_slots_view
+
+    return {"country": target.get("name"), "settlements": building_slots_view(target)}
+
+
+@app.post("/api/buildings/buy")
+def api_buildings_buy(request: Request, body: dict | None = None):
+    """Купить/начать стройку в выбранном населённом пункте."""
+    user = _get_request_user(request)
+    body = body or {}
+    target = _resolve_target_country(user, body.get("country"))
+    _assert_can_act_on_country(user, target, "manage_countries")
+    settlement = str(body.get("settlement") or body.get("settlement_name") or "").strip()
+    btype = str(body.get("building_type") or body.get("type") or "").strip()
+    if not settlement or not btype:
+        raise HTTPException(status_code=400, detail="Нужны settlement и building_type")
+    from core.building_limits import purchase_building
+
+    result = purchase_building(
+        str(target["name"]),
+        settlement,
+        btype,
+        admin_id=user.get("telegram_id") if is_admin(user) else None,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message") or "Покупка отклонена")
+    return result
+
+
+@app.post("/api/settlements/build")
+def api_settlement_build(request: Request, body: dict | None = None):
+    """Основать новый населённый пункт или построить трассу (правила [7])."""
+    user = _get_request_user(request)
+    body = body or {}
+    target = _resolve_target_country(user, body.get("country"))
+    _assert_can_act_on_country(user, target, "manage_countries")
+    kind = str(body.get("kind") or body.get("settlement_type") or "").strip()
+    name = str(body.get("name") or "").strip()
+    from core.building_limits import purchase_settlement
+
+    result = purchase_settlement(
+        str(target["name"]),
+        kind,
+        name,
+        admin_id=user.get("telegram_id") if is_admin(user) else None,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message") or "Строительство отклонено")
+    return result
+
+
+@app.get("/api/faction/buildings")
+def api_faction_buildings(request: Request):
+    """Военные объекты базы группировки (привязка к текстовому полю base)."""
+    user = _get_request_user(request)
+    faction = get_faction_for_user(user)
+    if not faction:
+        raise HTTPException(status_code=404, detail="Группировка не привязана")
+    from core.building_limits import (
+        BUILDING_CATALOG,
+        faction_base_name,
+        list_faction_buildings,
+    )
+
+    fid = int(faction["id"])
+    return {
+        "faction": _public_faction(dict(faction)),
+        "base_name": faction_base_name(dict(faction)),
+        "buildings": list_faction_buildings(fid),
+        "catalog": {k: v for k, v in BUILDING_CATALOG.items() if v.get("category") == "military"},
+        "concurrent_limit": 3,
+    }
+
+
+@app.post("/api/faction/buildings/buy")
+async def api_faction_building_buy(request: Request, body: dict | None = None):
+    """Купить военный объект для базы группировки."""
+    user = _get_request_user(request)
+    body = body or {}
+    faction = get_faction_for_user(user)
+    if not faction:
+        raise HTTPException(status_code=404, detail="Группировка не привязана")
+    btype = str(body.get("building_type") or body.get("type") or "").strip()
+    if not btype:
+        raise HTTPException(status_code=400, detail="Нужен building_type")
+    from core.building_limits import purchase_faction_building
+
+    result = purchase_faction_building(
+        int(faction["id"]),
+        btype,
+        admin_id=user.get("telegram_id") if is_admin(user) else None,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("message") or "Покупка отклонена")
+    try:
+        from bot.news import _publish_faction_card_update
+
+        if bot_instance is not None:
+            await _publish_faction_card_update(bot_instance, str(faction.get("name")))
+    except Exception:  # noqa: BLE001
+        pass
+    return result
 
 
 @app.get("/api/countries")
@@ -753,9 +1194,27 @@ def require_admin(request: Request):
     if not token:
         raise HTTPException(status_code=401, detail="Не авторизован")
     user = verify_session(token)
-    if not user or user.get("role") != "admin":
+    if not user or not is_admin(user):
         raise HTTPException(status_code=403, detail="Требуются права администратора")
     return user
+
+
+def require_permission(permission: str):
+    """Зависимость FastAPI: требовать конкретное право (core/roles.py)."""
+    def _dep(request: Request):
+        user = require_admin(request)
+        try:
+            from core.roles import has_permission
+
+            if not has_permission(user, permission):
+                raise HTTPException(status_code=403, detail=f"Недостаточно прав: {permission}")
+        except HTTPException:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
+        return user
+
+    return _dep
 
 
 @app.get("/api/admin/country/my")
@@ -780,7 +1239,7 @@ def api_admin_country_my(request: Request, user=Depends(require_admin)):
 
 
 @app.post("/api/admin/country/{name}/top/create")
-def api_admin_create_top_for_country(name: str, body: dict, user=Depends(require_admin)):
+def api_admin_create_top_for_country(name: str, body: dict, user=Depends(require_permission("manage_tops"))):
     """Создать топ (в т.ч. в контексте страны из админки)."""
     body = body or {}
     top_name = str(body.get("name") or f"Топ: {name}").strip()

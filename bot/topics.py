@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 from aiogram import Router, F, Bot
 from aiogram.types import Message
@@ -690,6 +691,274 @@ def _extract_anketa_field(text: str, number: int, labels: list[str]) -> str:
     return ""
 
 
+_SETTLEMENT_TYPE_WORD_RE = re.compile(
+    r"(столиц\w*|пгт|пос[её]л\w*|город\w*|с[её]л\w*|дерев\w*)",
+    re.IGNORECASE,
+)
+_SETTLEMENT_TYPE_STORAGE = {
+    "capital": "столица",
+    "pgt": "пгт",
+    "city": "город",
+    "selo": "село",
+    "poselok": "посёлок",
+    "village": "деревня",
+}
+_SETTLEMENT_COLOR_WORDS = {
+    "фиолетовый", "фиолетовая", "красный", "красная", "синий", "синяя", "зелёный", "зеленый",
+    "жёлтый", "желтый", "жёлтая", "желтая", "оранжевый", "голубой", "розовый", "коричневый",
+    "чёрный", "черный", "белый", "серый", "золотой", "серебряный", "бирюзовый", "салатовый",
+    "бордовый", "изумрудный", "цвет",
+}
+_SETTLEMENT_STOP_WORDS = {
+    "на", "в", "во", "у", "с", "со", "и", "или", "а", "но", "к", "ко", "по", "из", "до",
+    "за", "под", "над", "о", "об", "рядом", "между", "около", "возле", "где", "это",
+    "цвет", "цветом", "размер", "площадь", "территория", "территории",
+}
+_SETTLEMENT_DIRECTION_RE = re.compile(
+    r"^(?:север|юг|запад|восток|северо|юго|западо|востоко)[\w\-]*$", re.IGNORECASE
+)
+_SETTLEMENT_NAME_TOKEN_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9'’\-.]*")
+
+
+def _settlement_type_from_word(word: str) -> str:
+    low = str(word or "").lower().replace("ё", "е")
+    if low.startswith("столиц"):
+        return _SETTLEMENT_TYPE_STORAGE["capital"]
+    if "пгт" in low:
+        return _SETTLEMENT_TYPE_STORAGE["pgt"]
+    if low.startswith("город"):
+        return _SETTLEMENT_TYPE_STORAGE["city"]
+    if low.startswith("сел") or low.startswith("сёл"):
+        return _SETTLEMENT_TYPE_STORAGE["selo"]
+    if "посел" in low or "посёл" in low:
+        return _SETTLEMENT_TYPE_STORAGE["poselok"]
+    if low.startswith("дерев"):
+        return _SETTLEMENT_TYPE_STORAGE["village"]
+    return _SETTLEMENT_TYPE_STORAGE["pgt"]
+
+
+_SETTLEMENT_ORDINAL_RE = re.compile(
+    r"^(?:\d+[-.]?|первое|второе|третье|четвёртое|пятое|шестое|седьмое|восьмое|девятое|десятое)$",
+    re.IGNORECASE,
+)
+
+
+def _read_settlement_names(text: str, start: int = 0) -> tuple[list[str], int]:
+    """Прочитать одно/несколько имён НП с позиции. Имена разделяются запятыми."""
+    names: list[str] = []
+    cur: list[str] = []
+    i = start
+    n = len(text)
+
+    def _flush() -> None:
+        if cur:
+            names.append(" ".join(cur))
+            cur.clear()
+
+    while i < n:
+        m = _SETTLEMENT_NAME_TOKEN_RE.match(text, i)
+        if not m:
+            if text[i] in ",;":
+                _flush()
+            i += 1
+            continue
+        tok = m.group(0).strip("'’-.")
+        low = tok.lower()
+        if _SETTLEMENT_TYPE_WORD_RE.fullmatch(tok.strip(".")):
+            break
+        if low in _SETTLEMENT_STOP_WORDS or _SETTLEMENT_DIRECTION_RE.match(tok):
+            break
+        if _SETTLEMENT_ORDINAL_RE.match(tok):
+            # Порядковый маркер («3», «третье») — пропускаем, но имя после него читаем
+            i = m.end()
+            continue
+        if tok and tok[0].islower():
+            # Имя НП в анкете пишется с заглавной; нижний регистр — конец имени
+            break
+        if low in _SETTLEMENT_COLOR_WORDS and not cur:
+            i = m.end()
+            continue
+        if tok:
+            cur.append(tok)
+        i = m.end()
+        j = i
+        while j < n and text[j] in " \t":
+            j += 1
+        if j < n and text[j] in ",;":
+            _flush()
+            i = j + 1
+            continue
+    _flush()
+    cleaned = []
+    for name in names:
+        name = re.sub(r"\s+", " ", name).strip(" .,-–—:")
+        # Ведущий порядковый номер вида «2-» / «3)» / «1.»
+        name = re.sub(r"^\d+\s*[).\-–—]\s*", "", name).strip()
+        if len(name) < 2 or len(name) > 60:
+            continue
+        if not re.search(r"[A-Za-zА-Яа-яЁё]", name):
+            continue
+        if name.lower() in _SETTLEMENT_COLOR_WORDS:
+            continue
+        if _SETTLEMENT_TYPE_WORD_RE.fullmatch(name):
+            continue
+        cleaned.append(name)
+    return cleaned, i
+
+
+def _name_before_type(before: str) -> str | None:
+    """Имя НП, когда тип стоит после него: 'Треугольник в квадрате - столица'."""
+    text = str(before or "")
+    # Убрать скобочные пометки (цвет и т.п.) и одиночные скобки
+    text = re.sub(r"\([^)]*\)", " ", text)
+    text = text.replace("(", " ").replace(")", " ")
+    # Ведущая нумерация пункта
+    text = re.sub(r"^\s*\d+\s*[).\-–—]?\s*", "", text)
+    # Хвостовые разделители перед словом типа
+    text = text.strip(" \t:–—-.,")
+    # Если осталась конструкция вида «Имя - » — берём всё как имя (предлоги внутри допустимы)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) < 2 or len(text) > 60:
+        return None
+    # Имя не может быть просто цветом/словом цвета
+    if text.lower() in _SETTLEMENT_COLOR_WORDS or text.lower().replace(" цвет", "") in _SETTLEMENT_COLOR_WORDS:
+        return None
+    if _SETTLEMENT_TYPE_WORD_RE.search(text) and len(text.split()) <= 2:
+        return None
+    if not re.search(r"[A-Za-zА-Яа-яЁё]", text):
+        return None
+    return text
+
+
+def _anketa_settlement_block(text: str) -> str:
+    """Выделить блок 'Местоположение и название ... столицы/ПГТ' из анкеты."""
+    lines = text.splitlines()
+    start_idx = -1
+    for idx, line in enumerate(lines):
+        low = line.lower().replace("ё", "е")
+        if "местоположение" in low and ("назван" in low or "пгт" in low or "столиц" in low):
+            start_idx = idx
+            break
+    if start_idx < 0:
+        # Старый формат: пункт 7 без слова «название»
+        for idx, line in enumerate(lines):
+            low = line.lower().replace("ё", "е")
+            if re.match(r"^\s*\d+[.)]?\s*", line) and "местоположение" in low and "столиц" in low:
+                start_idx = idx
+                break
+    if start_idx < 0:
+        # Анкета без строки «Местоположение»: строка вида
+        # «7. Шапитре-сюр-Форет (столица), Пэ Сити»
+        fallback_lines: list[str] = []
+        for line in lines:
+            low = line.lower().replace("ё", "е")
+            if "столиц" in low and (
+                "(" in line or "пгт" in low or "," in line or " - " in line or "–" in line
+            ):
+                fallback_lines.append(line)
+        return "\n".join(fallback_lines[:4])
+    if start_idx < 0:
+        return ""
+    head = lines[start_idx]
+    if ":" in head:
+        block_lines = [head.split(":", 1)[1]]
+    else:
+        block_lines = [""]
+    stop_re = re.compile(
+        r"^\s*\d+\s*[.)]?\s*(?:цвет|флаг|ссылк|идеолог|количество|численность|бюджет|"
+        r"стабильност|территори|населени|солдат|арми|правител|фио|имя)",
+        re.IGNORECASE,
+    )
+    for line in lines[start_idx + 1: start_idx + 12]:
+        if stop_re.match(line):
+            break
+        block_lines.append(line)
+    return "\n".join(block_lines)
+
+
+def extract_settlements_from_anketa(text: str) -> list[dict[str, str]]:
+    """Извлечь населённые пункты из пункта анкеты 'Местоположение и название ...'.
+
+    Возвращает [{'type': 'столица'|'пгт'|..., 'name': ...}, ...] в порядке анкеты.
+    Если блок не найден/не распознан — пустой список (вызывающий использует дефолт).
+    """
+    block = _anketa_settlement_block(text or "")
+    if not block.strip():
+        return []
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(stype: str, name: str) -> None:
+        name = re.sub(r"\s+", " ", str(name or "")).strip(" .,-–—:")
+        if len(name) < 2 or len(name) > 60 or not re.search(r"[A-Za-zА-Яа-яЁё]", name):
+            return
+        if name.lower() in _SETTLEMENT_COLOR_WORDS or _SETTLEMENT_TYPE_WORD_RE.fullmatch(name):
+            return
+        key = name.casefold()
+        if key in seen:
+            return
+        seen.add(key)
+        found.append({"type": stype, "name": name})
+
+    for raw_line in block.splitlines():
+        line = re.sub(r"^\s*(?:\d+\s*[.)\]:\-–—]?\s*|[-*•]\s*)", "", raw_line).strip()
+        if not line:
+            continue
+        type_matches = list(_SETTLEMENT_TYPE_WORD_RE.finditer(line))
+        for tm in type_matches:
+            stype = _settlement_type_from_word(tm.group(1))
+            before = line[: tm.start()]
+            after = line[tm.end():]
+            in_parens = before.rstrip().endswith("(")
+            # Имя ДО типа: «Шапитре-сюр-Форет (столица)» или «Треугольник в квадрате - столица»
+            before_name = None
+            if in_parens:
+                pre = before.rstrip()
+                if pre.endswith("("):
+                    pre = pre[:-1]
+                names_before, _ = _read_settlement_names(pre, max(0, len(pre) - 60))
+                if names_before:
+                    candidate = names_before[-1]
+                    if candidate.casefold() not in _SETTLEMENT_COLOR_WORDS:
+                        before_name = candidate
+            if not before_name:
+                before_name = _name_before_type(before)
+            # Имя ПОСЛЕ типа: «Столица: X», «Пгт Бриклиг», «столица - Пи Ин»
+            after_names, _ = _read_settlement_names(after, 0)
+            if in_parens and before_name:
+                # «Имя (столица), Пэ Сити»: имя типа — before; всё после ')' — отдельные НП
+                _add(stype, before_name)
+                tail = after
+                close = tail.find(")")
+                if close >= 0:
+                    tail = tail[close + 1:]
+                extra, _ = _read_settlement_names(tail, 0)
+                for nm in extra:
+                    _add(_SETTLEMENT_TYPE_STORAGE["pgt"], nm)
+            elif after_names:
+                # У столицы может быть список через запятую: первое — столица, остальные — ПГТ
+                if stype == _SETTLEMENT_TYPE_STORAGE["capital"] and len(after_names) > 1:
+                    _add(stype, after_names[0])
+                    for nm in after_names[1:]:
+                        _add(_SETTLEMENT_TYPE_STORAGE["pgt"], nm)
+                else:
+                    for nm in after_names:
+                        _add(stype, nm)
+            elif before_name:
+                _add(stype, before_name)
+        # Направления: «на северо-западе - Горен» (если типовое слово не покрыло)
+        if re.search(r"(?:север|юг|запад|восток)[\w-]*\s*[-–—]\s*[А-ЯA-ZЁ]", line, re.IGNORECASE):
+            for dm in re.finditer(
+                r"(?:север|юг|запад|восток)[\w-]*\s*[-–—]\s*",
+                line,
+                re.IGNORECASE,
+            ):
+                names, _ = _read_settlement_names(line, dm.end())
+                for nm in names[:1]:
+                    _add(_SETTLEMENT_TYPE_STORAGE["pgt"], nm)
+    return found
+
+
 def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     """Парсит текст анкеты и создаёт/обновляет страну в countries.
     Извлекает: название, правителя, идеологию, форму правления, солдат, население, бюджет, стабильность, цвет, флаг.
@@ -834,6 +1103,9 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
     if stability is not None:
         stability = min(100, stability)
 
+    # Населённые пункты из пункта анкеты «Местоположение и название ...»
+    anketa_settlements = extract_settlements_from_anketa(text)
+
     conn = _connect()
     try:
         existing = get_country_by_name(country_name)
@@ -906,6 +1178,32 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             if stability is not None:
                 conn.execute("UPDATE countries SET stability = ? WHERE name = ?", (str(stability), country_name))
                 updates.append("stability")
+            # Названия НП из анкеты: обновляем только если сейчас стоит дефолтный
+            # стартовый набор (Столица/ПГТ 1/ПГТ 2) или список пуст — ручные правки не трогаем.
+            if anketa_settlements:
+                try:
+                    from core.population import (
+                        calculate_capacity_from_settlements,
+                        parse_settlements,
+                    )
+
+                    current = parse_settlements(existing.get("settlements_json"))
+                    default_names = {"столица", "пгт 1", "пгт 2"}
+                    current_names = {
+                        str(s.get("name") or "").strip().casefold()
+                        for s in current if isinstance(s, dict)
+                    }
+                    is_default = (not current) or current_names <= default_names
+                    if is_default:
+                        settlements_json = json.dumps(anketa_settlements, ensure_ascii=False)
+                        new_cap = int(calculate_capacity_from_settlements(settlements_json) or 0)
+                        conn.execute(
+                            "UPDATE countries SET settlements_json = ?, population_capacity = ? WHERE name = ?",
+                            (settlements_json, new_cap, country_name),
+                        )
+                        updates.append("settlements_json")
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Анкета: не удалось обновить НП для %s: %s", country_name, e)
 
             conn.execute(
                 "UPDATE countries SET status = 'active', updated_at = ? WHERE name = ?",
@@ -926,9 +1224,17 @@ def parse_anketa_and_create_country(text: str) -> dict[str, Any]:
             new_soldiers = max(0, min(int(new_soldiers), 50, max(0, int(new_population) - 1)))
             new_budget = budget if budget is not None else 100000
             new_stability = stability if stability is not None else 70
-            from core.population import START_CAPACITY, start_settlements_json
-            start_capacity = START_CAPACITY
-            start_settlements = start_settlements_json()
+            from core.population import (
+                START_CAPACITY,
+                calculate_capacity_from_settlements,
+                start_settlements_json,
+            )
+            if anketa_settlements:
+                start_settlements = json.dumps(anketa_settlements, ensure_ascii=False)
+                start_capacity = int(calculate_capacity_from_settlements(start_settlements) or START_CAPACITY)
+            else:
+                start_capacity = START_CAPACITY
+                start_settlements = start_settlements_json()
             now_iso = _now_iso()
             conn.execute(
                 """INSERT INTO countries

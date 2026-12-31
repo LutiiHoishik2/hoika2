@@ -479,6 +479,12 @@ class CountryDB:
                     country_id,
                 ),
             )
+            try:
+                from core.extra_tables import EXTRA_TABLES_SQL
+                await conn.executescript(EXTRA_TABLES_SQL)
+                await conn.execute("UPDATE users SET role = 'supreme_admin' WHERE role = 'admin'")
+            except Exception:
+                pass
             await conn.commit()
 
     async def get_all_countries(self) -> list[dict[str, Any]]:

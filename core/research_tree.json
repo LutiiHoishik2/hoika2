@@ -1472,6 +1472,383 @@
       "allowed_countries": [
         "Паониция"
       ]
+    },
+    {
+      "id": "fa_improved_rifle",
+      "name": "Улучшенные автоматы и винтовки",
+      "branch": "firearm",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_improved_barrel"
+        ]
+      },
+      "effects": "Надёжность и точность стрелкового оружия",
+      "image": "/img/research/fa_improved_rifle.svg",
+      "description": "Модернизированные автоматы и винтовки повышенной надёжности и кучности.",
+      "stats": [
+        "Калибр: 5.45–7.62 мм",
+        "Дальность: до 500 м"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_holo_sight",
+      "name": "Голографические прицелы",
+      "branch": "firearm",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_collimator"
+        ]
+      },
+      "effects": "Скорость прицеливания в ближнем бою",
+      "image": "/img/research/fa_holo_sight.svg",
+      "description": "Голографические прицелы с быстрым захватом цели для ближнего боя.",
+      "stats": [
+        "Дальность: до 200 м",
+        "Тип: голографический"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_silencer",
+      "name": "Глушители",
+      "branch": "firearm",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_improved_barrel"
+        ]
+      },
+      "effects": "Скрытность и снижение демаскировки выстрела",
+      "image": "/img/research/fa_silencer.svg",
+      "description": "Приборы малошумной стрельбы для стрелкового оружия.",
+      "stats": [
+        "Снижение звука и вспышки",
+        "Штраф к энергии на дальней дистанции"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "ar_radio",
+      "name": "Рации (базовые)",
+      "branch": "armor",
+      "level": "superlight",
+      "cost": 1000,
+      "hours": 6,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_uniform"
+        ]
+      },
+      "effects": "Связь внутри подразделения",
+      "image": "/img/research/ar_radio.svg",
+      "description": "Базовые носимые радиостанции для связи отделения.",
+      "stats": [
+        "Дальность: до 2 км",
+        "Зависимость от питания"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "ar_radio_field",
+      "name": "Полевые рации",
+      "branch": "armor",
+      "level": "light",
+      "cost": 3000,
+      "hours": 12,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "ar_radio"
+        ]
+      },
+      "effects": "Устойчивая связь подразделений",
+      "image": "/img/research/ar_radio_field.svg",
+      "description": "Рации взводного и ротного звена с увеличенной дальностью.",
+      "stats": [
+        "Дальность: до 8 км",
+        "Требует ретрансляции"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_heavy_rifle",
+      "name": "Усиленное оружие",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_improved_rifle"
+        ]
+      },
+      "effects": "Повышенная мощность и пробивная способность",
+      "image": "/img/research/fa_heavy_rifle.svg",
+      "description": "Усиленные винтовки под промежуточный патрон повышенной мощности.",
+      "stats": [
+        "Калибр: 7.62 мм",
+        "Дальность: до 700 м"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_frag_grenade",
+      "name": "Осколочные гранаты",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_gl"
+        ]
+      },
+      "effects": "Поражение пехоты в укрытиях",
+      "image": "/img/research/fa_frag_grenade.svg",
+      "description": "Ручные осколочные гранаты для ближнего боя и укрытий.",
+      "stats": [
+        "Радиус: до 5 м",
+        "Дальность броска: до 40 м"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_sniper_complex",
+      "name": "Снайперские комплексы",
+      "branch": "firearm",
+      "level": "medium",
+      "cost": 7000,
+      "hours": 24,
+      "requires": {
+        "building": null,
+        "buildings": {},
+        "previous": [
+          "fa_sniper"
+        ]
+      },
+      "effects": "Дальнее точное поражение целей",
+      "image": "/img/research/fa_sniper_complex.svg",
+      "description": "Снайперский комплекс: винтовка, оптика, дальномер и корректировщик.",
+      "stats": [
+        "Дальность: до 1500 м",
+        "Расчёт: 2 человека"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_hmg145",
+      "name": "Пулемёты до 14.5 мм",
+      "branch": "firearm",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "fa_lmg"
+        ]
+      },
+      "effects": "Подавление и поражение лёгкой техники",
+      "image": "/img/research/fa_hmg145.svg",
+      "description": "Тяжёлые пулемёты калибра до 14.5 мм для поддержки и борьбы с лёгкой техникой.",
+      "stats": [
+        "Калибр: до 14.5 мм",
+        "Дальность: до 2500 м",
+        "Расчёт: 3 человека"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_atgm",
+      "name": "ПТУР",
+      "branch": "firearm",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "fa_atgm_manpads"
+        ]
+      },
+      "effects": "Поражение бронетехники и укреплений",
+      "image": "/img/research/fa_atgm.svg",
+      "description": "Противотанковые управляемые ракеты для борьбы с бронетехникой.",
+      "stats": [
+        "Дальность: до 5 км",
+        "Расчёт: 3 человека"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_manpads",
+      "name": "ПЗРК",
+      "branch": "firearm",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "fa_atgm_manpads"
+        ]
+      },
+      "effects": "Поражение вертолётов и низколетящих целей",
+      "image": "/img/research/fa_manpads.svg",
+      "description": "Переносные зенитные ракетные комплексы для борьбы с воздушными целями.",
+      "stats": [
+        "Дальность: до 6 км",
+        "Высота: до 3.5 км"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "fa_gun105",
+      "name": "Орудия до 105 мм",
+      "branch": "firearm",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "fa_mortar120"
+        ]
+      },
+      "effects": "Артиллерийская поддержка пехоты",
+      "image": "/img/research/fa_gun105.svg",
+      "description": "Буксируемые артиллерийские орудия калибра до 105 мм.",
+      "stats": [
+        "Калибр: до 105 мм",
+        "Дальность: до 12 км",
+        "Расчёт: 6 человек"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "dr_recon_long",
+      "name": "Разведывательные дроны дальнего действия",
+      "branch": "drones",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "dr_recon"
+        ]
+      },
+      "effects": "Глубокая разведка и целеуказание",
+      "image": "/img/research/dr_recon_long.svg",
+      "description": "БПЛА глубокой разведки и корректировки огня на 40–80 км.",
+      "stats": [
+        "Дальность: до 80 км",
+        "Скорость: до 140 км/ч",
+        "Вооружение: нет"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "dr_fpv_heavy",
+      "name": "Тяжёлые FPV-дроны",
+      "branch": "drones",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "dr_fpv"
+        ]
+      },
+      "effects": "Поражение бронетехники и укреплений",
+      "image": "/img/research/dr_fpv_heavy.svg",
+      "description": "Усиленные FPV-дроны с увеличенной боевой частью.",
+      "stats": [
+        "Дальность: до 20 км",
+        "Боевая часть: 3–5 кг"
+      ],
+      "secret": false,
+      "known_to_all": false
+    },
+    {
+      "id": "pv_radar_long",
+      "name": "Радары дальнего обнаружения",
+      "branch": "pvo",
+      "level": "heavy",
+      "cost": 15000,
+      "hours": 48,
+      "requires": {
+        "building": "military_factory",
+        "buildings": {
+          "military_factory": 1
+        },
+        "previous": [
+          "pv_radar"
+        ]
+      },
+      "effects": "Дальнее обнаружение и целеуказание ПВО",
+      "image": "/img/research/pv_radar_long.svg",
+      "description": "Стационарные РЛС дальнего обнаружения воздушных и морских целей.",
+      "stats": [
+        "Обнаружение: до 200 км",
+        "Расчёт: 5 человек"
+      ],
+      "secret": false,
+      "known_to_all": false
     }
   ]
 }

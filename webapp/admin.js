@@ -31,7 +31,10 @@
                 return;
             }
             const user = await resp.json();
-            if (user.role !== "admin") {
+            // Блок 6: три админские роли + legacy admin (нормализуется сервером)
+            const ADMIN_ROLE_IDS = ["supreme_admin", "war_curator", "moderator", "admin"];
+            window.ADMIN_ME = user;
+            if (!ADMIN_ROLE_IDS.includes(user.role)) {
                 window.location.href = "/dashboard.html";
                 return;
             }
@@ -82,46 +85,108 @@
         }
     }
 
+    const ROLE_OPTIONS = [
+        { id: "supreme_admin", label: "Верховный администратор" },
+        { id: "war_curator", label: "Куратор войны" },
+        { id: "moderator", label: "Модератор" },
+        { id: "player", label: "Игрок (снять роль)" },
+    ];
+    const ROLE_LABELS = {
+        supreme_admin: "Верховный администратор",
+        war_curator: "Куратор войны",
+        moderator: "Модератор",
+        player: "Игрок",
+        admin: "Верховный администратор",
+    };
+    function normalizeRole(r) { return r === "admin" ? "supreme_admin" : (r || "player"); }
+    function canManageRoles() {
+        const me = window.ADMIN_ME;
+        return !!(me && Array.isArray(me.permissions) && me.permissions.includes("manage_roles"));
+    }
+
     function renderUsers(users = []) {
         const search = searchUsers.value.toLowerCase();
         const roleFilter = userRoleFilter.value;
 
         const filtered = users.filter(u => {
             const matchSearch = (u.name || u.telegram_username || "").toLowerCase().includes(search);
-            const matchRole = !roleFilter || u.role === roleFilter;
+            const matchRole = !roleFilter || normalizeRole(u.role) === roleFilter || u.role === roleFilter;
             return matchSearch && matchRole;
         });
 
+        const canRoles = canManageRoles();
         usersList.innerHTML = filtered.map(u => {
+            const role = normalizeRole(u.role);
             const confirmedBadge = u.is_confirmed ? '<span class="status-chip status-active">Подтверждён</span>' : '<span class="status-chip status-afk">Ожидает</span>';
-            const adminBadge = u.role === "admin" ? '<span class="status-chip status-active">Админ</span>' : '<span class="status-chip">Игрок</span>';
+            const roleBadge = `<span class="status-chip status-active">${escapeHtml(ROLE_LABELS[role] || role)}</span>`;
+            const roleSelect = canRoles ? `
+                <select id="role-select-${u.id}" class="admin-role-select" style="background:#0b1220;color:#e5e7eb;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:5px 8px;">
+                    ${ROLE_OPTIONS.map(o => `<option value="${o.id}" ${o.id === role ? "selected" : ""}>${escapeHtml(o.label)}</option>`).join("")}
+                </select>
+                <button class="btn btn-small btn-action" onclick="adminSetRole(${u.id})">Сохранить роль</button>
+                ${role !== "player" ? `<button class="btn btn-danger btn-small" onclick="adminRemoveRole(${u.id})">Снять роль</button>` : ""}
+            ` : `<span class="status-chip">${escapeHtml(ROLE_LABELS[role] || role)}</span>`;
             return `
                 <div class="country-card-item">
                     <div class="country-header-item">
                         <div class="country-name">${escapeHtml(u.telegram_username || u.telegram_id)}</div>
-                        <span class="status-chip">${adminBadge}</span>
-                        <span class="status-chip">${confirmedBadge}</span>
+                        ${roleBadge}
+                        ${confirmedBadge}
                     </div>
                     <div class="country-stats">
                         <div class="country-stat">
                             <div class="country-stat-label">Telegram ID</div>
                             <div class="country-stat-value">${u.telegram_id}</div>
                         </div>
-                        <div class="country-stat country-stat-value country-budget">${u.country_name || "—"}</div>
+                        <div class="country-stat country-stat-value country-budget">${u.country_name || u.faction_name || "—"}</div>
                     </div>
-                    <div class="country-actions">
-                        <button class="btn btn-small btn-action" onclick="adminAction('${u.id}', 'make_admin')">${u.role === 'admin' ? "Снять админа" : "Сделать админом"}</button>
-                        <button class="btn btn-danger btn-small" onclick="adminAction('${u.id}', 'ban')">${u.is_confirmed ? "Заблокировать" : "Удалить"}</button>
+                    <div class="country-actions" style="flex-wrap:wrap;gap:8px;align-items:center;">
+                        ${roleSelect}
+                        <button class="btn btn-danger btn-small" onclick="adminBanUser(${u.id})">${u.is_confirmed ? "Заблокировать" : "Удалить"}</button>
                     </div>
                 </div>
             `;
         }).join('');
     }
 
-    async function adminAction(userId, action) {
-        const endpoint = action === "make_admin" ? `/api/admin/user/${userId}/make_admin` : `/api/admin/user/${user_id}/ban`;
+    async function adminSetRole(userId) {
+        const sel = document.getElementById(`role-select-${userId}`);
+        const role = sel ? sel.value : "supreme_admin";
         try {
-            const resp = await fetch(`${APP_BASE}${endpoint}`, {
+            const resp = await fetch(`${APP_BASE}/api/admin/users/${userId}/make_admin`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({ role }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Ошибка назначения роли");
+            alert(data.message || "Роль сохранена");
+            loadUsers();
+        } catch (err) {
+            alert("Ошибка: " + err.message);
+        }
+    }
+
+    async function adminRemoveRole(userId) {
+        if (!confirm("Снять админскую роль с пользователя?")) return;
+        try {
+            const resp = await fetch(`${APP_BASE}/api/admin/users/${userId}/remove_admin`, {
+                method: "POST",
+                credentials: "include",
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Ошибка снятия роли");
+            alert(data.message || "Роль снята");
+            loadUsers();
+        } catch (err) {
+            alert("Ошибка: " + err.message);
+        }
+    }
+
+    async function adminBanUser(userId) {
+        try {
+            const resp = await fetch(`${APP_BASE}/api/admin/users/${userId}/ban`, {
                 method: "POST",
                 credentials: "include",
             });
@@ -131,6 +196,15 @@
             alert("Ошибка: " + err.message);
         }
     }
+
+    window.adminSetRole = adminSetRole;
+    window.adminRemoveRole = adminRemoveRole;
+    window.adminBanUser = adminBanUser;
+    window.adminAction = async (userId, action) => {
+        if (action === "make_admin") return adminSetRole(userId);
+        if (action === "remove_admin") return adminRemoveRole(userId);
+        if (action === "ban") return adminBanUser(userId);
+    };
 
     // =====================================================================
     // Страны

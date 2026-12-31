@@ -219,12 +219,32 @@ def validate_country_field(
         state = normalize_state(raw_data)
         return True, serialize_state(state), ""
 
+    if field == "industry_json":
+        # Промышленность хранится как JSON-объект {"factory": 2, ...} (исторически — список)
+        raw_data: Any = value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return True, "{}", ""
+            try:
+                raw_data = json.loads(text)
+            except (TypeError, ValueError):
+                return False, value, "industry_json: нужен корректный JSON-объект"
+        if not isinstance(raw_data, (dict, list)):
+            return False, value, "industry_json: ожидается JSON-объект"
+        return True, json.dumps(raw_data, ensure_ascii=False), ""
+
+    if field == "settlements_json":
+        # Принимаем JSON-массив, JSON-обёртку или человекочитаемый текст
+        from core.population import parse_settlements_input
+
+        data = parse_settlements_input(value)
+        return True, json.dumps(data, ensure_ascii=False), ""
+
     if field in _JSON_LIST_FIELDS:
         ok, data, err = _parse_json_list(field, value)
         if not ok:
             return False, value, err
-        if field == "settlements_json":
-            data = parse_settlements(data)
         return True, json.dumps(data, ensure_ascii=False), ""
 
     return True, value, ""

@@ -393,6 +393,15 @@ def init_db() -> None:
             backfill_start_industry_sync(conn)
         except Exception:
             pass
+        try:
+            from core.extra_tables import ensure_extra_tables
+            ensure_extra_tables(conn)
+        except Exception:
+            pass
+        try:
+            conn.execute("UPDATE users SET role = 'supreme_admin' WHERE role = 'admin'")
+        except Exception:
+            pass
         conn.commit()
     finally:
         conn.close()

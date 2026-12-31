@@ -360,29 +360,54 @@ def create_country(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
 
 
 def create_faction(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
-    """Создать новую группировку (фракцию) со стартовыми значениями."""
+    """Создать новую группировку (фракцию) со стартовыми значениями.
+
+    Схема factions не меняется: используются только существующие колонки.
+    Новых стартовых цифр не вводим: strength=0, budget=0 (как было),
+    reputation=0, relation=neutral.
+    """
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return False, "Нужно название группировки"
     conn = _connect()
     try:
-        cur = conn.execute("SELECT id FROM factions WHERE name = ?", (data["name"],))
+        cur = conn.execute("SELECT id FROM factions WHERE name = ?", (name,))
         if cur.fetchone():
-            return False, f"Группировка '{data['name']}' уже существует"
+            return False, f"Группировка '{name}' уже существует"
+
+        def _int(key: str, default: int = 0) -> int:
+            try:
+                return int(float(data.get(key) if data.get(key) is not None else default))
+            except (TypeError, ValueError):
+                return default
 
         conn.execute(
             """INSERT INTO factions (
-                name, strength, budget, status, owner_telegram_id, description, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                name, strength, budget, status, owner_telegram_id, description, created_at,
+                commander, base, dependency, tasks, base_country, depends_on_country,
+                relation_to_country, reputation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
-                data["name"],
-                data.get("strength", 0),
-                data.get("budget", 0),
-                data.get("status", "active"),
+                name,
+                max(0, _int("strength", 0)),
+                max(0, _int("budget", 0)),
+                str(data.get("status") or "active"),
                 data.get("owner_telegram_id"),
-                data.get("description", ""),
+                str(data.get("description") or ""),
                 _now_iso(),
+                str(data.get("commander") or data.get("leader") or ""),
+                str(data.get("base") or ""),
+                str(data.get("dependency") or ""),
+                str(data.get("tasks") or ""),
+                str(data.get("base_country") or ""),
+                str(data.get("depends_on_country") or ""),
+                str(data.get("relation_to_country") or "neutral"),
+                max(0, _int("reputation", 0)),
             ),
         )
         conn.commit()
-        return True, f"Группировка '{data['name']}' создана"
+        fid = conn.execute("SELECT id FROM factions WHERE name = ?", (name,)).fetchone()["id"]
+        return True, f"Группировка '{name}' создана (id={fid})"
     finally:
         conn.close()
 

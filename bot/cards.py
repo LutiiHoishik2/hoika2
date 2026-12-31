@@ -142,6 +142,7 @@ def build_country_card(
     country: dict[str, Any],
     prev: dict[str, Any] | None = None,
     summary: str | None = None,
+    activity: dict[str, Any] | None = None,
 ) -> str:
     """
     Собрать полную карточку страны с разделами.
@@ -208,6 +209,26 @@ def build_country_card(
     r_vh = int(safe_get(country, "r_vh") or 0)
     num_mil_factories = int(safe_get(country, "num_military_factories") or 0)
 
+    # Блок 4: активность (одобренные посты/сводки за 24ч) и суточная дельта
+    activity_line = ""
+    try:
+        if activity is None:
+            from core.population_activity import get_daily_activity
+
+            activity = get_daily_activity(str(safe_get(country, "name") or ""))
+        if activity:
+            act_delta = int(activity.get("daily_delta") if activity.get("daily_delta") is not None else activity.get("activity_delta") or 0)
+            posts = int(activity.get("posts_count") or 0)
+            reason = _esc(str(activity.get("reason_text") or activity.get("reason") or ""))
+            sign = "+" if act_delta > 0 else ""
+            activity_line = (
+                f"\n📈 Активность 24ч: постов <b>{posts}</b>, "
+                f"дельта населения за сутки <b>{sign}{act_delta}</b>"
+                + (f"\n   └ {reason}" if reason else "")
+            )
+    except Exception:  # noqa: BLE001
+        activity_line = ""
+
     # Итоги за 2 часа (краткий пересказ последних новостей)
     summary_value = summary if summary is not None else safe_get(country, "summary")
     if not summary_value:
@@ -215,12 +236,16 @@ def build_country_card(
     summary_text = _esc(str(summary_value).strip() if summary_value else "нет новых новостей")
     summary_block = f"\n<b>📝 Итоги:</b> {summary_text}"
 
+    # Блок 10: где что построено (из industry_json.settlement_buildings)
+    buildings_block = _buildings_card_block(country)
+
     lines = [
         f"<b>🏴 {name}</b>",
         f"<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
         f"<i>Правитель:</i> {ruler} | <i>Идеология:</i> {ideology}",
         "<blockquote>"
-        f"👥 Население: <b>{_fmt_int(pop)}{pop_dyn} / {_fmt_int(cap)}</b>\n"
+        f"👥 Население: <b>{_fmt_int(pop)}{pop_dyn} / {_fmt_int(cap)}</b>"
+        f"{activity_line}\n"
         f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽{budget_dyn}\n"
         f"💸 Доход: +{_fmt_money(income)} ₽ | Расход: -{_fmt_money(expenses)} ₽ /день\n"
         f"🪖 Армия: <b>{_fmt_int(army)}{army_dyn}</b>\n"
@@ -232,11 +257,67 @@ def build_country_card(
         f"⚔️ Поддержка войны: <b>{_fmt_pct(war_support)}%{war_support_dyn}</b>\n"
         f"🏛 Поддержка правительства: <b>{_fmt_pct(support_gov)}%{support_gov_dyn}</b>"
         "</blockquote>",
+    ]
+    if buildings_block:
+        lines.append(buildings_block)
+    lines.extend([
         f"<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
         summary_block,
-    ]
+    ])
 
     return "\n".join(lines)
+
+
+def _buildings_card_block(country: dict[str, Any]) -> str:
+    """Собрать компактный блок построек по населённым пунктам для карточки страны."""
+    import json as _json
+
+    try:
+        raw = safe_get(country, "industry_json")
+        if isinstance(raw, dict):
+            industry = raw
+        else:
+            industry = _json.loads(str(raw or "{}"))
+        sb = industry.get("settlement_buildings") if isinstance(industry, dict) else None
+        if not isinstance(sb, dict) or not sb:
+            return ""
+        from core.building_limits import BUILDING_CATALOG
+
+        lines = ["<b>🏗 Постройки по пунктам:</b>"]
+        # Строящиеся населённые пункты и трассы (правила [7])
+        for stl in (industry.get("settlement_construction") or [])[:4]:
+            if isinstance(stl, dict) and stl.get("name"):
+                lines.append(f"• 🏗 Новый НП: {_esc(str(stl.get('name')))} (стройка)")
+        for road in (industry.get("road_construction") or [])[:2]:
+            if isinstance(road, dict) and road.get("name"):
+                lines.append(f"• 🛣 Трасса: {_esc(str(road.get('name')))} (стройка)")
+        shown = 0
+        for settlement, entry in sb.items():
+            if shown >= 8:
+                lines.append("…")
+                break
+            if not isinstance(entry, dict):
+                continue
+            counts: dict[str, int] = {}
+            building_now: list[str] = []
+            for b in entry.get("buildings") or []:
+                if not isinstance(b, dict):
+                    continue
+                btype = str(b.get("type") or "")
+                label = (BUILDING_CATALOG.get(btype) or {}).get("name") or btype
+                if b.get("status") == "building":
+                    building_now.append(label)
+                else:
+                    counts[label] = counts.get(label, 0) + 1
+            parts = [f"{lbl} ×{n}" if n > 1 else lbl for lbl, n in sorted(counts.items())]
+            if building_now:
+                parts.append("🏗 " + ", ".join(sorted(set(building_now))))
+            if parts:
+                lines.append(f"• {_esc(str(settlement))}: {_esc(', '.join(parts))}")
+                shown += 1
+        return "\n".join(lines) if len(lines) > 1 else ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def build_country_card_short(country: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
@@ -329,24 +410,115 @@ def build_faction_card(
     summary_value = summary if summary is not None else safe_get(faction, "summary")
     summary_text = _esc(str(summary_value).strip() if summary_value else "нет новых новостей")
 
+    # Блок 1: только существующие поля. Население/счастье/поддержка войны
+    # у группировки не показываются и не начисляются.
+    leader = _esc(
+        safe_get(faction, "leader")
+        or safe_get(faction, "commander")
+        or safe_get(faction, "owner_name")
+        or "—"
+    )
+    stability_raw = safe_get(faction, "stability")
+    territories = (
+        safe_get(faction, "territories")
+        or safe_get(faction, "territory")
+        or safe_get(faction, "regions")
+    )
+    tech_light = _int(safe_get(faction, "light_tech") or safe_get(faction, "army_light_vehicles"))
+    tech_heavy = _int(safe_get(faction, "heavy_tech") or safe_get(faction, "army_heavy_wheeled"))
+    registry = (
+        safe_get(faction, "tech_registry")
+        or safe_get(faction, "registry_json")
+        or safe_get(faction, "equipment_json")
+    )
+    research_raw = safe_get(faction, "research_json")
+
+    extra_lines: list[str] = []
+    if stability_raw not in (None, ""):
+        try:
+            extra_lines.append(f"🛡 Стабильность: <b>{_fmt_pct(float(stability_raw))}%</b>")
+        except (TypeError, ValueError):
+            extra_lines.append(f"🛡 Стабильность: <b>{_esc(str(stability_raw))}</b>")
+    if tech_light or tech_heavy:
+        extra_lines.append(f"🚙 Техника: <b>{_fmt_int(tech_light)}</b> лёгкой / <b>{_fmt_int(tech_heavy)}</b> тяжёлой")
+    if registry:
+        reg_text = str(registry)
+        if len(reg_text) > 300:
+            reg_text = reg_text[:297] + "..."
+        extra_lines.append(f"📒 Реестр: {_esc(reg_text)}")
+    if research_raw:
+        try:
+            import json as _json
+
+            rstate = research_raw if isinstance(research_raw, dict) else _json.loads(str(research_raw))
+            completed = rstate.get("completed") if isinstance(rstate, dict) else None
+            active = rstate.get("active") if isinstance(rstate, dict) else None
+            done_n = len(completed or [])
+            active_n = len(active or [])
+            if done_n or active_n:
+                extra_lines.append(f"🔬 Исследования: завершено <b>{done_n}</b>, в процессе <b>{active_n}</b>")
+        except Exception:  # noqa: BLE001
+            extra_lines.append("🔬 Исследования: есть данные")
+    if territories:
+        t_text = str(territories)
+        if len(t_text) > 200:
+            t_text = t_text[:197] + "..."
+        extra_lines.append(f"🗺 Территории: {_esc(t_text)}")
+    # Объекты базы группировки (военные постройки, блок 10)
+    buildings = safe_get(faction, "buildings")
+    if isinstance(buildings, list) and buildings:
+        built_names: list[str] = []
+        building_names: list[str] = []
+        for b in buildings:
+            if not isinstance(b, dict):
+                continue
+            btype = str(b.get("building_type") or b.get("name") or "объект")
+            label = btype
+            try:
+                from core.building_limits import BUILDING_CATALOG
+
+                label = BUILDING_CATALOG.get(btype, {}).get("name") or btype
+            except Exception:  # noqa: BLE001
+                pass
+            base_tag = str(b.get("base_name") or "").strip()
+            if b.get("status") == "building":
+                building_names.append(f"{label}" + (f" ({base_tag})" if base_tag else ""))
+            else:
+                built_names.append(label)
+        if built_names:
+            extra_lines.append("🏗 Объекты базы: " + _esc(", ".join(built_names[:12])))
+        if building_names:
+            extra_lines.append("🚧 Строится: " + _esc(", ".join(building_names[:8])))
+
+    description = _esc(str(safe_get(faction, "description") or "").strip())
+
+    block_lines = [
+        f"🪖 Армия (численность): <b>{_fmt_int(strength)}</b>",
+        f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽",
+    ]
+    block_lines.extend(extra_lines)
+    block_lines.extend([
+        f"🤝 Отношение к стране: <b>{_esc(relation)}</b>",
+        f"⭐ Репутация: <b>{_fmt_int(reputation)}</b>",
+        f"🎯 Задачи: {tasks}",
+        f"📌 Статус: <b>{_esc(status)}</b>",
+    ])
+
     lines = [
         f"<b>🏛 {name}</b>",
         "<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
-        f"<i>Командир:</i> <b>{commander}</b>",
+        f"<i>Лидер/командир:</i> <b>{leader if leader != '—' else commander}</b>",
         f"<i>Зависимость:</i> {dependency}",
-        f"<i>База:</i> {base}",
+        f"<i>База/территория:</i> {base}",
         "<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
-        "<blockquote>"
-        f"👥 Численность: <b>{_fmt_int(strength)}</b>\n"
-        f"💰 Бюджет: <b>{_fmt_money(budget)}</b> ₽\n"
-        f"🤝 Отношение к стране: <b>{_esc(relation)}</b>\n"
-        f"⭐ Репутация: <b>{_fmt_int(reputation)}</b>\n"
-        f"🎯 Задачи: {tasks}\n"
-        f"📌 Статус: <b>{_esc(status)}</b>"
-        "</blockquote>",
+        "<blockquote>" + "\n".join(block_lines) + "</blockquote>",
+    ]
+    if description:
+        lines.append(f"📄 {description[:400]}")
+    lines.extend([
         "<b>━━━━━━━━━━━━━━━━━━━━━━</b>",
         f"<b>📝 Итоги:</b> {summary_text}",
-    ]
+    ])
     return "\n".join(lines)
 
 
