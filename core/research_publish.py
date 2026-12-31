@@ -68,6 +68,45 @@ def get_runtime_bot() -> Any:
         return None
 
 
+def _bot_from_token() -> Any:
+    """Отдельный транспортный бот для веб-процесса (без polling).
+
+    Нужен, когда API и бот работают в разных процессах/сервисах.
+
+    Возвращает (bot | None, created: bool).
+    """
+    try:
+        from bot.config import BOT_TOKEN
+        token = str(BOT_TOKEN or "").strip()
+        if not token:
+            log.warning("Публикация исследования: BOT_TOKEN не задан в окружении веб-процесса")
+            return None, False
+        from aiogram import Bot
+        return Bot(token=token), True
+    except Exception as e:  # noqa: BLE001
+        log.warning("Публикация исследования: не удалось создать транспортного бота: %s", e)
+        return None, False
+
+
+def _acquire_bot(bot: Any) -> tuple[Any, bool]:
+    """Вернуть (bot, created). created=True — бота нужно закрыть после отправки."""
+    if bot is not None:
+        return bot, False
+    runtime = get_runtime_bot()
+    if runtime is not None:
+        return runtime, False
+    return _bot_from_token()
+
+
+async def _close_temp_bot(bot: Any, created: bool) -> None:
+    if bot is None or not created:
+        return
+    try:
+        await bot.session.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _short_details(tech: dict[str, Any]) -> str:
     desc = str(tech.get("description") or "").strip()
     stats = [str(s).strip() for s in (tech.get("stats") or []) if str(s).strip()]
@@ -144,10 +183,9 @@ def _message_id_of(bot_result: Any) -> int | None:
 
 
 async def _send_research_card(bot: Any, text: str) -> tuple[int | None, bool]:
+    bot, created = _acquire_bot(bot)
     if bot is None:
-        bot = get_runtime_bot()
-    if bot is None:
-        log.warning("Публикация исследования пропущена: бот не запущен")
+        log.warning("Публикация исследования пропущена: нет доступного бота")
         return None, False
     try:
         msg = await bot.send_message(
@@ -162,8 +200,15 @@ async def _send_research_card(bot: Any, text: str) -> tuple[int | None, bool]:
             return None, False
         return message_id, True
     except Exception as e:  # noqa: BLE001
-        log.warning("Не удалось опубликовать карточку исследования: %s", e)
+        log.warning(
+            "Не удалось опубликовать карточку исследования (chat_id=%s, thread=%s): %s",
+            research_chat_id(),
+            research_topic_id(),
+            e,
+        )
         return None, False
+    finally:
+        await _close_temp_bot(bot, created)
 
 
 async def publish_research_start(
@@ -195,10 +240,9 @@ async def publish_research_finish(
     if published is None:
         published = message_id is not None
     if message_id is not None and published:
+        bot, created = _acquire_bot(bot)
         if bot is None:
-            bot = get_runtime_bot()
-        if bot is None:
-            log.warning("Не удалось отредактировать сообщение исследования: бот не запущен")
+            log.warning("Не удалось отредактировать сообщение исследования: нет доступного бота")
             return None, False
         try:
             await bot.edit_message_text(
@@ -214,5 +258,7 @@ async def publish_research_finish(
                 message_id,
                 e,
             )
+        finally:
+            await _close_temp_bot(bot, created)
     # Старт не выложен или редактирование не удалось — публикуем одно финальное
     return await _send_research_card(bot, build_research_finish_text(country_name, tech))

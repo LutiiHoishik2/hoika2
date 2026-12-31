@@ -50,6 +50,11 @@ class WarlordBot:
         log.info("База данных: %s", DATABASE_PATH)
 
         self.bot = Bot(token=BOT_TOKEN)
+        try:
+            import api.api as api_module
+            api_module.bot_instance = self.bot
+        except Exception:
+            pass
         self.dp = Dispatcher()
 
         # Инициализируем ядро базы данных
@@ -99,6 +104,12 @@ class WarlordBot:
             except Exception:
                 pass
         if self.bot:
+            try:
+                import api.api as api_module
+                if getattr(api_module, "bot_instance", None) is self.bot:
+                    api_module.bot_instance = None
+            except Exception:
+                pass
             await self.bot.session.close()
         log.info("Бот остановлен")
 
