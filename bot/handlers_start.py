@@ -204,6 +204,7 @@ ADMIN_KEYBOARD = InlineKeyboardMarkup(
         [InlineKeyboardButton(text="🏆 Топы", callback_data="admin:sec:tops"),
          InlineKeyboardButton(text="🧾 Логи", callback_data="admin:sec:logs")],
         [InlineKeyboardButton(text="⚙️ Настройки", callback_data="admin:sec:settings")],
+        [InlineKeyboardButton(text="📰 Проверить все новости", callback_data="admin:check_all_news")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
@@ -261,6 +262,7 @@ def _admin_section_view(section: str) -> tuple[str, InlineKeyboardMarkup]:
         rows = [
             [_b("🔐 Security", "admin:logs:security"), _b("💥 Errors", "admin:logs:error")],
             [_b("📝 Changes", "admin:logs:changes")],
+            [_b("📰 Проверить все новости", "admin:check_all_news")],
         ]
     else:
         return _admin_settings_view()
@@ -313,6 +315,10 @@ def _admin_settings_view() -> tuple[str, InlineKeyboardMarkup]:
             [
                 InlineKeyboardButton(text="📊 Отчёт по токенам", callback_data="admin:tokens"),
                 InlineKeyboardButton(text="🔗 Привязки", callback_data="admin:binds"),
+            ],
+            [
+                InlineKeyboardButton(text="🔄 Обработать темы", callback_data="admin:process_topics"),
+                InlineKeyboardButton(text="▶️ Запустить цикл", callback_data="admin:process"),
             ],
             [
                 InlineKeyboardButton(text="⬅️ Назад", callback_data="admin:menu"),
