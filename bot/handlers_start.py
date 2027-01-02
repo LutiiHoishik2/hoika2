@@ -1242,7 +1242,8 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
             await status_msg.edit_text(
                 f"🔄 Проверка новостей: проверено {stats.get('checked', 0)}/{stats.get('total', 0)}, "
                 f"применено событий {stats.get('events_applied', 0)}, "
-                f"other {stats.get('other_skipped', 0)}, ошибок {stats.get('errors', 0)}..."
+                f"other {stats.get('other_skipped', 0)}, отложено {stats.get('deferred', 0)}, "
+                f"ошибок {stats.get('errors', 0)}..."
             )
         except Exception:  # noqa: BLE001
             pass
@@ -1261,6 +1262,12 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
                 f"Дублей событий пропущено: {stats.get('skipped', 0)}\n"
                 f"Ошибок: {stats.get('errors', 0)}"
             )
+            if stats.get("deferred"):
+                text += f"\n⚠️ Отложено (LLM недоступен): {stats.get('deferred', 0)}"
+            if stats.get("llm_error"):
+                text += f"\nПричина: {stats.get('llm_error')}"
+            elif not stats.get("checked"):
+                text += "\n⚠️ Новости не проверены: нет активных стран в БД или обработка недоступна."
         if status_msg is not None:
             try:
                 await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
@@ -1270,6 +1277,12 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
             await cb.message.answer(text, parse_mode=ParseMode.HTML)
     except Exception as e:  # noqa: BLE001
         log.exception("Ошибка проверки всех новостей: %s", e)
+        err_text = f"❌ Ошибка проверки новостей: {type(e).__name__}: {e}"
+        if status_msg is not None:
+            try:
+                await status_msg.edit_text(err_text[:4000])
+            except Exception:  # noqa: BLE001
+                pass
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 

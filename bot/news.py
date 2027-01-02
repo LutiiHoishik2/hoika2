@@ -4620,6 +4620,7 @@ async def process_pending_news(
     other_skipped = 0
     untrusted_skipped = 0
     pre_wipe_skipped = 0
+    deferred = 0
     errors = 0
     error_ids: list[int] = []
     changed_country_names: set[str] = set()
@@ -4920,7 +4921,7 @@ async def process_pending_news(
                 set_news_processed(news_id, 0)
             except Exception:  # noqa: BLE001
                 pass
-            skipped_events += 1
+            deferred += 1
             continue
         except Exception as e:
             log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
@@ -4962,6 +4963,7 @@ async def process_pending_news(
             "other_skipped": other_skipped,
             "untrusted_skipped": untrusted_skipped,
             "pre_wipe_skipped": pre_wipe_skipped,
+            "deferred": deferred,
             "errors": errors,
             "error_ids": error_ids,
             "changed_country_names": sorted(changed_country_names),
@@ -5027,6 +5029,8 @@ async def check_all_news(
         "updated_countries": 0,
         "skipped": 0,
         "other_skipped": 0,
+        "deferred": 0,
+        "llm_error": None,
         "errors": 0,
         "changed_country_names": [],
         "error_ids": [],
@@ -5036,6 +5040,24 @@ async def check_all_news(
         return stats
     stats["total"] = len(rows)
     ids = [int(r["id"]) for r in rows]
+
+    # Проверка доступности LLM до сброса processed: если провайдеры не настроены
+    # или активна пауза после сбоев — не крутим новости вхолостую.
+    if not (
+        DEEPSEEK_API_KEY
+        or GROQ_API_KEY
+        or (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN)
+    ):
+        stats["deferred"] = stats["total"]
+        stats["llm_error"] = "LLM-провайдеры не настроены (нет API-ключей)"
+        log.warning("Проверка всех новостей: %s", stats["llm_error"])
+        return stats
+    if time.monotonic() < _llm_skip_until:
+        wait_left = max(1, int(_llm_skip_until - time.monotonic()))
+        stats["deferred"] = stats["total"]
+        stats["llm_error"] = f"LLM на паузе после сбоев, повторите через ~{wait_left} с"
+        log.warning("Проверка всех новостей: %s", stats["llm_error"])
+        return stats
 
     # Block 2: кнопка берёт ВСЕ новости темы (после WIPE_DATE) независимо от processed/времени.
     # Сбрасываем processed=0, чтобы process_pending_news переобработал их;
@@ -5081,11 +5103,13 @@ async def check_all_news(
             stats["errors"] += 1
             break
         batch_errors = int(batch_stats.get("errors", 0) or 0)
+        batch_deferred = int(batch_stats.get("deferred", 0) or 0)
         stats["checked"] += int(batch_stats.get("checked", processed) or 0)
         stats["applied"] += int(batch_stats.get("events_applied", 0) or 0)
         stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
         stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
         stats["other_skipped"] += int(batch_stats.get("other_skipped", 0) or 0)
+        stats["deferred"] += batch_deferred
         stats["errors"] += batch_errors
         err_ids = [int(x) for x in (batch_stats.get("error_ids") or [])]
         for eid in err_ids:
@@ -5096,6 +5120,12 @@ async def check_all_news(
         stats["updated_countries"] = len(changed_names)
         stats["changed_country_names"] = sorted(changed_names)
         await _notify()
+        if batch_deferred > 0:
+            # LLM временно недоступен/таймаут — остальные новости не крутим,
+            # сообщаем их как отложенные (processed=0, будут взяты при повторе)
+            stats["llm_error"] = stats.get("llm_error") or "LLM временно недоступен (таймаут/пауза)"
+            stats["deferred"] += max(0, stats["total"] - stats["checked"])
+            break
         if processed == 0 and batch_errors == 0:
             break
         if processed == 0 and batch_errors > 0 and not err_ids:
@@ -5103,8 +5133,8 @@ async def check_all_news(
 
     log.info(
         "Проверка всех новостей завершена: проверено %d из %d, применено событий %d, "
-        "обновлено стран %d, пропущено other %d, ошибок %d",
+        "обновлено стран %d, пропущено other %d, отложено %d, ошибок %d",
         stats["checked"], stats["total"], stats["events_applied"],
-        stats["updated_countries"], stats["other_skipped"], stats["errors"],
+        stats["updated_countries"], stats["other_skipped"], stats["deferred"], stats["errors"],
     )
     return stats
