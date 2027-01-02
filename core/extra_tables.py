@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS faction_buildings (
     built_at TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS error_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    context TEXT,
+    message TEXT,
+    created_at TEXT
+);
 """
 
 

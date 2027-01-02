@@ -1002,21 +1002,28 @@ def reset_import_state(topic_id: int | None = None) -> int:
         conn.close()
 
 
-def get_pending_news(limit: int = 10, thread_id: int | None = None) -> list[dict]:
+def get_pending_news(
+    limit: int = 10,
+    thread_id: int | None = None,
+    exclude_ids: set[int] | list[int] | None = None,
+) -> list[dict]:
     """Получить необработанные новости (по limit штук).
-    Если передан thread_id — только из указанной темы."""
+    Если передан thread_id — только из указанной темы.
+    exclude_ids — id, которые временно пропустить (например, «застрявшие» с ошибкой)."""
     conn = _connect()
     try:
+        sql = "SELECT * FROM pending_news WHERE processed = 0"
+        params: list[Any] = []
         if thread_id is not None:
-            cur = conn.execute(
-                "SELECT * FROM pending_news WHERE processed = 0 AND thread_id = ? ORDER BY id ASC LIMIT ?",
-                (thread_id, limit),
-            )
-        else:
-            cur = conn.execute(
-                "SELECT * FROM pending_news WHERE processed = 0 ORDER BY id ASC LIMIT ?",
-                (limit,),
-            )
+            sql += " AND thread_id = ?"
+            params.append(thread_id)
+        if exclude_ids:
+            ex = sorted({int(x) for x in exclude_ids})
+            sql += f" AND id NOT IN ({','.join('?' for _ in ex)})"
+            params.extend(ex)
+        sql += " ORDER BY id ASC LIMIT ?"
+        params.append(limit)
+        cur = conn.execute(sql, params)
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
@@ -1199,6 +1206,19 @@ def mark_news_processed(news_id: int) -> None:
                 "UPDATE pending_news SET processed = 1 WHERE id = ?",
                 (news_id,),
             )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def set_news_processed(news_id: int, processed: int) -> None:
+    """Точечно выставить processed конкретной новости (для сброса processed=0 при ошибке)."""
+    conn = _connect()
+    try:
+        conn.execute(
+            "UPDATE pending_news SET processed = ? WHERE id = ?",
+            (1 if processed else 0, news_id),
+        )
         conn.commit()
     finally:
         conn.close()

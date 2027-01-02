@@ -167,34 +167,62 @@ class Scheduler:
             except asyncio.CancelledError:
                 break
 
-    async def _process_news_batch(self, batch_size: int = _NEWS_BATCH_SIZE) -> tuple[int, int]:
+    async def _process_news_batch(
+        self,
+        batch_size: int = _NEWS_BATCH_SIZE,
+        exclude_ids: set[int] | list[int] | None = None,
+        stats: dict | None = None,
+    ) -> tuple[int, int]:
         """Обработать одну пачку pending_news (под блокировкой, без дублей)."""
         if not (TARGET_CHAT_ID and NEWS_TOPIC_ID and self.bot):
             return 0, 0
         async with self._news_lock:
             return await process_pending_news(
-                self.bot, batch_size=batch_size, thread_id=NEWS_TOPIC_ID
+                self.bot,
+                batch_size=batch_size,
+                thread_id=NEWS_TOPIC_ID,
+                stats=stats,
+                exclude_ids=exclude_ids,
             )
 
     async def _news_loop(self) -> None:
-        """Частая обработка очереди новостей, чтобы события применялись без ожидания 2 часов."""
+        """Частая обработка очереди новостей, чтобы события применялись без ожидания 2 часов.
+        Пачки обрабатываются до опустошения очереди без молчаливого обрезания."""
         interval = max(30, max(1, UPDATE_INTERVAL_MINUTES) * 60)
         while self._running:
             processed_any = False
             try:
-                for _ in range(_NEWS_MAX_BATCHES_PER_TICK):
-                    processed, updated = await self._process_news_batch()
-                    if not processed:
-                        break
-                    processed_any = True
-                    log.info(
-                        "Фоновая обработка новостей: обработано %d, обновлено стран %d",
-                        processed,
-                        updated,
+                try:
+                    from bot.news import reset_unconfirmed_news
+
+                    reset_unconfirmed_news(int(NEWS_TOPIC_ID))
+                except Exception:  # noqa: BLE001
+                    pass
+                exclude_ids: set[int] = set()
+                for _batch_no in range(100000):
+                    batch_stats: dict = {}
+                    processed, updated = await self._process_news_batch(
+                        exclude_ids=exclude_ids, stats=batch_stats
                     )
-                    if processed < _NEWS_BATCH_SIZE:
+                    batch_errors = int(batch_stats.get("errors", 0) or 0)
+                    err_ids = [int(x) for x in (batch_stats.get("error_ids") or [])]
+                    for eid in err_ids:
+                        exclude_ids.add(eid)
+                    if processed:
+                        processed_any = True
+                        log.info(
+                            "Фоновая обработка новостей: обработано %d, обновлено стран %d "
+                            "(other %d, ошибок %d)",
+                            processed,
+                            updated,
+                            int(batch_stats.get("other_skipped", 0) or 0),
+                            batch_errors,
+                        )
+                        await asyncio.sleep(_NEWS_MIN_SLEEP_SECONDS / 4)
+                    if processed == 0 and batch_errors == 0:
                         break
-                    await asyncio.sleep(1)
+                    if processed == 0 and batch_errors > 0 and not err_ids:
+                        break
             except asyncio.CancelledError:
                 break
             except Exception as exc:  # noqa: BLE001

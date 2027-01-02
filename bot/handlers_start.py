@@ -80,7 +80,8 @@ START_KEYBOARD = ReplyKeyboardMarkup(
 
 
 def _start_webapp_keyboard() -> InlineKeyboardMarkup | None:
-    """Инлайн-кнопки WebApp: сайт, заявки, стройка, набор группировки (блоки 3/9/10)."""
+    """Инлайн-кнопки WebApp: сайт, заявки, стройка.
+    Кнопки-дубли набора/мобилизации удалены — действия идут через посты в теме новостей."""
     if not WEBAPP_URL:
         return None
     base = WEBAPP_URL.rstrip("/")
@@ -99,7 +100,6 @@ def _start_webapp_keyboard() -> InlineKeyboardMarkup | None:
                 _btn("🔫 Заявка на технику/оружие", "#weapon-request"),
                 _btn("🏗 Построить / купить", "#buildings"),
             ],
-            [_btn("📣 Набор в группировку", "#faction-recruit")],
         ]
     )
 
@@ -110,8 +110,8 @@ async def cmd_start(message: Message) -> None:
         "🤖 <b>Warlord RP Bot</b>\n\n"
         "Я — ассистент по WARLORD RP.\n"
         "Используйте кнопки ниже или команды /help, /admin.\n\n"
-        "🌐 Через сайт можно подать заявку на технику/оружие, построить объект "
-        "в населённом пункте и пополнить группировку.",
+        "🌐 Через сайт можно подать заявку на технику/оружие и построить объект "
+        "в населённом пункте. Набор и мобилизация выполняются через посты в теме новостей.",
         reply_markup=START_KEYBOARD,
         parse_mode=ParseMode.HTML,
     )
@@ -446,13 +446,13 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
     if cb.from_user.id != ADMIN_ID:
         await cb.answer("❌ Только для админа.")
         return
-    await cb.answer("ИИ сверяет каждую новость с БД...")
+    await cb.answer("Проверяю все новости темы...")
     from .news import check_all_news
 
     bot = cb.message.bot
     status_msg = None
     try:
-        status_msg = await cb.message.answer("🔄 Проверка новостей: ИИ сверяет каждую новость с БД...")
+        status_msg = await cb.message.answer("🔄 Проверка новостей темы 65881...")
     except Exception:  # noqa: BLE001
         status_msg = None
 
@@ -461,26 +461,26 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
             return
         try:
             await status_msg.edit_text(
-                f"🔄 Проверка новостей: ИИ сверил с БД {stats.get('audited', 0)}/{stats.get('total', 0)}, "
-                f"уже применено {stats.get('already_applied', 0)}, "
-                f"применено событий {stats.get('events_applied', 0)}..."
+                f"🔄 Проверка новостей: проверено {stats.get('checked', 0)}/{stats.get('total', 0)}, "
+                f"применено событий {stats.get('events_applied', 0)}, "
+                f"other {stats.get('other_skipped', 0)}, ошибок {stats.get('errors', 0)}..."
             )
         except Exception:  # noqa: BLE001
             pass
 
     try:
         stats = await check_all_news(bot, progress_cb=_progress)
-        if not stats.get("checked"):
-            text = "✅ Все новости уже обработаны"
+        if not stats.get("total"):
+            text = "✅ Новостей для проверки нет"
         else:
             text = (
                 "✅ <b>Проверка новостей завершена</b>\n\n"
-                f"Проверено {stats.get('checked', 0)} новостей, "
-                f"применено {stats.get('events_applied', 0)} событий, "
-                f"обновлено {stats.get('updated_countries', 0)} стран, "
-                f"пропущено {stats.get('skipped', 0)}\n"
-                f"ИИ сверил с БД: {stats.get('ai_verified', 0)}; "
-                f"уже были применены: {stats.get('already_applied', 0)}"
+                f"Проверено: {stats.get('checked', 0)} из {stats.get('total', 0)}\n"
+                f"Применено событий: {stats.get('events_applied', 0)} "
+                f"(стран обновлено: {stats.get('updated_countries', 0)})\n"
+                f"Пропущено (other): {stats.get('other_skipped', 0)}\n"
+                f"Дублей событий пропущено: {stats.get('skipped', 0)}\n"
+                f"Ошибок: {stats.get('errors', 0)}"
             )
         if status_msg is not None:
             try:
@@ -492,6 +492,22 @@ async def admin_check_all_news(cb: CallbackQuery) -> None:
     except Exception as e:  # noqa: BLE001
         log.exception("Ошибка проверки всех новостей: %s", e)
         await cb.answer(f"❌ Ошибка: {e}", show_alert=True)
+
+
+@router.callback_query(
+    F.data.startswith("recruit")
+    | F.data.startswith("faction_recruit")
+    | F.data.startswith("faction:recruit")
+    | F.data.startswith("faction-recruit")
+    | F.data.startswith("mobiliz")
+    | F.data.startswith("call_up")
+    | F.data.startswith("admin:recruit")
+    | F.data.startswith("admin:mobiliz")
+    | F.data.startswith("admin:call_up")
+)
+async def old_duplicate_action_cb(cb: CallbackQuery) -> None:
+    """Block 3: старые кнопки-дубли (набор/мобилизация) — только ответ, без изменения БД."""
+    await cb.answer("Это действие выполняется через пост в теме новостей", show_alert=True)
 
 
 @router.callback_query(F.data == "admin:publish_cards")

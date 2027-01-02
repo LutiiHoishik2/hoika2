@@ -1418,131 +1418,144 @@ async def process_applications(bot: Bot) -> dict[str, int]:
     if repaired:
         log.info("Исправлены имена группировок после старого парсера: %d", repaired)
 
-    # 1. Читаем из topic_queue (ручная обработка админом)
-    items = get_unprocessed_by_topic(TOPIC_APPLICATIONS, limit=100)
+    # 1. Читаем из topic_queue (ручная обработка админом) — все пачки до опустошения
+    for _batch_no in range(10000):
+        items = get_unprocessed_by_topic(TOPIC_APPLICATIONS, limit=100)
+        if not items:
+            break
+        for item in items:
+            qid = item["id"]
+            text = item["content"]
+            try:
+                if _is_template_post(text):
+                    log.debug("Очередь анкет: шаблон/инструкция пропущены id=%s", qid)
+                    mark_topic_message_processed(qid)
+                    continue
+                verdict = await check_application_with_ai(text)
+                status = verdict.get("status", "неизвестно")
+                country_name = verdict.get("country_name")
+                ruler = verdict.get("ruler")
 
-    for item in items:
-        qid = item["id"]
-        text = item["content"]
-        try:
-            if _is_template_post(text):
-                log.debug("Очередь анкет: шаблон/инструкция пропущены id=%s", qid)
+                # Fallback: если LLM не определил статус, пробуем ключевые слова
+                if status == "неизвестно":
+                    fallback = check_application_fallback(text)
+                    if fallback.get("status") != "неизвестно":
+                        log.info("Fallback распознал анкету: %s", fallback)
+                        status = fallback["status"]
+                        country_name = fallback.get("country_name")
+                        ruler = fallback.get("ruler")
+
+                if status == "принято" and country_name:
+                    # Определяем тип: страна или группировка
+                    atype = _detect_anketa_type(text)
+
+                    if atype == "faction":
+                        result = parse_anketa_and_create_faction(text)
+                        if result["ok"]:
+                            log.info(
+                                "Анкета принята: группировка '%s' %s (%s)",
+                                result["faction_name"], result["action"], result["message"],
+                            )
+                            stats["принято"] += 1
+                        else:
+                            log.error("Не удалось создать группировку '%s': %s", country_name, result["message"])
+                            stats["ошибок"] += 1
+                    else:
+                        # Проверяем, не существует ли уже такая страна
+                        existing = get_country_by_name(country_name)
+                        if existing:
+                            log.warning("Страна '%s' уже существует в БД, пропускаем", country_name)
+                            mark_topic_message_processed(qid)
+                            stats["неизвестно"] += 1
+                            continue
+
+                        # Создаём страну через прямой SQL (парсим все поля из текста)
+                        result = parse_anketa_and_create_country(text)
+                        if result["ok"]:
+                            log.info("Анкета принята: страна '%s' создана (%s)", country_name, result["message"])
+                            stats["принято"] += 1
+                        else:
+                            log.error("Не удалось создать страну '%s': %s", country_name, result["message"])
+                            stats["ошибок"] += 1
+                elif status == "отклонено":
+                    log.info("Анкета отклонена ИИ: %s", text[:100])
+                    stats["отклонено"] += 1
+                else:
+                    log.info("Анкета: статус不明 (%s), пропускаем: %s", status, text[:100])
+                    stats["неизвестно"] += 1
+
                 mark_topic_message_processed(qid)
-                continue
-            verdict = await check_application_with_ai(text)
-            status = verdict.get("status", "неизвестно")
-            country_name = verdict.get("country_name")
-            ruler = verdict.get("ruler")
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ошибка обработки анкеты id=%s: %s", qid, e)
+                mark_topic_message_processed(qid)
+                stats["ошибок"] += 1
 
-            # Fallback: если LLM не определил статус, пробуем ключевые слова
-            if status == "неизвестно":
-                fallback = check_application_fallback(text)
-                if fallback.get("status") != "неизвестно":
-                    log.info("Fallback распознал анкету: %s", fallback)
-                    status = fallback["status"]
-                    country_name = fallback.get("country_name")
-                    ruler = fallback.get("ruler")
+    # 2. Читаем pending_news от userbot (thread_id=ANKETA_TOPIC_ID, country_name IS NULL) — все пачки
+    from .db import get_pending_news_by_topic_null_country, mark_news_processed as mark_pending_processed
 
-            if status == "принято" and country_name:
-                # Определяем тип: страна или группировка
+    for _batch_no in range(10000):
+        pending = get_pending_news_by_topic_null_country(ANKETA_TOPIC_ID, limit=100)
+        if not pending:
+            break
+        seen_anketa_keys: set[tuple] = set()
+        progressed = False
+        for news in pending:
+            news_id = news["id"]
+            text = news["content"] or ""
+            msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
+            if news.get("message_id") is not None:
+                if msg_key in seen_anketa_keys:
+                    mark_pending_processed(news_id)
+                    progressed = True
+                    continue
+                seen_anketa_keys.add(msg_key)
+            try:
+                if _is_template_post(text):
+                    log.debug("Userbot анкета: шаблон/инструкция пропущены id=%s", news_id)
+                    mark_pending_processed(news_id)
+                    progressed = True
+                    continue
+                # Определяем тип анкеты: страна или группировка
                 atype = _detect_anketa_type(text)
+                if atype == "unknown":
+                    # Обычные сообщения/вердикты/оффтоп в теме анкет — не ошибка
+                    log.debug("Userbot анкета: не анкета, пропущено id=%s", news_id)
+                    mark_pending_processed(news_id)
+                    progressed = True
+                    continue
 
                 if atype == "faction":
                     result = parse_anketa_and_create_faction(text)
                     if result["ok"]:
                         log.info(
-                            "Анкета принята: группировка '%s' %s (%s)",
+                            "Userbot анкета: группировка '%s' %s (%s)",
                             result["faction_name"], result["action"], result["message"],
                         )
                         stats["принято"] += 1
+                    elif result.get("action") == "skipped":
+                        log.debug("Userbot анкета: пропущено (%s)", result["message"])
                     else:
-                        log.error("Не удалось создать группировку '%s': %s", country_name, result["message"])
+                        log.warning("Userbot анкета: не удалось распарсить группировку: %s", result["message"])
                         stats["ошибок"] += 1
                 else:
-                    # Проверяем, не существует ли уже такая страна
-                    existing = get_country_by_name(country_name)
-                    if existing:
-                        log.warning("Страна '%s' уже существует в БД, пропускаем", country_name)
-                        mark_topic_message_processed(qid)
-                        stats["неизвестно"] += 1
-                        continue
-
-                    # Создаём страну через прямой SQL (парсим все поля из текста)
                     result = parse_anketa_and_create_country(text)
                     if result["ok"]:
-                        log.info("Анкета принята: страна '%s' создана (%s)", country_name, result["message"])
+                        log.info("Userbot анкета: страна '%s' %s (%s)", result["country_name"], result["action"], result["message"])
                         stats["принято"] += 1
+                    elif result.get("action") == "skipped":
+                        log.debug("Userbot анкета: пропущено (%s)", result["message"])
                     else:
-                        log.error("Не удалось создать страну '%s': %s", country_name, result["message"])
+                        log.warning("Userbot анкета: не удалось распарсить: %s", result["message"])
                         stats["ошибок"] += 1
-            elif status == "отклонено":
-                log.info("Анкета отклонена ИИ: %s", text[:100])
-                stats["отклонено"] += 1
-            else:
-                log.info("Анкета: статус不明 (%s), пропускаем: %s", status, text[:100])
-                stats["неизвестно"] += 1
-
-            mark_topic_message_processed(qid)
-        except Exception as e:  # noqa: BLE001
-            log.exception("Ошибка обработки анкеты id=%s: %s", qid, e)
-            mark_topic_message_processed(qid)
-            stats["ошибок"] += 1
-
-    # 2. Читаем pending_news от userbot (thread_id=ANKETA_TOPIC_ID, country_name IS NULL)
-    from .db import get_pending_news_by_topic_null_country, mark_news_processed as mark_pending_processed
-
-    pending = get_pending_news_by_topic_null_country(ANKETA_TOPIC_ID, limit=100)
-    seen_anketa_keys: set[tuple] = set()
-    for news in pending:
-        news_id = news["id"]
-        text = news["content"] or ""
-        msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
-        if news.get("message_id") is not None:
-            if msg_key in seen_anketa_keys:
                 mark_pending_processed(news_id)
-                continue
-            seen_anketa_keys.add(msg_key)
-        try:
-            if _is_template_post(text):
-                log.debug("Userbot анкета: шаблон/инструкция пропущены id=%s", news_id)
+                progressed = True
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ошибка обработки userbot анкеты id=%s: %s", news_id, e)
                 mark_pending_processed(news_id)
-                continue
-            # Определяем тип анкеты: страна или группировка
-            atype = _detect_anketa_type(text)
-            if atype == "unknown":
-                # Обычные сообщения/вердикты/оффтоп в теме анкет — не ошибка
-                log.debug("Userbot анкета: не анкета, пропущено id=%s", news_id)
-                mark_pending_processed(news_id)
-                continue
-
-            if atype == "faction":
-                result = parse_anketa_and_create_faction(text)
-                if result["ok"]:
-                    log.info(
-                        "Userbot анкета: группировка '%s' %s (%s)",
-                        result["faction_name"], result["action"], result["message"],
-                    )
-                    stats["принято"] += 1
-                elif result.get("action") == "skipped":
-                    log.debug("Userbot анкета: пропущено (%s)", result["message"])
-                else:
-                    log.warning("Userbot анкета: не удалось распарсить группировку: %s", result["message"])
-                    stats["ошибок"] += 1
-            else:
-                result = parse_anketa_and_create_country(text)
-                if result["ok"]:
-                    log.info("Userbot анкета: страна '%s' %s (%s)", result["country_name"], result["action"], result["message"])
-                    stats["принято"] += 1
-                elif result.get("action") == "skipped":
-                    log.debug("Userbot анкета: пропущено (%s)", result["message"])
-                else:
-                    log.warning("Userbot анкета: не удалось распарсить: %s", result["message"])
-                    stats["ошибок"] += 1
-            mark_pending_processed(news_id)
-        except Exception as e:  # noqa: BLE001
-            log.exception("Ошибка обработки userbot анкеты id=%s: %s", news_id, e)
-            mark_pending_processed(news_id)
-            stats["ошибок"] += 1
+                stats["ошибок"] += 1
+                progressed = True
+        if not progressed:
+            break
 
     # Удаляем ошибочные faction-записи, которые turned out to be countries
     removed = cleanup_wrong_factions()
@@ -1560,46 +1573,49 @@ async def process_news_from_queue(bot: Bot) -> int:
     """Переносит необработанные новости из темы новостей в pending_news,
     откуда их подхватит process_pending_news (извлечение событий + карточки стран)."""
     from .db import get_active_countries, save_pending_news
-    from .news_sources import is_trusted_news_source
+    from .news_sources import is_untrusted_news_source
 
-    items = get_unprocessed_by_topic(TOPIC_NEWS_COUNTRIES, limit=50)
     processed = 0
-    for item in items:
-        qid = item["id"]
-        text = item["content"]
-        try:
-            sender_id = item.get("sender_id")
-            sender_chat_id = item.get("sender_chat_id")
-            sender_chat_username = item.get("sender_chat_username")
-            if not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username):
-                log.warning(
-                    "Новость из topic_queue id=%s отклонена: недоверенный источник "
-                    "(sender_id=%s, sender_chat_id=%s, username=%s)",
-                    qid, sender_id, sender_chat_id, sender_chat_username,
+    for _batch_no in range(10000):
+        items = get_unprocessed_by_topic(TOPIC_NEWS_COUNTRIES, limit=50)
+        if not items:
+            break
+        for item in items:
+            qid = item["id"]
+            text = item["content"]
+            try:
+                sender_id = item.get("sender_id")
+                sender_chat_id = item.get("sender_chat_id")
+                sender_chat_username = item.get("sender_chat_username")
+                if is_untrusted_news_source(sender_id, sender_chat_id, sender_chat_username):
+                    log.warning(
+                        "Новость из topic_queue id=%s отклонена: недоверенный источник "
+                        "(sender_id=%s, sender_chat_id=%s, username=%s)",
+                        qid, sender_id, sender_chat_id, sender_chat_username,
+                    )
+                    mark_topic_message_processed(qid)
+                    continue
+
+                # Пробуем определить страну по названию/алиасу в тексте
+                countries = get_active_countries()
+                found_countries = _find_countries_in_text(text, countries)
+                country_name = found_countries[0] if found_countries else None
+
+                save_pending_news(
+                    country_name=country_name,
+                    content=text,
+                    message_id=item["message_id"],
+                    chat_id=item.get("chat_id") or TARGET_CHAT_ID,
+                    thread_id=item.get("thread_id") or TOPIC_NEWS_COUNTRIES,
+                    sender_id=sender_id,
+                    sender_chat_id=sender_chat_id,
+                    sender_chat_username=sender_chat_username,
                 )
                 mark_topic_message_processed(qid)
-                continue
-
-            # Пробуем определить страну по названию/алиасу в тексте
-            countries = get_active_countries()
-            found_countries = _find_countries_in_text(text, countries)
-            country_name = found_countries[0] if found_countries else None
-
-            save_pending_news(
-                country_name=country_name,
-                content=text,
-                message_id=item["message_id"],
-                chat_id=item.get("chat_id") or TARGET_CHAT_ID,
-                thread_id=item.get("thread_id") or TOPIC_NEWS_COUNTRIES,
-                sender_id=sender_id,
-                sender_chat_id=sender_chat_id,
-                sender_chat_username=sender_chat_username,
-            )
-            mark_topic_message_processed(qid)
-            processed += 1
-        except Exception as e:  # noqa: BLE001
-            log.exception("Ошибка переноса новости из очереди id=%s: %s", qid, e)
-            mark_topic_message_processed(qid)
+                processed += 1
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ошибка переноса новости из очереди id=%s: %s", qid, e)
+                mark_topic_message_processed(qid)
 
     return processed
 
@@ -1636,64 +1652,74 @@ async def process_all_topics(bot: Bot) -> dict[str, Any]:
         app_stats = await process_applications(bot)
         total_processed += sum(app_stats.values())
 
-    # 2. Собираем все необработанные сообщения из новостных тем в pending_news
-    from .news_sources import is_trusted_news_source
+    # 2. Собираем все необработанные сообщения из новостных тем в pending_news (все пачки)
+    from .news_sources import is_untrusted_news_source
 
     for topic_id in NEWS_TOPICS:
         if not topic_id:
             continue
-        items = get_unprocessed_by_topic(topic_id, limit=200)
-        for item in items:
-            qid = item["id"]
-            text = item["content"]
-            try:
-                sender_id = item.get("sender_id")
-                sender_chat_id = item.get("sender_chat_id")
-                sender_chat_username = item.get("sender_chat_username")
-                if not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username):
-                    log.warning(
-                        "Новость из topic_queue id=%s отклонена: недоверенный источник "
-                        "(sender_id=%s, sender_chat_id=%s, username=%s)",
-                        qid, sender_id, sender_chat_id, sender_chat_username,
+        for _batch_no in range(10000):
+            items = get_unprocessed_by_topic(topic_id, limit=200)
+            if not items:
+                break
+            for item in items:
+                qid = item["id"]
+                text = item["content"]
+                try:
+                    sender_id = item.get("sender_id")
+                    sender_chat_id = item.get("sender_chat_id")
+                    sender_chat_username = item.get("sender_chat_username")
+                    if is_untrusted_news_source(sender_id, sender_chat_id, sender_chat_username):
+                        log.warning(
+                            "Новость из topic_queue id=%s отклонена: недоверенный источник "
+                            "(sender_id=%s, sender_chat_id=%s, username=%s)",
+                            qid, sender_id, sender_chat_id, sender_chat_username,
+                        )
+                        mark_topic_message_processed(qid)
+                        continue
+
+                    # Определяем страну по названию/алиасу в тексте
+                    countries = get_active_countries()
+                    found_countries = _find_countries_in_text(text, countries)
+                    country_name = found_countries[0] if found_countries else None
+
+                    save_pending_news(
+                        country_name=country_name,
+                        content=text,
+                        message_id=item["message_id"],
+                        chat_id=item.get("chat_id") or TARGET_CHAT_ID,
+                        thread_id=item.get("thread_id") or topic_id,
+                        sender_id=sender_id,
+                        sender_chat_id=sender_chat_id,
+                        sender_chat_username=sender_chat_username,
                     )
                     mark_topic_message_processed(qid)
-                    continue
+                    total_processed += 1
+                except Exception as e:  # noqa: BLE001
+                    log.exception("Ошибка переноса новости из очереди id=%s: %s", qid, e)
+                    mark_topic_message_processed(qid)
 
-                # Определяем страну по названию/алиасу в тексте
-                countries = get_active_countries()
-                found_countries = _find_countries_in_text(text, countries)
-                country_name = found_countries[0] if found_countries else None
-
-                save_pending_news(
-                    country_name=country_name,
-                    content=text,
-                    message_id=item["message_id"],
-                    chat_id=item.get("chat_id") or TARGET_CHAT_ID,
-                    thread_id=item.get("thread_id") or topic_id,
-                    sender_id=sender_id,
-                    sender_chat_id=sender_chat_id,
-                    sender_chat_username=sender_chat_username,
-                )
-                mark_topic_message_processed(qid)
-                total_processed += 1
-            except Exception as e:  # noqa: BLE001
-                log.exception("Ошибка переноса новости из очереди id=%s: %s", qid, e)
-                mark_topic_message_processed(qid)
-
-    # 3. Обрабатываем pending_news батчами по 15 через LLM
+    # 3. Обрабатываем pending_news батчами по 15 через LLM (все пачки, без обрезания)
     batch_size = 15
-    while True:
+    exclude_ids: set[int] = set()
+    for _ in range(100000):
+        batch_stats: dict[str, Any] = {}
         try:
-            processed, updated = await process_pending_news(bot, batch_size=batch_size, thread_id=NEWS_TOPIC_ID)
+            processed, updated = await process_pending_news(
+                bot, batch_size=batch_size, thread_id=NEWS_TOPIC_ID,
+                stats=batch_stats, exclude_ids=exclude_ids,
+            )
         except Exception as e:  # noqa: BLE001
             log.exception("Ошибка батчевой обработки pending_news: %s", e)
             break
-        if processed == 0:
-            break
-        total_processed += processed
+        for eid in batch_stats.get("error_ids") or []:
+            exclude_ids.add(int(eid))
+        batch_errors = int(batch_stats.get("errors", 0) or 0)
+        total_processed += int(batch_stats.get("processed", processed) or 0)
         total_updated += updated
-        # Если пришло меньше batch_size — остатков больше нет
-        if processed < batch_size:
+        if processed == 0 and batch_errors == 0:
+            break
+        if processed == 0 and batch_errors > 0 and not (batch_stats.get("error_ids") or []):
             break
 
     return {
@@ -2040,10 +2066,11 @@ async def _apply_war_report(text: str) -> tuple[bool, str | None]:
 
 
 async def process_wars_topic(bot: Bot | None = None, limit: int = 200) -> dict[str, Any]:
-    """Обрабатывает новые сообщения темы войн/вердов (83064) из pending_news.
+    """Обрабатывает ВСЕ новые сообщения темы войн/вердов (83064) из pending_news (без обрезания).
     Распознаваемые потери/итоги боя применяются к army/population/stability,
     остальное пишется как note. Возвращает {processed, applied, updated_countries, errors}."""
-    from .db import get_pending_news, mark_news_processed
+    from .db import get_pending_news, mark_news_processed, set_news_processed, log_error
+    from .config import WIPE_DATE
 
     stats: dict[str, Any] = {
         "processed": 0,
@@ -2053,32 +2080,46 @@ async def process_wars_topic(bot: Bot | None = None, limit: int = 200) -> dict[s
     }
     if not TOPIC_WARS:
         return stats
-    items = get_pending_news(limit=limit, thread_id=TOPIC_WARS)
-    if not items:
-        return stats
     seen_keys: set[tuple] = set()
     updated_names: set[str] = set()
-    for news in items:
-        news_id = news["id"]
-        msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
-        if news.get("message_id") is not None:
-            if msg_key in seen_keys:
+    exclude_ids: set[int] = set()
+    for _batch_no in range(100000):
+        items = get_pending_news(limit=limit, thread_id=TOPIC_WARS, exclude_ids=exclude_ids)
+        if not items:
+            break
+        for news in items:
+            news_id = news["id"]
+            created_at = str(news.get("created_at") or "")
+            wipe = str(WIPE_DATE or "")[:10]
+            if wipe and created_at[:10] and created_at[:10] < wipe:
                 mark_news_processed(news_id)
+                stats["processed"] += 1
                 continue
-            seen_keys.add(msg_key)
-        try:
-            text = str(news.get("content") or "").strip()
-            if text:
-                _ok, cname = await _apply_war_report(text)
-                stats["applied"] += 1
-                if cname:
-                    updated_names.add(cname)
-            stats["processed"] += 1
-        except Exception as e:  # noqa: BLE001
-            stats["errors"] = int(stats.get("errors", 0)) + 1
-            log.debug("Верды: ошибка обработки id=%s: %s", news_id, e)
-        finally:
-            mark_news_processed(news_id)
+            msg_key = (news.get("chat_id"), news.get("thread_id"), news.get("message_id"))
+            if news.get("message_id") is not None:
+                if msg_key in seen_keys:
+                    mark_news_processed(news_id)
+                    stats["processed"] += 1
+                    continue
+                seen_keys.add(msg_key)
+            try:
+                text = str(news.get("content") or "").strip()
+                if text:
+                    _ok, cname = await _apply_war_report(text)
+                    stats["applied"] += 1
+                    if cname:
+                        updated_names.add(cname)
+                mark_news_processed(news_id)
+                stats["processed"] += 1
+            except Exception as e:  # noqa: BLE001
+                stats["errors"] = int(stats.get("errors", 0)) + 1
+                log.warning("Верды: ошибка обработки id=%s: %s", news_id, e)
+                log_error("wars_topic", f"news_id={news_id} message_id={news.get('message_id')}: {type(e).__name__}: {e}")
+                try:
+                    set_news_processed(news_id, 0)
+                except Exception:  # noqa: BLE001
+                    pass
+                exclude_ids.add(int(news_id))
     stats["updated_countries"] = len(updated_names)
     return stats
 
@@ -2087,31 +2128,49 @@ async def process_news_topic_cycle(
     bot: Bot,
     thread_id: int | None = None,
     batch_size: int = 15,
-    max_batches: int = 40,
+    max_batches: int = 0,
 ) -> dict[str, Any]:
-    """Обрабатывает новые новости (65881) пачками через process_pending_news (мультисобытия)."""
+    """Обрабатывает новые новости (65881) пачками через process_pending_news (мультисобытия).
+    max_batches<=0 — все пачки до опустошения очереди (без молчаливого обрезания)."""
     tid = int(thread_id or NEWS_TOPIC_ID or 65881)
     stats: dict[str, Any] = {
         "processed": 0,
         "events_applied": 0,
         "updated_countries": 0,
         "skipped": 0,
+        "other_skipped": 0,
+        "errors": 0,
         "changed_country_names": [],
     }
     changed_names: set[str] = set()
-    for _ in range(max(1, max_batches)):
+    exclude_ids: set[int] = set()
+    # Block 2: подобрать «зависшие» processed=1 без подтверждения применения
+    try:
+        from .news import reset_unconfirmed_news
+
+        reset_unconfirmed_news(tid)
+    except Exception:  # noqa: BLE001
+        pass
+    limit_batches = int(max_batches) if max_batches and int(max_batches) > 0 else 100000
+    for _ in range(limit_batches):
         batch_stats: dict[str, Any] = {}
         processed, _updated = await process_pending_news(
-            bot, batch_size=batch_size, thread_id=tid, stats=batch_stats
+            bot, batch_size=batch_size, thread_id=tid, stats=batch_stats, exclude_ids=exclude_ids
         )
-        if not processed:
-            break
+        batch_errors = int(batch_stats.get("errors", 0) or 0)
+        err_ids = [int(x) for x in (batch_stats.get("error_ids") or [])]
+        for eid in err_ids:
+            exclude_ids.add(eid)
         stats["processed"] += int(batch_stats.get("processed", processed) or 0)
         stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
         stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
+        stats["other_skipped"] += int(batch_stats.get("other_skipped", 0) or 0)
+        stats["errors"] += batch_errors
         changed_names.update(batch_stats.get("changed_country_names") or [])
         stats["updated_countries"] = len(changed_names)
-        if processed < batch_size:
+        if processed == 0 and batch_errors == 0:
+            break
+        if processed == 0 and batch_errors > 0 and not err_ids:
             break
     stats["changed_country_names"] = sorted(changed_names)
     return stats
@@ -2159,18 +2218,28 @@ async def process_all_topics_cycle(bot: Bot) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         result["errors"].append(f"верды: {e}")
 
-    # 3. Анкеты (65885)
+    # 3. Анкеты (65885) — все пачки до опустошения очереди (без обрезания)
     try:
-        app_stats = await process_applications(bot)
+        total_app = {"принято": 0, "отклонено": 0, "неизвестно": 0, "ошибок": 0}
+        for _batch_no in range(10000):
+            app_stats = await process_applications(bot)
+            chunk_total = sum(
+                int(app_stats.get(k, 0) or 0)
+                for k in ("принято", "отклонено", "неизвестно", "ошибок")
+            )
+            for k in total_app:
+                total_app[k] += int(app_stats.get(k, 0) or 0)
+            if chunk_total == 0:
+                break
         app_processed = sum(
-            int(app_stats.get(k, 0) or 0)
+            int(total_app.get(k, 0) or 0)
             for k in ("принято", "отклонено", "неизвестно", "ошибок")
         )
-        created = int(app_stats.get("принято", 0) or 0)
+        created = int(total_app.get("принято", 0) or 0)
         result["applications"] = {
             "processed": app_processed,
             "created_or_updated": created,
-            "stats": app_stats,
+            "stats": total_app,
         }
         if app_processed > 0:
             log.info(

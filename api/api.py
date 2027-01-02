@@ -687,45 +687,20 @@ def api_factions():
 
 @app.get("/api/faction/recruit/options")
 def api_faction_recruit_options(request: Request):
-    """Варианты набора группировки и их доступность (кулдаун/лимит)."""
-    user = _get_request_user(request)
-    faction = get_faction_for_user(user)
-    if not faction:
-        raise HTTPException(status_code=404, detail="Группировка не привязана")
-    from core.faction_recruit import list_recruit_options
-
-    return {
-        "faction": _public_faction(dict(faction)),
-        "options": list_recruit_options(int(faction["id"])),
-    }
+    """Block 3: старый endpoint набора-дубля отключён — набор только через новости 65881."""
+    raise HTTPException(
+        status_code=410,
+        detail="Это действие выполняется через пост в теме новостей",
+    )
 
 
 @app.post("/api/faction/recruit")
 async def api_faction_recruit(request: Request, body: dict | None = None):
-    """Набор войск группировки без населения (блок 3): листовки +1, призыв +2."""
-    user = _get_request_user(request)
-    body = body or {}
-    faction = get_faction_for_user(user)
-    if not faction:
-        raise HTTPException(status_code=404, detail="Группировка не привязана")
-    from core.faction_recruit import recruit_faction
-
-    result = recruit_faction(
-        int(faction["id"]),
-        str(faction.get("name") or ""),
-        str(body.get("recruit_type") or body.get("type") or "volunteers"),
-        source="webapp",
+    """Block 3: старый endpoint набора-дубля отключён — набор только через новости 65881."""
+    raise HTTPException(
+        status_code=410,
+        detail="Это действие выполняется через пост в теме новостей",
     )
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result.get("message") or "Набор отклонён")
-    try:
-        from bot.news import _publish_faction_card_update
-
-        if bot_instance is not None:
-            await _publish_faction_card_update(bot_instance, str(faction.get("name")))
-    except Exception:  # noqa: BLE001
-        pass
-    return {"ok": True, **result, "faction": _public_faction(dict(faction))}
 
 
 # =====================================================================

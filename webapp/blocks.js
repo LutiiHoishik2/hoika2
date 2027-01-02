@@ -248,35 +248,8 @@
   }
 
   // --------------------------------------------------------------- Recruit
-  async function openRecruit() {
-    var body = h("<div><div class='wb-muted'>Загрузка вариантов набора…</div></div>");
-    var ov = openModal("📣 Набор в группировку", "Без населения: листовки/агитация +1, призыв/добровольцы +2. Каждый тип — раз в 24 ч, всего не более +3 в сутки.", body);
-    var data;
-    try { data = await api("/api/faction/recruit/options", "GET"); }
-    catch (e) {
-      body.innerHTML = ""; var b = msgBox(); showMsg(b, e.message + " (доступно только привязанной группировке)", false); body.appendChild(b); return;
-    }
-    body.innerHTML = "";
-    var box = msgBox(); body.appendChild(box);
-    var wrap = h('<div class="wb-recruit"></div>');
-    (data.options || []).forEach(function (o) {
-      var card = h('<div class="wb-card"></div>');
-      card.appendChild(h("<h4>" + esc(o.label) + " <span class='wb-tag " + (o.available ? "approved" : "pending") + "'>+" + o.delta + "</span></h4>"));
-      card.appendChild(h('<p class="wb-muted">' + (o.available ? "Доступно" : esc(o.reason || "Недоступно")) + "</p>"));
-      var btn = h('<button class="wb-primary" ' + (o.available ? "" : "disabled") + ">" + (o.available ? "Набрать" : "Кулдаун") + "</button>");
-      btn.onclick = async function () {
-        btn.disabled = true;
-        try {
-          var res = await api("/api/faction/recruit", "POST", { recruit_type: o.type });
-          showMsg(box, "✅ " + res.message, true);
-          setTimeout(function () { closeModal(ov); openRecruit(); }, 800);
-        } catch (e) { showMsg(box, "❌ " + e.message, false); btn.disabled = false; }
-      };
-      card.appendChild(btn);
-      wrap.appendChild(card);
-    });
-    body.appendChild(wrap);
-  }
+  // Кнопка/модалка набора группировки удалена (Block 3): набор выполняется
+  // через пост в теме новостей (событие faction_recruit).
 
   // --------------------------------------------------------------- Weapon request
   var FIELD_SETS = {
@@ -461,13 +434,12 @@
     var panel = h('<div class="wb-panel" id="wb-action-panel"></div>');
     var b1 = h('<button class="wb-btn">🏗 Построить / купить</button>');
     var b2 = h('<button class="wb-btn wb-green">🔫 Заявка на технику/оружие</button>');
-    var b3 = h('<button class="wb-btn wb-amber">📣 Набор группировки</button>');
     b1.onclick = function () {
       if (ME && (ME.entity_type === "faction" || (ME.faction_name && !ME.country_name))) openFactionBuildings();
       else openBuildings();
     };
-    b2.onclick = function () { openWeapon(null); }; b3.onclick = openRecruit;
-    panel.appendChild(b1); panel.appendChild(b2); panel.appendChild(b3);
+    b2.onclick = function () { openWeapon(null); };
+    panel.appendChild(b1); panel.appendChild(b2);
     host.insertBefore(panel, host.firstChild);
   }
 
@@ -482,12 +454,10 @@
     var hash = (location.hash || "").replace("#", "");
     if (hash === "buildings") setTimeout(openBuildings, 800);
     if (hash === "weapon-request") setTimeout(function () { openWeapon(null); }, 800);
-    if (hash === "faction-recruit") setTimeout(openRecruit, 800);
     window.addEventListener("hashchange", function () {
       var h2 = (location.hash || "").replace("#", "");
       if (h2 === "buildings") openBuildings();
       if (h2 === "weapon-request") openWeapon(null);
-      if (h2 === "faction-recruit") openRecruit();
     });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

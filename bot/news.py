@@ -40,6 +40,7 @@ from .config import (
     GROQ_BASE_URL,
     GROQ_MODEL,
     ADMIN_ID,
+    WIPE_DATE,
     log,
 )
 from .db import (
@@ -47,6 +48,8 @@ from .db import (
     get_pending_news,
     get_recent_country_news,
     mark_news_processed,
+    set_news_processed,
+    log_error,
     save_change_log,
     save_token_usage,
     get_country_by_name,
@@ -68,7 +71,7 @@ from .cards import (
     remember_country_stats,
     seed_previous_country_stats,
 )
-from .news_sources import is_trusted_news_source, telegram_sender_fields
+from .news_sources import is_trusted_news_source, is_untrusted_news_source, telegram_sender_fields
 from .ai import DeepSeekHTTPError, deepseek_chat_completion, deepseek_chat_url
 from core.military import apply_stability_change
 
@@ -90,7 +93,15 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "рк": ("руска краина",),
     "руска": ("руска краина",),
     "руска краина": ("руска краина",),
+    "русская краина": ("руска краина",),
+    "русской краины": ("руска краина",),
+    "русская": ("руска краина",),
     "русь": ("руска краина",),
+    "крг": ("крг", "конфедерация республик гнева"),
+    "конфедерация республик гнева": ("крг", "конфедерация республик гнева"),
+    "конфедерация республик гнева крг": ("крг", "конфедерация республик гнева"),
+    "республика гнева": ("крг", "конфедерация республик гнева"),
+    "республик гнева": ("крг", "конфедерация республик гнева"),
     "рейх": ("великий рейх",),
     "сф": ("силезия", "силезская федерация"),
     "новослободск": ("новослободск", "novoslobodsk"),
@@ -1060,7 +1071,7 @@ async def handle_news_topic(message: Message) -> None:
 # LLM: извлечение события из текста новости
 # ---------------------------------------------------------------------------
 
-NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP. Извлеки ВСЕ значимые события из текста новости и верни JSON-объект вида {"events": [ {...}, {...} ]}.
+NEWS_EXTRACTION_PROMPT = """Ты — аналитик проекта Warlord RP. Извлеки ВСЕ значимые события из текста новости и верни JSON-объект вида {{"events": [ {{...}}, {{...}} ]}}.
 
 Типы событий (поле event_type):
 1. build — строительство объекта страной: hospital (больница), school (школа/детсад), factory (фабрика/завод), military_factory (военный завод), port (порт), stadium (стадион/спорткомплекс), pgt (ПГТ), city (город), poselok (посёлок), selo (село), derevnya (деревня), other (иной объект). Поля: object, object_name, cost (ОБЩАЯ сумма события если указана, иначе null), count (число одинаковых объектов, по умолчанию 1), country_name, summary.
@@ -1583,7 +1594,7 @@ async def extract_events_from_news(text: str) -> list[dict[str, Any]]:
     global _llm_fail_count, _llm_skip_until
 
     if time.monotonic() < _llm_skip_until:
-        return [{"event_type": "other"}]
+        return [{"event_type": "other", "_llm_error": "LLM временно недоступен (skip_until)"}]
 
     providers: list[tuple[str, Any]] = []
     if DEEPSEEK_API_KEY:
@@ -1593,11 +1604,18 @@ async def extract_events_from_news(text: str) -> list[dict[str, Any]]:
     if CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN:
         providers.append(("cloudflare", _llm_complete_cloudflare))
     if not providers:
-        return [{"event_type": "other"}]
+        return [{"event_type": "other", "_llm_error": "нет настроенных LLM-провайдеров"}]
 
+    try:
+        prompt_text = NEWS_EXTRACTION_PROMPT.format(text=text)
+    except (KeyError, IndexError, ValueError):
+        # Защита от неэкранированных фигурных скобок в промпте: не роняем извлечение
+        prompt_text = (
+            NEWS_EXTRACTION_PROMPT.replace("{{", "{").replace("}}", "}").replace("{text}", str(text))
+        )
     messages = [
         {"role": "system", "content": "Ты извлекаешь события из новостей Warlord RP. Отвечай только JSON."},
-        {"role": "user", "content": NEWS_EXTRACTION_PROMPT.format(text=text)},
+        {"role": "user", "content": prompt_text},
     ]
 
     errors: list[str] = []
@@ -1631,13 +1649,23 @@ async def extract_events_from_news(text: str) -> list[dict[str, Any]]:
         raw = raw.strip()
         # Безопасный парсинг JSON: извлекаем первый валидный объект/массив
         result = _parse_json_safe(raw)
+        if (
+            isinstance(result, dict)
+            and result.get("event_type") == "other"
+            and '"events"' not in raw
+            and "event_type" not in raw
+        ):
+            reason = f"{name}:invalid_json"
+            errors.append(reason)
+            log.warning("LLM-провайдер %s вернул невалидный JSON: %s", name, raw[:160])
+            continue
         _provider_down_until.pop(name, None)
         _llm_fail_count = 0
         _llm_skip_until = 0.0
         return _normalize_events_payload(result)
 
     _llm_record_failure(", ".join(errors) or "нет провайдеров")
-    return [{"event_type": "other"}]
+    return [{"event_type": "other", "_llm_error": ", ".join(errors) or "LLM недоступен"}]
 
 
 async def extract_event_from_news(text: str) -> dict[str, Any]:
@@ -1928,14 +1956,15 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
     import hashlib as _hashlib
 
     model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
-    key_src = f"{default_object}:{text}"
+    ai_text = str(text or "").strip()[:550]
+    key_src = f"{default_object}:{ai_text}"
     key = _hashlib.sha256(key_src.encode("utf-8")).hexdigest()
     cached_entry = _build_estimate_cache.get(key)
     if cached_entry and time.time() - cached_entry[0] <= _BUILD_ESTIMATE_CACHE_TTL:
         save_token_usage(
             model=model,
-            input_tokens=len(text) // 4,
-            output_tokens=20,
+            input_tokens=0,
+            output_tokens=0,
             cached=1,
             route="build_estimate",
         )
@@ -1956,12 +1985,14 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
             "content": (
                 "Ты оцениваешь стоимость постройки объекта в игре Warlord RP. "
                 "Верни ТОЛЬКО JSON {\"object\":\"...\",\"cost\":N,\"stability_bonus\":X,\"note\":\"...\"}. "
-                "Ориентиры: фабрика 15000, военный завод 25000, порт 35000, больница/школа 5000, "
-                "спорткомплекс ~5000, стадион ~10000–25000, круговая оборона ~15000–30000. "
-                "Бонус стабильности 0–10%. cost в диапазоне 3000–50000."
+                "Ориентиры: фабрика 15000, завод переработки ~15000–25000, военный завод 25000, "
+                "порт 35000, больница/школа 5000, спорткомплекс ~5000, стадион ~10000–25000, "
+                "круговая оборона ~15000–30000. "
+                "Бонус стабильности 0–10%. cost в диапазоне 3000–50000. "
+                "Если оценить невозможно — верни cost 5000 и stability_bonus 5."
             ),
         },
-        {"role": "user", "content": f"Объект: {default_object}\nТекст: {text}"},
+        {"role": "user", "content": f"Объект: {default_object}\nТекст: {ai_text}"},
     ]
     result: dict[str, Any] | None = None
     usage: dict[str, Any] = {}
@@ -1969,12 +2000,14 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
         raw, usage = await deepseek_chat_completion(
             messages=messages,
             model=model,
-            max_tokens=80,
+            max_tokens=150,
             timeout=_LLM_TIMEOUT_SECONDS,
             reasoning=False,
         )
         parsed = _parse_json_safe(raw)
-        if not isinstance(parsed, dict) or "event_type" in parsed and len(parsed) == 1:
+        if not isinstance(parsed, dict) or "cost" not in parsed:
+            raise ValueError("невалидный JSON оценки: нет поля cost")
+        if "event_type" in parsed and len(parsed) == 1:
             raise ValueError("невалидный JSON оценки")
         cost_raw = parsed.get("cost")
         bonus_raw = parsed.get("stability_bonus", 5)
@@ -2001,7 +2034,7 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
 
     save_token_usage(
         model=model,
-        input_tokens=int(usage.get("prompt_tokens") or len(text) // 4),
+        input_tokens=int(usage.get("prompt_tokens") or min(450, len(ai_text) // 3)),
         output_tokens=int(usage.get("completion_tokens") or 20),
         cached=0,
         route="build_estimate",
@@ -2459,6 +2492,44 @@ def extract_events_fallback(text: str, countries: list[dict] | None = None) -> l
             count_m = re.search(r"(\d{1,2})\s*$", lower[max(0, m.start() - 12): m.start()])
             count = int(count_m.group(1)) if count_m else 1
             _add_build(obj, obj, count, _cost_near(m.start()), m.start())
+
+    # --- Нестандартный объект (НПЗ, стадион, круговая оборона и т.п.) ---
+    # Явное строительство есть, известный объект не распознан → build object=other;
+    # стоимость и бонус стабильности оценит ИИ (estimate_build_cost_with_ai).
+    if not any(ev.get("event_type") == "build" for ev in events):
+        generic_m = re.search(
+            r"(постро(?:ен[а-яё]*|ил[а-яё]*|ить)?|строит(?:ся|ельств[а-яё]*)?|возвед[а-яё]*|сооруж[а-яё]*|реконструир[а-яё]*)"
+            r"\s+(?:нов(?:ый|ую|ое|ые|ого|ой|ым|ом)\s+)?"
+            r"([а-яёa-z][а-яёa-z0-9\-]+(?:\s+[а-яёa-z0-9\-]+){0,2})",
+            lower,
+        )
+        if generic_m:
+            stop = {
+                "в", "во", "на", "с", "со", "для", "по", "и", "а", "но", "что", "это",
+                "свой", "свою", "своей", "свое", "свои", "страна", "государство",
+            }
+            non_physical = (
+                "государствен", "политическ", "экономическ", "социальн", "административн",
+                "центральн", "орган", "аппарат", "систем", "программ", "отношен", "компан",
+                "министерств", "совет", "вооружен", "реформ", "кампани", "выбор",
+            )
+            words = [w.strip(".,;:!?()\"'«»") for w in generic_m.group(2).split()]
+            words = [w for w in words if w and w not in stop]
+            if words and not any(w.startswith(non_physical) for w in words):
+                obj_name = " ".join(words[:3])[:80]
+                key = ("build", "other", _normalize_country_name(obj_name))
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    pos = generic_m.start()
+                    events.append({
+                        "event_type": "build",
+                        "object": "other",
+                        "object_name": obj_name,
+                        "cost": _cost_near(pos),
+                        "count": 1,
+                        "country_name": c1,
+                        "summary": _sentence_at(pos) or raw[:300],
+                    })
 
     # --- Исследования ---
     research_added = 0
@@ -3143,6 +3214,7 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
 
     stability_bonus = event.get("stability_bonus")
     estimate_used = False
+    estimate: dict[str, Any] = {}
     if obj in BUILD_PRICES:
         unit_price = BUILD_PRICES[obj]
         if cost is None:
@@ -3172,6 +3244,7 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
             obj_name = est_obj[:120]
         if not event.get("object_name") and est_obj:
             event["object_name"] = est_obj
+    build_reason = "build_ai" if estimate_used else "build"
     try:
         cost_int = int(cost or 0)
     except (TypeError, ValueError):
@@ -3207,15 +3280,18 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
         country_name=country_name,
         content=(
             f"budget: {old_budget} → {new_budget} (cost={cost_int}, object={obj}, "
-            f"object_name={obj_name}, summary={summary[:200]}, reason=build)"
+            f"object_name={obj_name}, summary={summary[:200]}, reason={build_reason})"
         ),
         event_type="build",
         field="budget",
         old_value=old_budget,
         new_value=new_budget,
-        reason="build",
+        reason=build_reason,
     )
-    log.info("Build %s: %s за %s (бюджет %s → %s)", country_name, obj_name, cost_int, old_budget, new_budget)
+    log.info(
+        "Build %s: %s за %s (%s; бюджет %s → %s)",
+        country_name, obj_name, cost_int, build_reason, old_budget, new_budget,
+    )
 
     # --- Эффекты по типу объекта ---
     counter_fields: dict[str, str] = {
@@ -3243,13 +3319,13 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
                 country_name=country_name,
                 content=(
                     f"{counter_field}: {old_count} → {new_count} "
-                    f"(object={effect_obj}, reason=build{bonus_note})"
+                    f"(object={effect_obj}, reason={build_reason}{bonus_note})"
                 ),
                 event_type="build",
                 field=counter_field,
                 old_value=old_count,
                 new_value=new_count,
-                reason="build",
+                reason=build_reason,
             )
 
     # НП: вместимость растёт только при постройке НП (+90 ПГТ, +120 город, +70 посёлок, +50 село, +30 деревня)
@@ -3299,17 +3375,20 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
                     country_name=country_name,
                     content=(
                         f"stability: {old_stab} → {new_stab} (+{bonus_int}%, object={obj_key}, "
-                        f"reason=build)"
+                        f"reason={build_reason})"
                     ),
                     event_type="build",
                     field="stability",
                     old_value=old_stab,
                     new_value=new_stab,
-                    reason="build",
+                    reason=build_reason,
                 )
 
     # --- industry_json / settlements_json (если колонки есть в БД) ---
-    json_column = "industry_json" if obj in ("factory", "military_factory", "port") else "settlements_json"
+    if obj in ("factory", "military_factory", "port") or estimate_used:
+        json_column = "industry_json"
+    else:
+        json_column = "settlements_json"
     item_record = {
         "type": SETTLEMENT_BUILD_TYPES.get(obj, obj),
         "name": obj_name,
@@ -3317,18 +3396,19 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
         "cost": cost_int,
         "stability_bonus": bonus_int,
         "estimated": estimate_used,
+        "estimate_note": str(estimate.get("note") or "")[:200] if estimate_used else "",
         "summary": summary[:200],
         "built_at": _now_iso(),
     }
     if _append_country_json_object(cid, json_column, item_record):
         save_change_log(
             country_name=country_name,
-            content=f"{json_column}: добавлен объект {obj_name} ({obj}, reason=build)",
+            content=f"{json_column}: добавлен объект {obj_name} ({obj}, reason={build_reason})",
             event_type="build",
             field=json_column,
             old_value=None,
             new_value=obj_name,
-            reason="build",
+            reason=build_reason,
         )
     return True
 
@@ -3998,7 +4078,9 @@ def _record_news_checked(message_id: int | None, thread_id: int | None) -> None:
 
 
 def _has_news_log_marker(message_id: int | None) -> bool:
-    """Есть ли в changes_log хоть одна запись по данному message_id (любая отметка/событие)."""
+    """Есть ли в changes_log подтверждение РЕАЛЬНОГО применения события новости
+    (event_applied) или явная классификация other_processed.
+    Служебные отметки news_checked / news_skipped подтверждением НЕ считаются."""
     if message_id is None:
         return False
     from .db import _connect
@@ -4008,12 +4090,21 @@ def _has_news_log_marker(message_id: int | None) -> bool:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(changes_log)").fetchall()}
         if "message_id" in cols:
             row = conn.execute(
-                "SELECT 1 FROM changes_log WHERE message_id = ? LIMIT 1",
+                """SELECT 1 FROM changes_log
+                   WHERE message_id = ?
+                     AND (event_type = 'event_applied'
+                          OR (event_type = 'other' AND reason = 'other_processed')
+                          OR (event_type = 'news_skipped' AND reason = 'untrusted_source'
+                              AND COALESCE(content, '') NOT LIKE '%sender_id=None sender_chat_id=None%'))
+                   LIMIT 1""",
                 (int(message_id),),
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT 1 FROM changes_log WHERE content LIKE ? LIMIT 1",
+                """SELECT 1 FROM changes_log
+                   WHERE content LIKE ?
+                     AND (event_type = 'event_applied' OR reason = 'other_processed')
+                   LIMIT 1""",
                 (f"%message_id={int(message_id)} %",),
             ).fetchone()
         return row is not None
@@ -4203,27 +4294,79 @@ async def verify_news_applied_with_ai(
     return None
 
 
-def get_news_for_full_check(thread_id: int, limit: int = 1000) -> list[dict[str, Any]]:
-    """Неприменённые новости темы: processed=0 ИЛИ нет ни одной записи changes_log по message_id."""
+def reset_unconfirmed_news(thread_id: int) -> int:
+    """Сбросить processed=1 в processed=0 для новостей темы после WIPE_DATE,
+    по которым нет подтверждения реального применения (event_applied/other_processed)
+    или валидного untrusted_source. Возвращает число сброшенных.
+    Нужно, чтобы планировщик подхватывал «зависшие» processed=1 без записи."""
+    from .db import _connect
+
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, message_id, created_at FROM pending_news WHERE thread_id = ? AND processed = 1",
+            (int(thread_id),),
+        ).fetchall()
+        wipe = str(WIPE_DATE or "")[:10]
+        reset_ids: list[int] = []
+        for r in rows:
+            d = dict(r)
+            created = str(d.get("created_at") or "")[:10]
+            if wipe and created and created < wipe:
+                continue
+            mid = d.get("message_id")
+            if mid is None or not _has_news_log_marker(int(mid)):
+                reset_ids.append(int(d["id"]))
+        if reset_ids:
+            for start in range(0, len(reset_ids), 500):
+                chunk = reset_ids[start:start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"UPDATE pending_news SET processed = 0 WHERE id IN ({placeholders})",
+                    chunk,
+                )
+            conn.commit()
+        return len(reset_ids)
+    finally:
+        conn.close()
+
+
+def get_news_for_full_check(thread_id: int, limit: int = 0) -> list[dict[str, Any]]:
+    """ВСЕ новости темы с даты вайпа независимо от processed/времени (limit<=0 — без ограничения).
+    Сообщения до WIPE_DATE пропускаются (processed=1).
+    processed=1 без подтверждения реального применения сбрасывается в processed=0."""
     from .db import _connect
 
     conn = _connect()
     try:
         cur = conn.execute(
-            """SELECT p.* FROM pending_news p
-               WHERE p.thread_id = ?
-                 AND (p.processed = 0 OR p.message_id IS NOT NULL)
-               ORDER BY p.id ASC LIMIT ?""",
-            (thread_id, limit),
+            "SELECT * FROM pending_news WHERE thread_id = ? ORDER BY id ASC",
+            (int(thread_id),),
         )
         result: list[dict[str, Any]] = []
+        wipe = str(WIPE_DATE or "")[:10]
+        reset_ids: list[int] = []
         for r in cur.fetchall():
             d = dict(r)
-            mid = d.get("message_id")
-            # processed=1 считаем обработанной только при наличии записи по message_id
-            if d.get("processed") == 1 and (mid is None or _has_news_log_marker(int(mid))):
+            created = str(d.get("created_at") or "")[:10]
+            if wipe and created and created < wipe:
+                if not d.get("processed"):
+                    conn.execute("UPDATE pending_news SET processed = 1 WHERE id = ?", (int(d["id"]),))
                 continue
+            mid = d.get("message_id")
+            if d.get("processed") == 1 and (mid is None or not _has_news_log_marker(int(mid))):
+                reset_ids.append(int(d["id"]))
+                d["processed"] = 0
             result.append(d)
+            if limit and limit > 0 and len(result) >= limit:
+                break
+        if reset_ids:
+            placeholders = ",".join("?" for _ in reset_ids)
+            conn.execute(
+                f"UPDATE pending_news SET processed = 0 WHERE id IN ({placeholders})",
+                reset_ids,
+            )
+        conn.commit()
         return result
     finally:
         conn.close()
@@ -4249,15 +4392,21 @@ async def process_pending_news(
     batch_size: int = 10,
     thread_id: int | None = None,
     stats: dict[str, Any] | None = None,
+    exclude_ids: set[int] | list[int] | None = None,
 ) -> tuple[int, int]:
     """Обрабатывает до batch_size необработанных новостей.
     Каждая новость может содержать МНОГО событий: применяются ВСЕ с дедупом
     (message_id + индекс события). Если thread_id задан — только эта тема.
+    exclude_ids — id, которые временно пропустить (например, новости с ошибкой в этом же прогоне).
     Возвращает (число обработанных новостей, число стран с обновлением)."""
-    news_list = get_pending_news(limit=batch_size, thread_id=thread_id)
+    news_list = get_pending_news(limit=batch_size, thread_id=thread_id, exclude_ids=exclude_ids)
     if not news_list:
         if stats is not None:
-            stats.update({"processed": 0, "events_applied": 0, "updated_countries": 0, "skipped": 0})
+            stats.update({
+                "processed": 0, "checked": 0, "events_applied": 0, "applied": 0,
+                "updated_countries": 0, "skipped": 0, "other_skipped": 0,
+                "errors": 0, "error_ids": [],
+            })
         return 0, 0
 
     # Без активных стран невозможно определить страну события — не помечаем новости
@@ -4271,13 +4420,23 @@ async def process_pending_news(
             "(pending_news не помечены; проверьте DATABASE_PATH и обработку анкет)"
         )
         if stats is not None:
-            stats.update({"processed": 0, "events_applied": 0, "updated_countries": 0, "skipped": 0})
+            stats.update({
+                "processed": 0, "checked": 0, "events_applied": 0, "applied": 0,
+                "updated_countries": 0, "skipped": 0, "other_skipped": 0,
+                "errors": 0, "error_ids": [],
+            })
         return 0, 0
 
     processed = 0
+    checked = 0
     events_applied = 0
     skipped_events = 0
     updated_countries = 0
+    other_skipped = 0
+    untrusted_skipped = 0
+    pre_wipe_skipped = 0
+    errors = 0
+    error_ids: list[int] = []
     changed_country_names: set[str] = set()
     changed_faction_names: set[str] = set()
     seen_message_keys: set[tuple] = set()
@@ -4289,12 +4448,21 @@ async def process_pending_news(
         active_factions = []
     for news in news_list:
         news_id = news["id"]
+        checked += 1
         text = str(news.get("content") or "")
         message_id = news.get("message_id")
+        created_at = str(news.get("created_at") or "")
+        wipe = str(WIPE_DATE or "")[:10]
+        if wipe and created_at[:10] and created_at[:10] < wipe:
+            # Сообщения до даты вайпа не валидны — пропускаем
+            mark_news_processed(news_id)
+            pre_wipe_skipped += 1
+            processed += 1
+            continue
         sender_id = safe_get(news, "sender_id")
         sender_chat_id = safe_get(news, "sender_chat_id")
         sender_chat_username = safe_get(news, "sender_chat_username")
-        if not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username):
+        if is_untrusted_news_source(sender_id, sender_chat_id, sender_chat_username):
             log.warning(
                 "Новость id=%s пропущена: недоверенный источник "
                 "(sender_id=%s, sender_chat_id=%s, username=%s)",
@@ -4304,7 +4472,7 @@ async def process_pending_news(
                 sender_chat_username,
             )
             mark_news_processed(news_id)
-            if message_id is not None:
+            if message_id is not None and not _has_news_log_marker(int(message_id)):
                 save_change_log(
                     country_name=None,
                     content=(
@@ -4318,12 +4486,14 @@ async def process_pending_news(
                     reason="untrusted_source",
                     message_id=message_id,
                 )
+            untrusted_skipped += 1
             processed += 1
             continue
         msg_key = (news.get("chat_id"), news.get("thread_id"), message_id)
         if message_id is not None:
             if msg_key in seen_message_keys:
                 mark_news_processed(news_id)
+                processed += 1
                 continue
             seen_message_keys.add(msg_key)
         try:
@@ -4331,13 +4501,18 @@ async def process_pending_news(
             if not isinstance(raw_events, list):
                 raw_events = [raw_events] if isinstance(raw_events, dict) else []
             events: list[dict[str, Any]] = []
+            llm_error: str | None = None
             for item in raw_events:
+                if isinstance(item, dict) and item.get("_llm_error"):
+                    llm_error = str(item.get("_llm_error"))
                 ev = _normalize_event_item(item)
                 if ev is None:
                     continue
                 etype = str(ev.get("event_type") or "").strip().lower()
                 ev["event_type"] = etype if etype in KNOWN_NEWS_EVENT_TYPES else "other"
                 events.append(ev)
+            if llm_error:
+                raise RuntimeError(f"LLM extraction error: {llm_error}")
             if not events:
                 events = [{"event_type": "other"}]
             if len(events) > MAX_EVENTS_PER_NEWS:
@@ -4375,13 +4550,14 @@ async def process_pending_news(
                         message_id=message_id,
                     )
                 mark_news_processed(news_id)
-                _record_news_checked(message_id, news.get("thread_id"))
+                other_skipped += 1
                 processed += 1
                 continue
 
             build_events_count = sum(1 for ev in events if ev.get("event_type") == "build")
             text_countries_cache: list[str] | None = None
             news_recorded = False
+            news_failed = False
 
             for event_index, event in enumerate(events):
                 event_type = str(event.get("event_type") or "").strip().lower()
@@ -4458,11 +4634,17 @@ async def process_pending_news(
                 ) or event_type in FACTION_EVENT_TYPES
                 if not applied and not is_explicit:
                     # Событие с типом, отличным от other/note, но не применено —
-                    # не считаем новость обработанной, оставляем её непроцессированной
+                    # новость остаётся непроцессированной (processed=0), ошибка в error_log
                     log.error(
                         "Событие не применено (type=%s, event=%s): %s",
                         event_type, event, str(text)[:120],
                     )
+                    log_error(
+                        "news_apply_event",
+                        f"message_id={message_id} event_index={event_index} type={event_type} "
+                        f"не применено: {str(event)[:300]} | news={str(text)[:200]}",
+                    )
+                    news_failed = True
                     continue
                 marker_country = event.get("country_name")
                 if not marker_country:
@@ -4487,36 +4669,41 @@ async def process_pending_news(
                         for found_name in _find_countries_in_text(str(event.get("summary") or "")):
                             changed_country_names.add(found_name)
 
+            if news_failed:
+                # Любое не применённое событие (type != other) — новость processed=0
+                try:
+                    set_news_processed(news_id, 0)
+                except Exception:  # noqa: BLE001
+                    pass
+                errors += 1
+                error_ids.append(int(news_id))
+                continue
+
             any_real_event = any(ev.get("event_type") != "other" for ev in events)
-            has_marker = False
+            has_result_marker = False
             if message_id is not None:
-                has_marker = _has_news_log_marker(int(message_id))
-            if (
-                message_id is not None
-                and not news_recorded
-                and not has_marker
-            ):
-                # Нет применённых событий. Если есть хотя бы один не-other event
-                # (событие не применено) — новость остаётся непроцессированной.
-                # Если события все other — явная запись other_processed.
-                if not any_real_event:
-                    save_change_log(
-                        country_name=None,
-                        content=(
-                            f"[other_processed] message_id={int(message_id)} "
-                            f"thread_id={int(news.get('thread_id') or 0)}"
-                        ),
-                        event_type="other",
-                        reason="other_processed",
-                        message_id=message_id,
-                    )
-            if message_id is None or news_recorded or not any_real_event or has_marker:
-                # Новость обработана: есть применённые события, явный note/other
-                # или события все other
+                has_result_marker = _has_news_log_marker(int(message_id))
+            if message_id is None or news_recorded or not any_real_event or has_result_marker:
+                # Новость обработана: есть применённые события, явный note/other,
+                # события уже применены ранее (дедуп) или все other
                 mark_news_processed(news_id)
-                if message_id is not None:
-                    _record_news_checked(message_id, news.get("thread_id"))
                 processed += 1
+            else:
+                try:
+                    set_news_processed(news_id, 0)
+                except Exception:  # noqa: BLE001
+                    pass
+                log.error(
+                    "Новость id=%s не применена: события %s",
+                    news_id, [ev.get("event_type") for ev in events],
+                )
+                log_error(
+                    "news_not_applied",
+                    f"news_id={news_id} message_id={message_id}: ни одно событие не применено "
+                    f"(types={[ev.get('event_type') for ev in events]})",
+                )
+                errors += 1
+                error_ids.append(int(news_id))
             # Карточка группировки обновляется при событиях (сразу в apply_extracted_event)
             # и при новых новостях с упоминанием группировки (в конце пачки).
             if not any(ev.get("event_type") in FACTION_EVENT_TYPES for ev in events):
@@ -4526,8 +4713,17 @@ async def process_pending_news(
                         changed_faction_names.add(fname)
         except Exception as e:
             log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
-            # Помечаем как обработанную, чтобы не зацикливаться
-            mark_news_processed(news_id)
+            # Block 5: ошибка LLM/apply_event → error_log + processed=0 (не теряем новость)
+            try:
+                set_news_processed(news_id, 0)
+            except Exception:  # noqa: BLE001
+                pass
+            log_error(
+                "news_processing",
+                f"news_id={news_id} message_id={message_id}: {type(e).__name__}: {e}",
+            )
+            errors += 1
+            error_ids.append(int(news_id))
 
     # Обновляем карточки затронутых стран (по одному разу на страну за пачку)
     if bot and changed_country_names:
@@ -4539,15 +4735,24 @@ async def process_pending_news(
 
     updated_countries = len(changed_country_names)
     log.info(
-        "Обработано новостей: %d, применено событий: %d, обновлено стран: %d, пропущено событий: %d",
-        processed, events_applied, updated_countries, skipped_events,
+        "Обработано новостей: %d (проверено %d), применено событий: %d, обновлено стран: %d, "
+        "пропущено других: %d, событий-дублей: %d, ошибок: %d",
+        processed, checked, events_applied, updated_countries,
+        other_skipped, skipped_events, errors,
     )
     if stats is not None:
         stats.update({
             "processed": processed,
+            "checked": checked,
             "events_applied": events_applied,
+            "applied": events_applied,
             "updated_countries": updated_countries,
             "skipped": skipped_events,
+            "other_skipped": other_skipped,
+            "untrusted_skipped": untrusted_skipped,
+            "pre_wipe_skipped": pre_wipe_skipped,
+            "errors": errors,
+            "error_ids": error_ids,
             "changed_country_names": sorted(changed_country_names),
         })
     return processed, updated_countries
@@ -4582,7 +4787,7 @@ def _mark_news_already_applied(
 async def check_all_news(
     bot: Bot,
     thread_id: int | None = None,
-    limit: int = 1000,
+    limit: int = 0,
     batch_size: int = 10,
     progress_cb=None,
 ) -> dict[str, Any]:
@@ -4606,17 +4811,36 @@ async def check_all_news(
         "audited": 0,
         "ai_verified": 0,
         "already_applied": 0,
+        "applied": 0,
         "events_applied": 0,
         "updated_countries": 0,
         "skipped": 0,
+        "other_skipped": 0,
+        "errors": 0,
         "changed_country_names": [],
+        "error_ids": [],
     }
     rows = get_news_for_full_check(tid, limit=limit)
     if not rows:
         return stats
     stats["total"] = len(rows)
+    ids = [int(r["id"]) for r in rows]
 
-    notify_step = max(1, min(5, len(rows)))
+    # Block 2: кнопка берёт ВСЕ новости темы (после WIPE_DATE) независимо от processed/времени.
+    # Сбрасываем processed=0, чтобы process_pending_news переобработал их;
+    # уже применённые события отсеются дедупом changes_log(message_id + event_index).
+    conn = _connect()
+    try:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            conn.execute(
+                f"UPDATE pending_news SET processed = 0 WHERE id IN ({placeholders})",
+                chunk,
+            )
+        conn.commit()
+    finally:
+        conn.close()
 
     async def _notify() -> None:
         if progress_cb is None:
@@ -4626,98 +4850,50 @@ async def check_all_news(
         except Exception:  # noqa: BLE001
             pass
 
-    # Этап 1: ИИ сверяет каждую новость с БД — применена ли она уже.
-    to_apply_ids: list[int] = []
-    for idx, row in enumerate(rows):
-        news_id = int(row["id"])
-        text = str(row.get("content") or "").strip()
-        message_id = row.get("message_id")
-        country_names: list[str] = []
-        if text:
-            try:
-                country_names = _find_countries_in_text(text)
-            except Exception:  # noqa: BLE001
-                country_names = []
-        row_country = safe_get(row, "country_name")
-        if row_country and row_country not in country_names:
-            country_names.insert(0, str(row_country))
-
-        ai_result: dict[str, Any] | None = None
-        if text:
-            try:
-                ai_result = await verify_news_applied_with_ai(
-                    text, country_names or None, message_id
-                )
-            except Exception as e:  # noqa: BLE001
-                log.warning("Проверка новостей: ошибка ИИ-сверки id=%s: %s", news_id, e)
-                ai_result = None
-        stats["audited"] += 1
-        if ai_result is not None:
-            stats["ai_verified"] += 1
-
-        if ai_result and ai_result.get("already_applied"):
-            _mark_news_already_applied(
-                news_id,
-                message_id,
-                row.get("thread_id"),
-                country_names[0] if country_names else None,
-                ai_result.get("reason"),
-            )
-            stats["already_applied"] += 1
-            stats["skipped"] += 1
-            log.info(
-                "Проверка новостей: id=%s (message_id=%s) уже применена по сверке ИИ: %s",
-                news_id, message_id, str(ai_result.get("reason") or "")[:200],
-            )
-        else:
-            to_apply_ids.append(news_id)
-
-        if (idx + 1) % notify_step == 0 or idx + 1 == len(rows):
-            await _notify()
-
-    # Этап 2: применяем новости, которые ИИ признал неприменёнными.
-    if to_apply_ids:
-        conn = _connect()
+    # Этап 1: применяем ВСЕ новости темы (мультисобытия + дедуп по факту применения)
+    exclude_ids: set[int] = set()
+    changed_names: set[str] = set()
+    max_iterations = max(10, len(ids) * 2 + 10)
+    for _ in range(max_iterations):
+        batch_stats: dict[str, Any] = {}
         try:
-            placeholders = ",".join("?" for _ in to_apply_ids)
-            conn.execute(
-                f"UPDATE pending_news SET processed = 0 WHERE id IN ({placeholders})",
-                to_apply_ids,
+            processed, _updated = await process_pending_news(
+                bot,
+                batch_size=max(1, batch_size),
+                thread_id=tid,
+                stats=batch_stats,
+                exclude_ids=exclude_ids,
             )
-            conn.commit()
-        finally:
-            conn.close()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Проверка всех новостей: ошибка батча: %s", e)
+            log_error("check_all_news", f"ошибка батча: {type(e).__name__}: {e}")
+            stats["errors"] += 1
+            break
+        batch_errors = int(batch_stats.get("errors", 0) or 0)
+        stats["checked"] += int(batch_stats.get("checked", processed) or 0)
+        stats["applied"] += int(batch_stats.get("events_applied", 0) or 0)
+        stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
+        stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
+        stats["other_skipped"] += int(batch_stats.get("other_skipped", 0) or 0)
+        stats["errors"] += batch_errors
+        err_ids = [int(x) for x in (batch_stats.get("error_ids") or [])]
+        for eid in err_ids:
+            exclude_ids.add(eid)
+        if err_ids:
+            stats["error_ids"] = sorted(exclude_ids)
+        changed_names.update(batch_stats.get("changed_country_names") or [])
+        stats["updated_countries"] = len(changed_names)
+        stats["changed_country_names"] = sorted(changed_names)
+        await _notify()
+        if processed == 0 and batch_errors == 0:
+            break
+        if processed == 0 and batch_errors > 0 and not err_ids:
+            break
 
-        changed_names: set[str] = set()
-        total_selected = len(to_apply_ids)
-        done = 0
-        while done < total_selected:
-            batch = min(max(1, batch_size), total_selected - done)
-            batch_stats: dict[str, Any] = {}
-            try:
-                processed, _updated = await process_pending_news(
-                    bot, batch_size=batch, thread_id=tid, stats=batch_stats
-                )
-            except Exception as e:  # noqa: BLE001
-                log.warning("Проверка всех новостей: ошибка батча: %s", e)
-                break
-            if not processed:
-                break
-            done += processed
-            stats["events_applied"] += int(batch_stats.get("events_applied", 0) or 0)
-            stats["skipped"] += int(batch_stats.get("skipped", 0) or 0)
-            changed_names.update(batch_stats.get("changed_country_names") or [])
-            stats["updated_countries"] = len(changed_names)
-            stats["changed_country_names"] = sorted(changed_names)
-            await _notify()
-            if processed < batch:
-                break
-
-    stats["checked"] = stats["total"]
     log.info(
-        "Проверка всех новостей завершена: проверено %d, ИИ сверил %d, уже применено %d, "
-        "применено событий %d, обновлено стран %d, пропущено %d",
-        stats["checked"], stats["ai_verified"], stats["already_applied"],
-        stats["events_applied"], stats["updated_countries"], stats["skipped"],
+        "Проверка всех новостей завершена: проверено %d из %d, применено событий %d, "
+        "обновлено стран %d, пропущено other %d, ошибок %d",
+        stats["checked"], stats["total"], stats["events_applied"],
+        stats["updated_countries"], stats["other_skipped"], stats["errors"],
     )
     return stats

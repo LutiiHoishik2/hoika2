@@ -136,6 +136,26 @@ def is_trusted_news_source(
     return False
 
 
+def is_untrusted_news_source(
+    sender_id: Any = None,
+    sender_chat_id: Any = None,
+    sender_chat_username: Any = None,
+) -> bool:
+    """True, только если источник ЯВНО указан и не входит в доверенные.
+
+    Записи без метаданных источника (sender_id/sender_chat_id/username = NULL)
+    — это старый импорт истории из темы новостей; их нельзя молча терять.
+    """
+    has_sender = (
+        sender_id is not None
+        or sender_chat_id is not None
+        or bool(str(sender_chat_username or "").strip())
+    )
+    if not has_sender:
+        return False
+    return not is_trusted_news_source(sender_id, sender_chat_id, sender_chat_username)
+
+
 def telegram_sender_fields(message: Any) -> dict[str, Any]:
     """Достать поля источника из aiogram Message."""
     from_user = getattr(message, "from_user", None)
