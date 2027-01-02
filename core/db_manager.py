@@ -434,6 +434,7 @@ class CountryDB:
                     army_accumulator = ?, mob_accumulator = ?,
                     industry_json = COALESCE(?, industry_json),
                     research_json = COALESCE(?, research_json),
+                    settlements_json = COALESCE(?, settlements_json),
                     status = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -474,6 +475,7 @@ class CountryDB:
                     data.get("mob_accumulator", 0.0),
                     data.get("industry_json"),
                     data.get("research_json"),
+                    data.get("settlements_json"),
                     data.get("status", "active"),
                     self._now_iso(),
                     country_id,

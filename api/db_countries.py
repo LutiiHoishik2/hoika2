@@ -97,11 +97,29 @@ def update_country_field(
 
         if field == "settlements_json":
             try:
-                new_cap = int(calculate_capacity_from_settlements(normalized) or 0)
+                old_cap = int(calculate_capacity_from_settlements(row.get("settlements_json")) or 380)
+                new_cap = int(calculate_capacity_from_settlements(normalized) or 380)
                 conn.execute(
                     "UPDATE countries SET settlements_json = ?, population_capacity = ?, updated_at = ? WHERE id = ?",
                     (normalized, new_cap, _now_iso(), row["id"]),
                 )
+                if new_cap != old_cap:
+                    try:
+                        conn.execute(
+                            "INSERT INTO changes_log (country_name, content, event_type, field, old_value, "
+                            "new_value, reason, entity, admin_id, created_at) VALUES (?, ?, 'capacity_change', "
+                            "'population_capacity', ?, ?, 'capacity_change', 'country', ?, ?)",
+                            (
+                                country_name,
+                                f"population_capacity: {old_cap} → {new_cap} (reason=capacity_change, admin_id={admin_id})",
+                                str(old_cap),
+                                str(new_cap),
+                                admin_id,
+                                _now_iso(),
+                            ),
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
             except Exception:  # noqa: BLE001
                 conn.execute(
                     "UPDATE countries SET settlements_json = ?, updated_at = ? WHERE id = ?",
@@ -126,7 +144,9 @@ def get_all_factions() -> list[dict]:
     """Вернуть все группировки (включая неактивные) для админ-панели."""
     conn = _connect()
     try:
-        rows = conn.execute("SELECT * FROM factions ORDER BY name").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM factions WHERE COALESCE(status, '') != 'invalid' ORDER BY name"
+        ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -170,11 +190,32 @@ def update_faction_field(
 
 
 def get_all_countries() -> list[dict]:
-    """Вернуть все страны (включая неактивные) для админ-панели."""
+    """Вернуть все страны (включая неактивные) для админ-панели.
+
+    Block 4: population_capacity = сумма НП по settlements_json (пусто → 380);
+    заодно исправляем устаревшее сохранённое значение (например, 80).
+    """
     conn = _connect()
     try:
         cur = conn.execute("SELECT * FROM countries ORDER BY name")
-        return [dict(r) for r in cur.fetchall()]
+        rows = [dict(r) for r in cur.fetchall()]
+        for row in rows:
+            try:
+                cap = int(calculate_capacity_from_settlements(row.get("settlements_json")) or 380)
+            except Exception:  # noqa: BLE001
+                cap = 380
+            row["population_capacity"] = cap
+        # Точечная миграция устаревших значений в БД (без изменения НП)
+        try:
+            for row in rows:
+                conn.execute(
+                    "UPDATE countries SET population_capacity = ? WHERE id = ? AND COALESCE(population_capacity, -1) != ?",
+                    (row["population_capacity"], row["id"], row["population_capacity"]),
+                )
+            conn.commit()
+        except Exception:  # noqa: BLE001
+            pass
+        return rows
     finally:
         conn.close()
 
@@ -369,6 +410,15 @@ def create_faction(data: dict, admin_id: int | None = None) -> tuple[bool, str]:
     name = str(data.get("name") or "").strip()
     if not name:
         return False, "Нужно название группировки"
+    # Block 3: стоп-лист мусорных группировок (МВД/ФСБ/ФСО/полиция/министерства,
+    # «МВО»/«ЧВК»/«ОПГ» без названия и т.п.) — не создавать.
+    try:
+        from bot.topics import _is_garbage_faction
+
+        if _is_garbage_faction(name):
+            return False, "Недопустимое название группировки (стоп-лист: МВД/ФСБ/ФСО/полиция/министерства, «МВО»/«ЧВК»/«ОПГ» без названия)"
+    except Exception:  # noqa: BLE001
+        pass
     conn = _connect()
     try:
         cur = conn.execute("SELECT id FROM factions WHERE name = ?", (name,))

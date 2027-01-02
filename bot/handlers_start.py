@@ -194,28 +194,78 @@ async def web_site_button(message: Message) -> None:
 # Админ-панель /admin — инлайн-кнопки (раздел 4.2)
 # =====================================================================
 
+# Block 1: сверху — только компактная навигация по разделам.
 ADMIN_KEYBOARD = InlineKeyboardMarkup(
     inline_keyboard=[
-        [InlineKeyboardButton(text="✏️ Изменить поле", callback_data="admin:edit_stat"),
-         InlineKeyboardButton(text="➕ Добавить объект", callback_data="admin:add_entity")],
-        [InlineKeyboardButton(text="🏛 Группировки (редактировать)", callback_data="admin:edit_faction")],
-        [InlineKeyboardButton(text="➖ Удалить объект", callback_data="admin:remove_entity"),
-         InlineKeyboardButton(text="🗑 Анрег страны", callback_data="admin:anreg")],
-        [InlineKeyboardButton(text="🔀 Объединить страны", callback_data="admin:merge"),
-         InlineKeyboardButton(text="📝 Переименовать страну", callback_data="admin:rename")],
-        [InlineKeyboardButton(text="🔄 Сменить статус", callback_data="admin:status"),
-         InlineKeyboardButton(text="📋 Список стран", callback_data="admin:list")],
-        [InlineKeyboardButton(text="📥 Заявки на регистрацию", callback_data="admin:reg_requests"),
-         InlineKeyboardButton(text="🔄 Обработать все темы сейчас", callback_data="admin:process_topics")],
-        [InlineKeyboardButton(text="🔍 Проверить все новости", callback_data="admin:check_all_news")],
-        [InlineKeyboardButton(text="📥 Переимпорт истории с даты вайпа", callback_data="admin:reimport_history_confirm"),
-         InlineKeyboardButton(text="🃏 Выложить все карточки", callback_data="admin:publish_cards")],
-        [InlineKeyboardButton(text="🃏 Выложить карточки группировок", callback_data="admin:publish_faction_cards")],
-        [InlineKeyboardButton(text="⚙️ Настройки бота", callback_data="admin:settings"),
-         InlineKeyboardButton(text="📊 Отчёт по токенам", callback_data="admin:tokens")],
+        [InlineKeyboardButton(text="🏴 Страны", callback_data="admin:sec:countries"),
+         InlineKeyboardButton(text="🏴 Группировки", callback_data="admin:sec:factions")],
+        [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin:sec:users"),
+         InlineKeyboardButton(text="🔬 Исследования", callback_data="admin:sec:research")],
+        [InlineKeyboardButton(text="🏆 Топы", callback_data="admin:sec:tops"),
+         InlineKeyboardButton(text="🧾 Логи", callback_data="admin:sec:logs")],
+        [InlineKeyboardButton(text="⚙️ Настройки", callback_data="admin:sec:settings")],
         [InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
     ]
 )
+
+
+def _admin_nav_back() -> list[InlineKeyboardButton]:
+    return [
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="admin:menu"),
+        InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close"),
+    ]
+
+
+def _admin_section_view(section: str) -> tuple[str, InlineKeyboardMarkup]:
+    """Меню конкретного раздела админ-панели (Block 1)."""
+    section = str(section or "").strip().lower()
+
+    def _b(text: str, data: str) -> InlineKeyboardButton:
+        return InlineKeyboardButton(text=text, callback_data=data)
+
+    if section == "countries":
+        title = "🏴 Страны"
+        rows = [
+            [_b("📋 Список стран", "admin:list"), _b("✏️ Редактировать", "admin:edit_stat")],
+            [_b("🗑 Анрег страны", "admin:anreg"), _b("🔀 Объединить", "admin:merge")],
+            [_b("📝 Переименовать", "admin:rename"), _b("🔄 Статус", "admin:status")],
+            [_b("🃏 Опубликовать карточки", "admin:publish_cards")],
+        ]
+    elif section == "factions":
+        title = "🏴 Группировки"
+        rows = [
+            [_b("📋 Список группировок", "admin:factions:list"), _b("✏️ Редактировать", "admin:edit_faction")],
+            [_b("🗑 Анрег группировки", "admin:factions:anreg")],
+            [_b("🃏 Опубликовать карточки", "admin:publish_faction_cards")],
+        ]
+    elif section == "users":
+        title = "👥 Пользователи"
+        rows = [
+            [_b("📋 Список пользователей", "admin:users:list"), _b("📥 Заявки", "admin:reg_requests")],
+            [_b("🎭 Роли", "admin:users:roles"), _b("🚫 Бан / разбан", "admin:users:ban")],
+        ]
+    elif section == "research":
+        title = "🔬 Исследования"
+        rows = [
+            [_b("⏳ Активные", "admin:research:active"), _b("⏩ Завершить сейчас", "admin:research:finish")],
+            [_b("🌳 Дерево", "admin:research:tree"), _b("🔒 Секретные", "admin:research:secret")],
+        ]
+    elif section == "tops":
+        title = "🏆 Топы"
+        rows = [
+            [_b("📋 Список топов", "admin:tops:list"), _b("➕ Создать", "admin:tops:create")],
+            [_b("✏️ Редактировать", "admin:tops:edit"), _b("🗑 Удалить", "admin:tops:delete")],
+        ]
+    elif section == "logs":
+        title = "🧾 Логи"
+        rows = [
+            [_b("🔐 Security", "admin:logs:security"), _b("💥 Errors", "admin:logs:error")],
+            [_b("📝 Changes", "admin:logs:changes")],
+        ]
+    else:
+        return _admin_settings_view()
+    rows.append(_admin_nav_back())
+    return f"<b>{title}</b>\nВыберите действие:", InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(Command("admin"))
@@ -326,6 +376,729 @@ async def admin_settings_toggle_autopublish(cb: CallbackQuery) -> None:
     except Exception:
         await cb.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
     await cb.answer("Сохранено")
+
+
+# =====================================================================
+# Block 1: разделы админ-панели (страны/группировки/пользователи/
+# исследования/топы/логи/настройки)
+# =====================================================================
+
+class AdminTopStates(StatesGroup):
+    create = State()
+    edit = State()
+
+
+def _admin_now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _admin_log_change(
+    conn,
+    entity: str,
+    target: str,
+    field: str,
+    old_value,
+    new_value,
+    reason: str,
+    admin_id: int | None,
+) -> None:
+    """Точечная запись в changes_log для новых действий админ-панели."""
+    try:
+        conn.execute(
+            "INSERT INTO changes_log (country_name, content, event_type, field, old_value, new_value, "
+            "reason, entity, admin_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                target,
+                f"[{reason}] admin_id={admin_id}: {field} {old_value} -> {new_value}",
+                reason,
+                field,
+                str(old_value),
+                str(new_value),
+                reason,
+                entity,
+                admin_id,
+                _admin_now_iso(),
+            ),
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _admin_edit_or_answer(cb: CallbackQuery, text: str, kb: InlineKeyboardMarkup | None = None) -> None:
+    try:
+        await cb.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:  # noqa: BLE001
+        await cb.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data.startswith("admin:sec:"))
+async def admin_section(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    section = cb.data.split(":", 2)[2]
+    text, kb = _admin_section_view(section)
+    await _admin_edit_or_answer(cb, text, kb)
+    await cb.answer()
+
+
+# --- Группировки ---
+
+@router.callback_query(F.data == "admin:factions:list")
+async def admin_factions_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from html import escape as hesc
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, name, commander, strength, budget, status, base_country, base FROM factions ORDER BY name"
+        ).fetchall()
+    finally:
+        conn.close()
+    lines = ["<b>🏴 Список группировок</b>", ""]
+    if not rows:
+        lines.append("Группировок нет.")
+    for r in rows[:60]:
+        d = dict(r)
+        cmd = d.get("commander") or "—"
+        base = d.get("base_country") or d.get("base") or "—"
+        lines.append(
+            f"• #{d['id']} <b>{hesc(str(d.get('name') or '?'))}</b> — {hesc(str(cmd))}, "
+            f"{d.get('strength') or 0} чел., база: {hesc(str(base))}, статус: {hesc(str(d.get('status') or '—'))}"
+        )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:factions"),
+        InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close"),
+    ]])
+    await _admin_edit_or_answer(cb, "\n".join(lines), kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admin:factions:anreg")
+async def admin_factions_anreg_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, name, status FROM factions WHERE COALESCE(status, '') NOT IN ('invalid', 'deleted') ORDER BY name"
+        ).fetchall()
+    finally:
+        conn.close()
+    rows_kb = [
+        [InlineKeyboardButton(text=f"🗑 {dict(r)['name']}", callback_data=f"admin:factions:anreg:{dict(r)['id']}")]
+        for r in rows[:40]
+    ]
+    rows_kb.append([InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:factions")])
+    text = "<b>🗑 Анрег группировки</b>\nВыберите группировку (будет помечена status='invalid' и скрыта):"
+    if not rows:
+        text = "<b>🗑 Анрег группировки</b>\nАктивных группировок нет."
+    await _admin_edit_or_answer(cb, text, InlineKeyboardMarkup(inline_keyboard=rows_kb))
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("admin:factions:anreg:"))
+async def admin_faction_anreg_do(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    try:
+        fid = int(cb.data.rsplit(":", 1)[1])
+    except (TypeError, ValueError):
+        await cb.answer("Некорректный id")
+        return
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT id, name, status, owner_telegram_id FROM factions WHERE id = ?", (fid,)).fetchone()
+        if not row:
+            conn.close()
+            await cb.answer("Группировка не найдена", show_alert=True)
+            return
+        d = dict(row)
+        conn.execute("UPDATE factions SET status = 'invalid' WHERE id = ?", (fid,))
+        _admin_log_change(conn, "faction", d["name"], "status", d.get("status"), "invalid", "admin_faction_anreg", cb.from_user.id)
+        conn.commit()
+    finally:
+        conn.close()
+    await _admin_edit_or_answer(
+        cb,
+        f"🗑 <b>Группировка {d['name']}</b> помечена как invalid (скрыта из списков).",
+        InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:factions")]]),
+    )
+    await cb.answer("Анрегнуто")
+
+
+# --- Пользователи ---
+
+def _admin_users_rows(limit: int = 50) -> list[dict]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, telegram_id, telegram_username, role, country_name, faction_name, is_confirmed "
+            "FROM users ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@router.callback_query(F.data == "admin:users:list")
+async def admin_users_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from html import escape as hesc
+    rows = _admin_users_rows()
+    lines = ["<b>👥 Пользователи</b>", ""]
+    if not rows:
+        lines.append("Пользователей нет.")
+    for u in rows[:40]:
+        who = hesc(str(u.get("telegram_username") or "—"))
+        ent = u.get("faction_name") or u.get("country_name") or "—"
+        lines.append(
+            f"• #{u['id']} tg:{u.get('telegram_id') or '—'} @{who} — роль: {hesc(str(u.get('role') or 'player'))}, "
+            f"{hesc(str(ent))}, {'подтверждён' if u.get('is_confirmed') else 'забанен/не подтверждён'}"
+        )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎭 Роли", callback_data="admin:users:roles"),
+         InlineKeyboardButton(text="🚫 Бан / разбан", callback_data="admin:users:ban")],
+        [InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:users"),
+         InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close")],
+    ])
+    await _admin_edit_or_answer(cb, "\n".join(lines), kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admin:users:roles")
+async def admin_users_roles(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    rows = _admin_users_rows(30)
+    kb_rows = []
+    for u in rows[:25]:
+        name = u.get("telegram_username") or u.get("country_name") or u.get("faction_name") or f"id{u['id']}"
+        kb_rows.append([InlineKeyboardButton(
+            text=f"🎭 {name} — {u.get('role') or 'player'}",
+            callback_data=f"admin:users:role:{u['id']}",
+        )])
+    kb_rows.append([InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:users")])
+    await _admin_edit_or_answer(
+        cb,
+        "<b>🎭 Роли пользователей</b>\nНажмите на пользователя, чтобы сменить роль по кругу: player → war_curator → moderator → supreme_admin.",
+        InlineKeyboardMarkup(inline_keyboard=kb_rows),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("admin:users:role:"))
+async def admin_users_role_cycle(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    try:
+        uid = int(cb.data.rsplit(":", 1)[1])
+    except (TypeError, ValueError):
+        await cb.answer("Некорректный id")
+        return
+    from core.roles import normalize_role
+    cycle = ["player", "war_curator", "moderator", "supreme_admin"]
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT id, telegram_id, role FROM users WHERE id = ?", (uid,)).fetchone()
+        if not row:
+            conn.close()
+            await cb.answer("Пользователь не найден", show_alert=True)
+            return
+        old_role = normalize_role(row["role"])
+        new_role = cycle[(cycle.index(old_role) + 1) % len(cycle)] if old_role in cycle else "war_curator"
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, uid))
+        _admin_log_change(conn, "user", str(row["telegram_id"] or uid), "role", old_role, new_role, "admin_role_set", cb.from_user.id)
+        conn.commit()
+    finally:
+        conn.close()
+    await cb.answer(f"Роль: {old_role} → {new_role}")
+    await admin_users_roles(cb)
+
+
+@router.callback_query(F.data == "admin:users:ban")
+async def admin_users_ban_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    rows = _admin_users_rows(30)
+    kb_rows = []
+    for u in rows[:25]:
+        name = u.get("telegram_username") or u.get("country_name") or f"id{u['id']}"
+        state = "✅ активен" if u.get("is_confirmed") else "🚫 забанен"
+        kb_rows.append([InlineKeyboardButton(
+            text=f"{state}: {name}",
+            callback_data=f"admin:users:ban:{u['id']}",
+        )])
+    kb_rows.append([InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:users")])
+    await _admin_edit_or_answer(
+        cb,
+        "<b>🚫 Бан / разбан</b>\nНажмите на пользователя, чтобы переключить доступ (is_confirmed).",
+        InlineKeyboardMarkup(inline_keyboard=kb_rows),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("admin:users:ban:"))
+async def admin_users_ban_toggle(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    try:
+        uid = int(cb.data.rsplit(":", 1)[1])
+    except (TypeError, ValueError):
+        await cb.answer("Некорректный id")
+        return
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT id, telegram_id, is_confirmed FROM users WHERE id = ?", (uid,)).fetchone()
+        if not row:
+            conn.close()
+            await cb.answer("Пользователь не найден", show_alert=True)
+            return
+        new_val = 0 if int(row["is_confirmed"] or 0) else 1
+        conn.execute("UPDATE users SET is_confirmed = ? WHERE id = ?", (new_val, uid))
+        _admin_log_change(conn, "user", str(row["telegram_id"] or uid), "is_confirmed", row["is_confirmed"], new_val, "admin_user_ban", cb.from_user.id)
+        conn.commit()
+    finally:
+        conn.close()
+    await cb.answer("Пользователь разбанен" if new_val else "Пользователь забанен")
+    await admin_users_ban_list(cb)
+
+
+# --- Исследования ---
+
+def _admin_research_rows() -> list[dict]:
+    """Страны с активными исследованиями (research_json)."""
+    from core.research import normalize_state
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, name, budget, research_json FROM countries WHERE COALESCE(research_json, '') NOT IN ('', '{}', 'null')"
+        ).fetchall()
+    finally:
+        conn.close()
+    result = []
+    for r in rows:
+        d = dict(r)
+        try:
+            state = normalize_state(d.get("research_json"))
+        except Exception:  # noqa: BLE001
+            continue
+        active = [a for a in (state.get("active") or []) if isinstance(a, dict) and a.get("tech_id")]
+        if active:
+            result.append({"id": d["id"], "name": d["name"], "budget": d.get("budget") or 0, "active": active})
+    return result
+
+
+@router.callback_query(F.data == "admin:research:active")
+async def admin_research_active(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from html import escape as hesc
+    data = _admin_research_rows()
+    lines = ["<b>⏳ Активные исследования</b>", ""]
+    if not data:
+        lines.append("Активных исследований нет.")
+    for c in data[:30]:
+        for a in c["active"]:
+            lines.append(
+                f"• <b>{hesc(str(c['name']))}</b>: {hesc(str(a.get('name') or a.get('tech_id')))} "
+                f"(id: {hesc(str(a.get('tech_id')))}, стоимость: {a.get('cost', '—')}, до: {hesc(str(a.get('ends_at') or '—'))[:16]})"
+            )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:research"),
+        InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close"),
+    ]])
+    await _admin_edit_or_answer(cb, "\n".join(lines), kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admin:research:finish")
+async def admin_research_finish_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    data = _admin_research_rows()
+    kb_rows = []
+    for c in data[:15]:
+        for a in c["active"][:2]:
+            tech_id = str(a.get("tech_id"))
+            title = f"{c['name']}: {a.get('name') or tech_id}"
+            kb_rows.append([
+                InlineKeyboardButton(text=f"⏩ {title} (без денег)", callback_data=f"admin:res:fin:{c['id']}:{tech_id}:0"),
+                InlineKeyboardButton(text="⏩ +списать", callback_data=f"admin:res:fin:{c['id']}:{tech_id}:1"),
+            ])
+    kb_rows.append([InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:research")])
+    text = "<b>⏩ Завершить сейчас</b>\nВыберите исследование. «Без денег» — стоимость не списывается; «+списать» — списать стоимость с бюджета страны."
+    if not data:
+        text = "<b>⏩ Завершить сейчас</b>\nАктивных исследований нет."
+    await _admin_edit_or_answer(cb, text, InlineKeyboardMarkup(inline_keyboard=kb_rows))
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("admin:res:fin:"))
+async def admin_research_finish_do(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    try:
+        _, _, _, cid_s, tech_id, pay_s = cb.data.split(":", 5)
+        cid = int(cid_s)
+        deduct = pay_s == "1"
+    except (TypeError, ValueError):
+        await cb.answer("Некорректные данные")
+        return
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT name FROM countries WHERE id = ?", (cid,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        await cb.answer("Страна не найдена", show_alert=True)
+        await admin_research_finish_list(cb)
+        return
+    country_name = row["name"]
+    try:
+        from api.research_service import complete_research_admin
+        ok, msg, _data = complete_research_admin(
+            country_name, tech_id, deduct_cost=deduct, actor_id=cb.from_user.id
+        )
+    except Exception as exc:  # noqa: BLE001
+        ok, msg = False, f"Ошибка: {exc}"
+    await _admin_edit_or_answer(
+        cb,
+        ("✅ " if ok else "❌ ") + str(msg),
+        InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="⬅️ К завершению", callback_data="admin:research:finish"),
+            InlineKeyboardButton(text="❌ Закрыть", callback_data="admin:close"),
+        ]]),
+    )
+    await cb.answer("Готово" if ok else "Ошибка")
+
+
+@router.callback_query(F.data == "admin:research:tree")
+async def admin_research_tree(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from html import escape as hesc
+    try:
+        from core.research import get_catalog
+        catalog = get_catalog()
+        branches = catalog.get("branches") or []
+        nodes = catalog.get("nodes") or {}
+        node_list = list(nodes.values()) if isinstance(nodes, dict) else list(nodes)
+        counts: dict[str, int] = {}
+        for n in node_list:
+            if isinstance(n, dict):
+                b = str(n.get("branch") or "other")
+                counts[b] = counts.get(b, 0) + 1
+        lines = [f"<b>🌳 Дерево исследований</b>\nВсего технологий: {len(node_list)}", ""]
+        for b in branches:
+            if isinstance(b, dict):
+                bid = str(b.get("id") or "")
+                lines.append(f"{b.get('icon') or '•'} <b>{hesc(str(b.get('name') or bid))}</b> — {counts.get(bid, 0)} техн.")
+        if not branches:
+            lines.append("Справочник исследований пуст или недоступен.")
+    except Exception as exc:  # noqa: BLE001
+        lines = [f"❌ Не удалось загрузить дерево: {hesc(str(exc))}"]
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔒 Секретные", callback_data="admin:research:secret"),
+        InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:research"),
+    ]])
+    await _admin_edit_or_answer(cb, "\n".join(lines), kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admin:research:secret")
+async def admin_research_secret(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from html import escape as hesc
+    lines = ["<b>🔒 Секретные исследования</b>", ""]
+    try:
+        from core.research import get_catalog
+        catalog = get_catalog()
+        nodes = catalog.get("nodes") or {}
+        node_list = list(nodes.values()) if isinstance(nodes, dict) else list(nodes)
+        secret_nodes = [n for n in node_list if isinstance(n, dict) and (n.get("secret") or n.get("branch") == "secret")]
+        for n in secret_nodes[:40]:
+            lines.append(
+                f"• <b>{hesc(str(n.get('name') or n.get('id')))}</b> ({hesc(str(n.get('id')))}) — "
+                f"{n.get('cost', '—')} ₽, {n.get('hours', '—')} ч"
+            )
+        if not secret_nodes:
+            lines.append("Секретных исследований нет.")
+    except Exception as exc:  # noqa: BLE001
+        lines = [f"❌ Не удалось загрузить секретные исследования: {hesc(str(exc))}"]
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🌳 Дерево", callback_data="admin:research:tree"),
+        InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:research"),
+    ]])
+    await _admin_edit_or_answer(cb, "\n".join(lines), kb)
+    await cb.answer()
+
+
+# --- Топы ---
+
+def _admin_tops_list_text() -> tuple[str, InlineKeyboardMarkup]:
+    from html import escape as hesc
+    from api.db_tops import get_all_tops
+    tops = get_all_tops()
+    lines = ["<b>🏆 Топы</b>", ""]
+    kb_rows = []
+    if not tops:
+        lines.append("Топов нет.")
+    for t in tops[:30]:
+        lines.append(
+            f"• #{t.get('id')} <b>{hesc(str(t.get('name') or '?'))}</b> — поле: {hesc(str(t.get('field') or '?'))}, "
+            f"порядок: {hesc(str(t.get('order_type') or 'desc'))}, тип: {hesc(str(t.get('entity_type') or 'country'))}"
+        )
+        kb_rows.append([InlineKeyboardButton(text=f"🗑 Удалить #{t.get('id')} {t.get('name')}", callback_data=f"admin:tops:del:{t.get('id')}")])
+    kb_rows.append([
+        InlineKeyboardButton(text="➕ Создать", callback_data="admin:tops:create"),
+        InlineKeyboardButton(text="✏️ Редактировать", callback_data="admin:tops:edit"),
+    ])
+    kb_rows.append([InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:tops")])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+
+@router.callback_query(F.data == "admin:tops:list")
+async def admin_tops_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    text, kb = _admin_tops_list_text()
+    await _admin_edit_or_answer(cb, text, kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admin:tops:delete")
+async def admin_tops_delete_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    text, kb = _admin_tops_list_text()
+    await _admin_edit_or_answer(cb, text + "\n\nНажмите 🗑 для удаления топа.", kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("admin:tops:del:"))
+async def admin_tops_delete_do(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    try:
+        top_id = int(cb.data.rsplit(":", 1)[1])
+    except (TypeError, ValueError):
+        await cb.answer("Некорректный id")
+        return
+    from api.db_tops import delete_top
+    ok, msg = delete_top(top_id)
+    text, kb = _admin_tops_list_text()
+    await _admin_edit_or_answer(cb, ("✅ " if ok else "❌ ") + str(msg) + "\n\n" + text, kb)
+    await cb.answer("Готово" if ok else "Ошибка")
+
+
+@router.callback_query(F.data == "admin:tops:create")
+async def admin_tops_create_start(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    await state.set_state(AdminTopStates.create)
+    await _admin_edit_or_answer(
+        cb,
+        "<b>➕ Создать топ</b>\nПришлите одной строкой:\n"
+        "<code>Название | поле | порядок | тип</code>\n"
+        "Например: <code>Топ по населению | population | desc | country</code>\n"
+        "Тип: country или faction; порядок: desc или asc.\n"
+        "Доступные поля: population, budget, army_infantry, territory, stability, happiness, strength, reputation.\n"
+        "Для отмены: /cancel",
+        InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К топам", callback_data="admin:sec:tops")]]),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "admin:tops:edit")
+async def admin_tops_edit_list(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from api.db_tops import get_all_tops
+    tops = get_all_tops()
+    kb_rows = [
+        [InlineKeyboardButton(
+            text=f"✏️ #{t.get('id')} {t.get('name')} ({t.get('field')})",
+            callback_data=f"admin:tops:edit:{t.get('id')}",
+        )]
+        for t in tops[:30]
+    ]
+    kb_rows.append([InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:tops")])
+    text = "<b>✏️ Редактировать топ</b>\nВыберите топ:" if tops else "<b>✏️ Редактировать топ</b>\nТопов нет."
+    await _admin_edit_or_answer(cb, text, InlineKeyboardMarkup(inline_keyboard=kb_rows))
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("admin:tops:edit:"))
+async def admin_tops_edit_start(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    try:
+        top_id = int(cb.data.rsplit(":", 1)[1])
+    except (TypeError, ValueError):
+        await cb.answer("Некорректный id")
+        return
+    await state.set_state(AdminTopStates.edit)
+    await state.update_data(top_id=top_id)
+    await _admin_edit_or_answer(
+        cb,
+        f"<b>✏️ Редактировать топ #{top_id}</b>\nПришлите новой строкой:\n"
+        "<code>Название | поле | порядок | тип</code>\n"
+        "Чтобы оставить значение без изменений — поставьте <code>-</code>.\n"
+        "Для отмены: /cancel",
+        InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К топам", callback_data="admin:sec:tops")]]),
+    )
+    await cb.answer()
+
+
+def _parse_top_input(text: str) -> tuple[str, str, str, str]:
+    parts = [p.strip() for p in str(text or "").split("|")]
+    while len(parts) < 4:
+        parts.append("-")
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+@router.message(AdminTopStates.create)
+async def admin_tops_create_input(message: Message, state: FSMContext) -> None:
+    if message.from_user.id != ADMIN_ID:
+        return
+    if (message.text or "").strip() == "/cancel":
+        await state.clear()
+        await message.answer("❌ Отменено.", reply_markup=ADMIN_KEYBOARD)
+        return
+    from api.db_tops import allowed_top_fields, create_top
+    name, field, order_type, entity_type = _parse_top_input(message.text or "")
+    entity = "faction" if entity_type.lower() in ("faction", "factions", "группировка") else "country"
+    order_type = "asc" if order_type.lower() == "asc" else "desc"
+    if not name or name == "-" or not field or field == "-":
+        await message.answer("❌ Нужны название и поле. Пример: Топ по населению | population | desc | country")
+        return
+    ok, msg = create_top(name, field, order_type, entity_type=entity)
+    await state.clear()
+    if ok:
+        await message.answer(
+            f"✅ Топ создан: {name} (id={msg}).\nДоступные поля: {', '.join(allowed_top_fields(entity))}",
+            reply_markup=ADMIN_KEYBOARD,
+        )
+    else:
+        await message.answer(f"❌ {msg}\nДоступные поля: {', '.join(allowed_top_fields(entity))}", reply_markup=ADMIN_KEYBOARD)
+
+
+@router.message(AdminTopStates.edit)
+async def admin_tops_edit_input(message: Message, state: FSMContext) -> None:
+    if message.from_user.id != ADMIN_ID:
+        return
+    if (message.text or "").strip() == "/cancel":
+        await state.clear()
+        await message.answer("❌ Отменено.", reply_markup=ADMIN_KEYBOARD)
+        return
+    from api.db_tops import edit_top, get_all_tops
+    data = await state.get_data()
+    top_id = int(data.get("top_id") or 0)
+    name, field, order_type, entity_type = _parse_top_input(message.text or "")
+    current = next((t for t in get_all_tops() if int(t.get("id") or 0) == top_id), None)
+    if not current:
+        await state.clear()
+        await message.answer("❌ Топ не найден.", reply_markup=ADMIN_KEYBOARD)
+        return
+    body: dict = {}
+    if name and name != "-":
+        body["name"] = name
+    if field and field != "-":
+        body["field"] = field
+    if order_type and order_type != "-":
+        body["order_type"] = "asc" if order_type.lower() == "asc" else "desc"
+    if entity_type and entity_type != "-":
+        body["entity_type"] = "faction" if entity_type.lower() in ("faction", "factions", "группировка") else "country"
+    ok, msg = edit_top(top_id, body) if body else (False, "Нет полей для обновления")
+    await state.clear()
+    await message.answer(("✅ " if ok else "❌ ") + str(msg), reply_markup=ADMIN_KEYBOARD)
+
+
+# --- Логи ---
+
+@router.callback_query(F.data.startswith("admin:logs:"))
+async def admin_logs_view(cb: CallbackQuery) -> None:
+    if cb.from_user.id != ADMIN_ID:
+        await cb.answer("❌ Только для админа.", show_alert=True)
+        return
+    from html import escape as hesc
+    log_type = cb.data.rsplit(":", 1)[1].strip().lower()
+    if log_type == "changes":
+        sql = (
+            "SELECT country_name AS who, content AS body, reason AS tag, created_at FROM changes_log "
+            "ORDER BY id DESC LIMIT 20"
+        )
+        title = "📝 Changes"
+    elif log_type == "security":
+        sql = (
+            "SELECT COALESCE(username, user_id) AS who, content AS body, reason AS tag, created_at FROM security_log "
+            "ORDER BY id DESC LIMIT 20"
+        )
+        title = "🔐 Security"
+    else:
+        log_type = "error"
+        sql = (
+            "SELECT context AS who, message AS body, context AS tag, created_at FROM error_log "
+            "ORDER BY id DESC LIMIT 20"
+        )
+        title = "💥 Errors"
+    conn = _connect()
+    try:
+        try:
+            rows = conn.execute(sql).fetchall()
+        except Exception as exc:  # noqa: BLE001
+            rows = []
+            err_text = str(exc)
+        else:
+            err_text = ""
+    finally:
+        conn.close()
+    lines = [f"<b>🧾 Логи: {title}</b>", ""]
+    if err_text:
+        lines.append(f"❌ Не удалось прочитать лог: {hesc(err_text)}")
+    elif not rows:
+        lines.append("Записей нет.")
+    for r in rows:
+        d = dict(r)
+        lines.append(
+            f"• [{hesc(str(d.get('created_at') or '')[:16])}] <b>{hesc(str(d.get('tag') or ''))}</b> "
+            f"{hesc(str(d.get('who') or ''))}: {hesc(str(d.get('body') or '')[:180])}"
+        )
+    text = "\n".join(lines)
+    if len(text) > 3800:
+        text = text[:3800] + "\n…"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔐 Security", callback_data="admin:logs:security"),
+        InlineKeyboardButton(text="💥 Errors", callback_data="admin:logs:error"),
+        InlineKeyboardButton(text="📝 Changes", callback_data="admin:logs:changes"),
+    ], [InlineKeyboardButton(text="⬅️ К разделу", callback_data="admin:sec:logs")]])
+    await _admin_edit_or_answer(cb, text, kb)
+    await cb.answer()
 
 
 @router.callback_query(F.data == "admin:binds")
@@ -1408,11 +2181,8 @@ async def _build_country_analysis_text(country: dict) -> str:
             army_total += int(safe_get(country, field, 0) or 0)
         except (TypeError, ValueError):
             pass
-    factions = get_factions_for_country(name)
-    if factions:
-        factions_text = ", ".join(html_escape(str(f.get("name") or "?")) for f in factions[:10])
-    else:
-        factions_text = "нет данных"
+    # Block 2: список группировок по умолчанию НЕ показываем —
+    # только по явному запросу (кнопка «Группировки на территории»).
     try:
         summary = await summarize_country_news(name)
     except Exception:
@@ -1426,10 +2196,41 @@ async def _build_country_analysis_text(country: dict) -> str:
         f"⚔️ Армия: {army_total:,} (пехота: {army_inf:,})\n"
         f"🏛 Стабильность: {float(safe_get(country, 'stability', 0) or 0):.1f}%\n"
         f"😊 Счастье: {float(safe_get(country, 'happiness', 0) or 0):.1f}%\n"
-        f"🔥 Поддержка войны: {float(safe_get(country, 'war_support', 0) or 0):.1f}%\n"
-        f"🛡 Группировки на территории: {factions_text}\n\n"
+        f"🔥 Поддержка войны: {float(safe_get(country, 'war_support', 0) or 0):.1f}%\n\n"
         f"<b>📝 Итоги:</b> {html_escape(str(summary))}"
     )
+
+
+async def _build_country_factions_text(country: dict) -> str:
+    """Block 2: «Группировки на территории» — только по явному запросу."""
+    from html import escape as html_escape
+    name = str(safe_get(country, "name", "?") or "?")
+    try:
+        factions = get_factions_for_country(name)
+    except Exception:  # noqa: BLE001
+        factions = []
+    lines = [f"<b>🛡 Группировки на территории: {html_escape(name)}</b>", ""]
+    if not factions:
+        lines.append("Группировок на территории нет.")
+    for f in factions[:20]:
+        fname = html_escape(str(f.get("name") or "?"))
+        commander = html_escape(str(f.get("commander") or "—"))
+        strength = int(f.get("strength") or 0)
+        base = html_escape(str(f.get("base_country") or f.get("base") or "—"))
+        status = html_escape(str(f.get("status") or "—"))
+        lines.append(f"• <b>{fname}</b> — командир: {commander}, численность: {strength}, база: {base}, статус: {status}")
+    return "\n".join(lines)
+
+
+def _analysis_country_keyboard(country_id: int, show_my: bool = True) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text="🛡 Группировки на территории", callback_data=f"analysis:factions:{country_id}")],
+        [InlineKeyboardButton(text="⬅️ К списку стран", callback_data="analysis:page:0")],
+    ]
+    if show_my:
+        rows.append([InlineKeyboardButton(text="🏴 Моя страна", callback_data="analysis:my")])
+    rows.append([InlineKeyboardButton(text="❌ Закрыть", callback_data="analysis:close")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(F.text == "📊 Анализ страны")
@@ -1493,8 +2294,26 @@ async def analysis_callback(cb: CallbackQuery) -> None:
             await cb.answer("Страна не привязана", show_alert=True)
             return
         text = await _build_country_analysis_text(country)
+        kb = _analysis_country_keyboard(int(safe_get(country, "id", 0) or 0))
+        try:
+            await cb.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        except Exception:
+            await cb.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        await cb.answer()
+        return
+    if data.startswith("analysis:factions:"):
+        try:
+            cid = int(data.split(":")[2])
+        except (ValueError, IndexError):
+            await cb.answer("❌ Неверный выбор.", show_alert=True)
+            return
+        country = get_country_by_id(cid)
+        if not country:
+            await cb.answer("❌ Страна не найдена.", show_alert=True)
+            return
+        text = await _build_country_factions_text(country)
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⬅️ К списку стран", callback_data="analysis:page:0")],
+            [InlineKeyboardButton(text="⬅️ Назад к стране", callback_data=f"analysis:view:{cid}")],
             [InlineKeyboardButton(text="❌ Закрыть", callback_data="analysis:close")],
         ])
         try:
@@ -1514,11 +2333,7 @@ async def analysis_callback(cb: CallbackQuery) -> None:
             await cb.answer("❌ Страна не найдена.", show_alert=True)
             return
         text = await _build_country_analysis_text(country)
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⬅️ К списку стран", callback_data="analysis:page:0")],
-            [InlineKeyboardButton(text="🏴 Моя страна", callback_data="analysis:my")],
-            [InlineKeyboardButton(text="❌ Закрыть", callback_data="analysis:close")],
-        ])
+        kb = _analysis_country_keyboard(cid)
         try:
             await cb.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         except Exception:

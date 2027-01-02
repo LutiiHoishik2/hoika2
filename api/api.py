@@ -381,6 +381,12 @@ def api_my_country(request: Request, include: str | None = None, country: str | 
     user = _get_request_user(request)
     target = _resolve_target_country(user, country)
     result = dict(target)
+    # Block 4: вместимость всегда пересчитывается из settlements_json (пусто → 380)
+    try:
+        from core.population import country_capacity
+        result["population_capacity"] = int(country_capacity(result) or 380)
+    except Exception:  # noqa: BLE001
+        pass
     if include and "breakdown" in str(include).lower():
         from api.breakdown import build_country_breakdown
         result["breakdown"] = build_country_breakdown(result)
@@ -974,7 +980,16 @@ async def api_faction_building_buy(request: Request, body: dict | None = None):
 def api_countries():
     """Вернуть список всех активных стран (для выбора при регистрации)."""
     countries = get_active_countries()
-    return {"countries": [dict(c) for c in countries]}
+    out = []
+    for c in countries:
+        d = dict(c)
+        try:
+            from core.population import country_capacity
+            d["population_capacity"] = int(country_capacity(d) or 380)
+        except Exception:  # noqa: BLE001
+            pass
+        out.append(d)
+    return {"countries": out}
 
 
 @app.get("/api/country/{name}")
@@ -983,7 +998,14 @@ def api_get_country_by_name(name: str):
     country = get_country_by_name(name)
     if not country:
         raise HTTPException(status_code=404, detail="Страна не найдена")
-    return country
+    result = dict(country)
+    # Block 4: вместимость всегда по settlements_json (пусто → 380)
+    try:
+        from core.population import country_capacity
+        result["population_capacity"] = int(country_capacity(result) or 380)
+    except Exception:  # noqa: BLE001
+        pass
+    return result
 
 
 @app.get("/api/country/{name}/breakdown")

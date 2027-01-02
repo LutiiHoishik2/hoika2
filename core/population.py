@@ -97,6 +97,20 @@ def start_settlements_json() -> str:
     return json.dumps(START_SETTLEMENTS, ensure_ascii=False)
 
 
+def country_capacity(country: Any) -> int:
+    """Block 4: вместимость страны = сумма НП по settlements_json.
+
+    Пустой settlements_json → стартовый набор (столица + 2 ПГТ) = 380.
+    Сохранённое population_capacity не используется (защита от устаревших 80/меньше).
+    """
+    if not isinstance(country, dict):
+        return START_CAPACITY
+    try:
+        return int(calculate_capacity_from_settlements(country.get("settlements_json")) or START_CAPACITY)
+    except Exception:  # noqa: BLE001
+        return START_CAPACITY
+
+
 _SETTLEMENT_TYPE_WORDS: tuple[tuple[str, str], ...] = (
     ("столиц", "столица"),
     ("пгт", "пгт"),

@@ -443,7 +443,9 @@ def get_all_factions() -> list[dict]:
     """Вернуть все группировки (включая неактивные) для админ-панели."""
     conn = _connect()
     try:
-        rows = conn.execute("SELECT * FROM factions ORDER BY name").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM factions WHERE COALESCE(status, '') != 'invalid' ORDER BY name"
+        ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -630,6 +632,33 @@ def update_country_field(country_name: str, field: str, value: Any, admin_id: in
     return update_country_field_by_id(cid, field, value, admin_id=admin_id)
 
 
+def _log_capacity_change(
+    conn,
+    country_name: str,
+    old_cap: int,
+    new_cap: int,
+    reason: str = "capacity_change",
+    detail: str = "",
+) -> None:
+    """Block 4: запись changes_log reason=capacity_change при стройке/сносе НП."""
+    try:
+        conn.execute(
+            "INSERT INTO changes_log (country_name, content, event_type, field, old_value, new_value, "
+            "reason, entity, created_at) VALUES (?, ?, 'capacity_change', 'population_capacity', ?, ?, ?, 'country', ?)",
+            (
+                country_name,
+                f"population_capacity: {old_cap} → {new_cap} (reason={reason}"
+                + (f", object={detail}" if detail else "") + ")",
+                str(old_cap),
+                str(new_cap),
+                reason,
+                _now_iso(),
+            ),
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def update_country_field_by_id(cid: int, field: str, value: Any, admin_id: int | None = None) -> tuple[bool, str]:
     """Обновить поле страны по ID.
     При admin_id (ручная правка админа): валидация, manual_override и changes_log(manual_edit)."""
@@ -659,11 +688,14 @@ def update_country_field_by_id(cid: int, field: str, value: Any, admin_id: int |
             try:
                 from core.population import calculate_capacity_from_settlements
 
-                new_cap = int(calculate_capacity_from_settlements(normalized) or 0)
+                old_cap = int(calculate_capacity_from_settlements(row.get("settlements_json")) or 380)
+                new_cap = int(calculate_capacity_from_settlements(normalized) or 380)
                 conn.execute(
                     "UPDATE countries SET population_capacity = ?, updated_at = ? WHERE id = ?",
                     (new_cap, _now_iso(), cid),
                 )
+                if new_cap != old_cap:
+                    _log_capacity_change(conn, row.get("name") or "", old_cap, new_cap, "capacity_change")
             except Exception:  # noqa: BLE001
                 pass
         if manual:
@@ -748,11 +780,14 @@ def add_entity(country_name: str, entity_type: str, entity_name: str, admin_id: 
             try:
                 from core.population import calculate_capacity_from_settlements
 
-                new_cap = int(calculate_capacity_from_settlements(new_value) or 0)
+                old_cap = int(calculate_capacity_from_settlements(row.get(field)) or 380)
+                new_cap = int(calculate_capacity_from_settlements(new_value) or 380)
                 conn.execute(
                     "UPDATE countries SET population_capacity = ? WHERE id = ?",
                     (new_cap, row["id"]),
                 )
+                if new_cap != old_cap:
+                    _log_capacity_change(conn, country_name, old_cap, new_cap, "capacity_change", entity_name)
             except Exception:  # noqa: BLE001
                 pass
         if admin_id is not None:
@@ -795,11 +830,14 @@ def remove_entity(country_name: str, entity_type: str, entity_name: str, admin_i
             try:
                 from core.population import calculate_capacity_from_settlements
 
-                new_cap = int(calculate_capacity_from_settlements(new_value) or 0)
+                old_cap = int(calculate_capacity_from_settlements(row.get(field)) or 380)
+                new_cap = int(calculate_capacity_from_settlements(new_value) or 380)
                 conn.execute(
                     "UPDATE countries SET population_capacity = ? WHERE id = ?",
                     (new_cap, row["id"]),
                 )
+                if new_cap != old_cap:
+                    _log_capacity_change(conn, country_name, old_cap, new_cap, "capacity_change", entity_name)
             except Exception:  # noqa: BLE001
                 pass
         if admin_id is not None:

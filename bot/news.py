@@ -1136,6 +1136,26 @@ _llm_skip_until = 0.0
 _provider_down_until: dict[str, float] = {}
 
 
+class _LLMTransientError(RuntimeError):
+    """Block 5: временная недоступность LLM (skip_until/таймаут) — не ошибка БД."""
+
+
+def _event_country_missing(event: dict[str, Any]) -> bool:
+    """Block 5: True, если у события указана страна, которой нет в БД."""
+    cname = event.get("country_name") if isinstance(event, dict) else None
+    if not cname or not str(cname).strip():
+        return False
+    cname = str(cname).strip()
+    try:
+        if get_country_by_name(cname):
+            return False
+        if _find_country_by_name_or_alias(cname):
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 def _llm_record_failure(reason: str) -> None:
     """Учесть сбой LLM; после нескольких подряд — временно перейти на fallback."""
     global _llm_fail_count, _llm_skip_until
@@ -1815,12 +1835,30 @@ _BUILD_ESTIMATE_MIN_COST = 3000
 _BUILD_ESTIMATE_MAX_COST = 50000
 _BUILD_ESTIMATE_FALLBACK = {
     "object": "other",
+    "event_type": "build",
     "cost": 5000,
     "stability_bonus": 5,
+    "industry_add": [],
+    "research_add": [],
     "note": "fallback",
 }
 _build_estimate_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _BUILD_ESTIMATE_CACHE_TTL = 3600
+# Block 6: лимиты ИИ-оценки сложных объектов (FAST, reasoning OFF)
+_BUILD_AI_MAX_TOKENS = 1500
+_BUILD_AI_TOKEN_BUDGET = 10000
+_NONSTANDARD_BUILD_RE = re.compile(
+    r"нефтеперерабатывающ[а-яё]*\s+(?:станц[а-яё]*|завод[а-яё]*|комплекс[а-яё]*|установк[а-яё]*)|"
+    r"нефтепереработк[а-яё]*|(?<![а-яё])нпз(?![а-яё])|нефтезавод[а-яё]*|"
+    r"газоперерабатывающ[а-яё]*\s+(?:станц[а-яё]*|завод[а-яё]*|комплекс[а-яё]*)|"
+    r"металлургическ[а-яё]*\s+(?:завод[а-яё]*|комбинат[а-яё]*)|"
+    r"химическ[а-яё]*\s+(?:завод[а-яё]*|комбинат[а-яё]*|станц[а-яё]*)|"
+    r"цементн[а-яё]*\s+завод[а-яё]*|кирпичн[а-яё]*\s+завод[а-яё]*|"
+    r"опреснительн[а-яё]*\s+(?:станц[а-яё]*|установк[а-яё]*)|"
+    r"кругов[а-яё]*\s+оборон[а-яё]*|орбитальн[а-яё]*\s+станц[а-яё]*|"
+    r"космодром[а-яё]*|(?<![а-яё])(?:аэс|гэс|тэц)(?![а-яё])",
+    re.IGNORECASE,
+)
 
 _BUILD_OBJECT_RULES: tuple[tuple[str, str], ...] = (
     ("military_factory", r"военн[а-яё]*\s+завод|оружейн[а-яё]*\s+завод|оборонн[а-яё]*\s+завод"),
@@ -1951,14 +1989,78 @@ def _extract_faction_from_text(text: str) -> str | None:
     return _extract_faction_name(text)
 
 
-async def estimate_build_cost_with_ai(text: str, default_object: str = "other") -> dict[str, Any]:
-    """Block 6: ИИ-оценка стоимости/эффекта нестандартного объекта (FAST, reasoning OFF)."""
+def _load_build_rules_snippet(max_chars: int = 3500) -> str:
+    """Block 6: загрузить правила (rules.txt) для промпта ИИ-оценки."""
+    try:
+        from pathlib import Path as _Path
+
+        path = _Path(__file__).resolve().parent.parent / "rules.txt"
+        text = path.read_text(encoding="utf-8")
+        return text[:max_chars]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _build_country_ai_context(country: dict[str, Any] | None) -> dict[str, Any]:
+    """Block 6: данные страны для промпта (budget, population, army, stability, happiness, industry/research)."""
+    if not isinstance(country, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in ("name", "budget", "population", "army", "stability", "happiness"):
+        if country.get(key) is not None:
+            out[key] = country.get(key)
+    for key in ("industry_json", "research_json"):
+        val = country.get(key)
+        if val is not None:
+            out[key] = str(val)[:1500]
+    return out
+
+
+def _clean_ai_add_list(value: Any, limit: int = 5) -> list[str]:
+    """Block 6: нормализовать industry_add/research_add из JSON ИИ в список строк."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    items: list[str] = []
+    for item in value:
+        if isinstance(item, dict):
+            item = item.get("name") or item.get("object") or item.get("type") or ""
+        s = str(item or "").strip()
+        if s:
+            items.append(s[:120])
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _extract_nonstandard_object_name(text: str) -> str:
+    """Block 6: выделить название нестандартного объекта из текста новости."""
+    m = _NONSTANDARD_BUILD_RE.search(str(text or ""))
+    if not m:
+        return ""
+    return re.sub(r"\s+", " ", m.group(0)).strip()[:120]
+
+
+async def estimate_build_cost_with_ai(
+    text: str,
+    default_object: str = "other",
+    country: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Block 6: ИИ-оценка сложного/нестандартного объекта (FAST, reasoning OFF, ≤1500 токенов ответа,
+    лимит ~10000 токенов, кэш sha256 TTL 3600, route=build_ai)."""
     import hashlib as _hashlib
+    import json as _json
 
     model = DEEPSEEK_MODEL_FAST or DEEPSEEK_MODEL
-    ai_text = str(text or "").strip()[:550]
-    key_src = f"{default_object}:{ai_text}"
+    ai_text = str(text or "").strip()[:1000]
+    country_ctx = _build_country_ai_context(country)
+    ctx_json = _json.dumps(country_ctx, ensure_ascii=False, sort_keys=True, default=str)
+    key_src = f"{model}:{default_object}:{ai_text}:{ctx_json}"
     key = _hashlib.sha256(key_src.encode("utf-8")).hexdigest()
+
     cached_entry = _build_estimate_cache.get(key)
     if cached_entry and time.time() - cached_entry[0] <= _BUILD_ESTIMATE_CACHE_TTL:
         save_token_usage(
@@ -1966,33 +2068,54 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
             input_tokens=0,
             output_tokens=0,
             cached=1,
-            route="build_estimate",
+            route="build_ai",
         )
-        return dict(cached_entry[1])
+        result_cached = dict(cached_entry[1])
+        result_cached["cached"] = True
+        return result_cached
 
     fallback = dict(_BUILD_ESTIMATE_FALLBACK)
     fallback["object"] = default_object if default_object and default_object != "other" else "other"
+    fallback["cached"] = False
     if not DEEPSEEK_API_KEY:
-        _build_estimate_cache[key] = (time.time(), fallback)
+        _build_estimate_cache[key] = (time.time(), dict(fallback))
         save_token_usage(
-            model=model, input_tokens=0, output_tokens=0, cached=0, route="build_estimate"
+            model=model, input_tokens=0, output_tokens=0, cached=0, route="build_ai"
         )
         return dict(fallback)
 
+    rules_snippet = _load_build_rules_snippet(3500)
+    # Лимит ~10000 токенов на сложный разбор: вход (правила+страна+текст) ≤ ~8500 токенов
+    max_input_chars = max(1200, (_BUILD_AI_TOKEN_BUDGET - _BUILD_AI_MAX_TOKENS) * 3)
+    if len(rules_snippet) + len(ctx_json) + len(ai_text) > max_input_chars:
+        rules_snippet = rules_snippet[:2000]
+        max_country = max(400, max_input_chars - len(rules_snippet) - len(ai_text) - 200)
+        if len(ctx_json) > max_country:
+            ctx_json = ctx_json[:max_country]
+        still_over = len(rules_snippet) + len(ctx_json) + len(ai_text) - max_input_chars
+        if still_over > 0:
+            ai_text = ai_text[: max(200, len(ai_text) - still_over)]
+
+    system_prompt = (
+        "Ты — экономист игры Warlord RP. Оцени сложный/нестандартный объект или ситуацию по правилам. "
+        "Верни ТОЛЬКО JSON без пояснений: "
+        '{"event_type":"build","cost":N,"stability_bonus":X,'
+        '"industry_add":["..."],"research_add":["..."],"note":"..."}. '
+        "cost — целое число от 3000 до 50000. stability_bonus — от 0 до 10 (%). "
+        "industry_add — список объектов/предприятий для industry_json (может быть пустым). "
+        "research_add — список технологий/исследований для research_json (может быть пустым). "
+        "Если оценить невозможно — верни cost 5000 и stability_bonus 5."
+    )
+    user_prompt = (
+        "ПРАВИЛА ИГРЫ (rules.txt):\n"
+        + (rules_snippet or "—")
+        + "\n\nДАННЫЕ СТРАНЫ (JSON):\n"
+        + (ctx_json or "{}")
+        + f"\n\nТИП СОБЫТИЯ: {default_object}\nТЕКСТ НОВОСТИ:\n{ai_text}"
+    )
     messages = [
-        {
-            "role": "system",
-            "content": (
-                "Ты оцениваешь стоимость постройки объекта в игре Warlord RP. "
-                "Верни ТОЛЬКО JSON {\"object\":\"...\",\"cost\":N,\"stability_bonus\":X,\"note\":\"...\"}. "
-                "Ориентиры: фабрика 15000, завод переработки ~15000–25000, военный завод 25000, "
-                "порт 35000, больница/школа 5000, спорткомплекс ~5000, стадион ~10000–25000, "
-                "круговая оборона ~15000–30000. "
-                "Бонус стабильности 0–10%. cost в диапазоне 3000–50000. "
-                "Если оценить невозможно — верни cost 5000 и stability_bonus 5."
-            ),
-        },
-        {"role": "user", "content": f"Объект: {default_object}\nТекст: {ai_text}"},
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
     ]
     result: dict[str, Any] | None = None
     usage: dict[str, Any] = {}
@@ -2000,7 +2123,7 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
         raw, usage = await deepseek_chat_completion(
             messages=messages,
             model=model,
-            max_tokens=150,
+            max_tokens=_BUILD_AI_MAX_TOKENS,
             timeout=_LLM_TIMEOUT_SECONDS,
             reasoning=False,
         )
@@ -2012,7 +2135,7 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
         cost_raw = parsed.get("cost")
         bonus_raw = parsed.get("stability_bonus", 5)
         try:
-            cost_val = int(float(str(cost_raw).replace(",", ".")))
+            cost_val = int(float(str(cost_raw).replace(",", ".").replace(" ", "")))
         except (TypeError, ValueError):
             raise ValueError("cost не число")
         try:
@@ -2024,22 +2147,33 @@ async def estimate_build_cost_with_ai(text: str, default_object: str = "other") 
         obj_val = str(parsed.get("object") or default_object or "other").strip()[:80]
         result = {
             "object": obj_val,
+            "event_type": str(parsed.get("event_type") or "build").strip().lower()[:40] or "build",
             "cost": cost_val,
             "stability_bonus": int(bonus_val) if float(bonus_val).is_integer() else bonus_val,
+            "industry_add": _clean_ai_add_list(parsed.get("industry_add")),
+            "research_add": _clean_ai_add_list(parsed.get("research_add")),
             "note": str(parsed.get("note") or "")[:200],
         }
     except Exception as e:  # noqa: BLE001
         log.warning("Оценка build через ИИ не удалась (%s) — fallback cost=5000, stability_bonus=5", e)
-        result = fallback
+        result = dict(fallback)
 
+    in_tokens = int(usage.get("prompt_tokens") or max(1, (len(system_prompt) + len(user_prompt)) // 3))
+    out_tokens = int(usage.get("completion_tokens") or max(1, len(str(result)) // 3))
+    if in_tokens + out_tokens > _BUILD_AI_TOKEN_BUDGET:
+        log.warning(
+            "Оценка build через ИИ: расход %d токенов превысил лимит ~%d",
+            in_tokens + out_tokens, _BUILD_AI_TOKEN_BUDGET,
+        )
     save_token_usage(
         model=model,
-        input_tokens=int(usage.get("prompt_tokens") or min(450, len(ai_text) // 3)),
-        output_tokens=int(usage.get("completion_tokens") or 20),
+        input_tokens=in_tokens,
+        output_tokens=out_tokens,
         cached=0,
-        route="build_estimate",
+        route="build_ai",
     )
     _build_estimate_cache[key] = (time.time(), dict(result))
+    result["cached"] = False
     return dict(result)
 
 
@@ -2736,6 +2870,16 @@ def _ensure_faction_row(faction_name: str) -> dict[str, Any] | None:
     name = str(faction_name or "").strip()
     if not name:
         return None
+    # Block 3: не создавать мусорные группировки (МВД/ФСБ/ФСО/полиция/министерства,
+    # «МВО»/«ЧВК»/«ОПГ» без названия и т.п.)
+    try:
+        from .topics import _is_garbage_faction
+
+        if _is_garbage_faction(name):
+            log.info("Пропущено автосоздание мусорной группировки: '%s'", name)
+            return None
+    except Exception:  # noqa: BLE001
+        pass
     conn = _connect()
     try:
         conn.execute(
@@ -3049,6 +3193,10 @@ _BUILD_OBJECT_ALIASES: dict[str, str] = {
 
 def _normalize_build_object(value: Any, text: str = "") -> str:
     raw = str(value or "").strip().lower()
+    # Block 6: сложные/нестандартные объекты (НПЗ, нефтеперерабатывающая станция,
+    # круговая оборона, АЭС и т.п.) — всегда через ИИ-оценку, а не прайс «factory»
+    if _NONSTANDARD_BUILD_RE.search(f"{raw} {text or ''}".lower()):
+        return "other"
     if raw in BUILD_PRICES or raw in ("stadium", "other"):
         detected = raw
     elif raw in _BUILD_OBJECT_ALIASES:
@@ -3073,7 +3221,7 @@ def _has_recent_build_stability(country_name: str, obj_key: str = "", days: int 
     try:
         row = conn.execute(
             "SELECT 1 FROM changes_log WHERE country_name = ? AND event_type = 'build' "
-            "AND field = 'stability' AND reason = 'build' AND created_at >= ? LIMIT 1",
+            "AND field = 'stability' AND reason IN ('build', 'build_ai') AND created_at >= ? LIMIT 1",
             (country_name, cutoff),
         ).fetchone()
         return row is not None
@@ -3197,6 +3345,10 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
     cid = int(country["id"])
     obj = _normalize_build_object(event.get("object"), summary)
     obj_name = str(event.get("object_name") or event.get("object") or obj).strip()[:120]
+    if obj == "other":
+        nonstd_name = _extract_nonstandard_object_name(summary or obj_name)
+        if nonstd_name:
+            obj_name = nonstd_name
     try:
         count = int(float(event.get("count") or 1))
     except (TypeError, ValueError):
@@ -3232,7 +3384,9 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
     else:
         # Block 6: нестандартный объект (стадион, круговая оборона и т.п.) — оценка ИИ
         estimate = await estimate_build_cost_with_ai(
-            summary or obj_name or str(event.get("object") or ""), default_object=obj
+            summary or obj_name or str(event.get("object") or ""),
+            default_object=obj,
+            country=country,
         )
         estimate_used = True
         if cost is None:
@@ -3332,8 +3486,9 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
     if obj in SETTLEMENT_BUILD_CAPACITY:
         cap_delta = SETTLEMENT_BUILD_CAPACITY[obj] * count
         try:
-            from bot.growth import calculate_capacity as _calc_capacity
-            old_capacity = int(_calc_capacity(country) or 0)
+            # Block 4: вместимость = сумма НП по settlements_json (пусто → старт 380)
+            from core.population import country_capacity as _country_capacity
+            old_capacity = int(_country_capacity(country) or 380)
         except Exception:  # noqa: BLE001
             old_capacity = int(float(country.get("population_capacity") or 0) or 0) or 380
         new_capacity = old_capacity + cap_delta
@@ -3342,17 +3497,17 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
                 country_name=country_name,
                 content=(
                     f"population_capacity: {old_capacity} → {new_capacity} "
-                    f"(+{cap_delta}, object={obj}, object_name={obj_name}, reason=build_settlement)"
+                    f"(+{cap_delta}, object={obj}, object_name={obj_name}, reason=capacity_change)"
                 ),
-                event_type="build",
+                event_type="capacity_change",
                 field="population_capacity",
                 old_value=old_capacity,
                 new_value=new_capacity,
-                reason="build_settlement",
+                reason="capacity_change",
             )
 
     # +5% стабильности (или оценка ИИ) для больницы/школы/детсада/стадиона/иного объекта
-    if bonus_int > 0 and obj in ("hospital", "school", "kindergarten", "stadium", "other"):
+    if bonus_int > 0 and (estimate_used or obj in ("hospital", "school", "kindergarten", "stadium", "other")):
         obj_key = obj if obj != "other" else (obj_name or "other")
         if _has_recent_build_stability(country_name, obj_key):
             save_change_log(
@@ -3410,6 +3565,36 @@ async def _apply_build_event(event: dict[str, Any]) -> bool:
             new_value=obj_name,
             reason=build_reason,
         )
+    # Block 6: применение industry_add / research_add из ИИ-оценки (reason=build_ai)
+    if estimate_used:
+        for add_field, add_items in (
+            ("industry_json", estimate.get("industry_add") or []),
+            ("research_json", estimate.get("research_add") or []),
+        ):
+            for add_name in add_items:
+                add_name = str(add_name or "").strip()[:120]
+                if not add_name:
+                    continue
+                add_record = {
+                    "name": add_name,
+                    "source": "build_ai",
+                    "object": obj_name,
+                    "summary": summary[:200],
+                    "built_at": _now_iso(),
+                }
+                if _append_country_json_object(cid, add_field, add_record):
+                    save_change_log(
+                        country_name=country_name,
+                        content=(
+                            f"{add_field}: добавлен элемент {add_name} "
+                            f"(object={obj_name}, reason=build_ai)"
+                        ),
+                        event_type="build",
+                        field=add_field,
+                        old_value=None,
+                        new_value=add_name,
+                        reason="build_ai",
+                    )
     return True
 
 
@@ -4512,7 +4697,8 @@ async def process_pending_news(
                 ev["event_type"] = etype if etype in KNOWN_NEWS_EVENT_TYPES else "other"
                 events.append(ev)
             if llm_error:
-                raise RuntimeError(f"LLM extraction error: {llm_error}")
+                # Block 5: временная недоступность LLM — не ошибка БД (retry без error_log)
+                raise _LLMTransientError(f"LLM extraction error: {llm_error}")
             if not events:
                 events = [{"event_type": "other"}]
             if len(events) > MAX_EVENTS_PER_NEWS:
@@ -4632,6 +4818,21 @@ async def process_pending_news(
                     "note", "appointment", "law", "trade", "faction_action",
                     "faction_recruit", "faction_production", "faction_budget",
                 ) or event_type in FACTION_EVENT_TYPES
+                if not applied and not is_explicit and _event_country_missing(event):
+                    # Block 5: страна события отсутствует в БД — не ошибка, тихо пропускаем
+                    log.warning(
+                        "Событие %s пропущено: страна '%s' отсутствует в БД",
+                        event_type, event.get("country_name"),
+                    )
+                    _record_event_applied(
+                        str(event.get("country_name") or "") or None,
+                        message_id,
+                        event_index,
+                        f"{event_type}_skipped_missing_country",
+                    )
+                    news_recorded = True
+                    skipped_events += 1
+                    continue
                 if not applied and not is_explicit:
                     # Событие с типом, отличным от other/note, но не применено —
                     # новость остаётся непроцессированной (processed=0), ошибка в error_log
@@ -4711,6 +4912,16 @@ async def process_pending_news(
                     fname = str(safe_get(f, "name") or "")
                     if fname and _faction_mentioned_in_text(text, fname):
                         changed_faction_names.add(fname)
+        except _LLMTransientError as e:
+            # Block 5: LLM временно недоступен/таймаут — оставляем processed=0 для повтора,
+            # но не засоряем error_log (только warning в файл лога)
+            log.warning("Новость id=%s отложена (LLM временно недоступен): %s", news_id, e)
+            try:
+                set_news_processed(news_id, 0)
+            except Exception:  # noqa: BLE001
+                pass
+            skipped_events += 1
+            continue
         except Exception as e:
             log.exception("Ошибка обработки новости id=%s: %s", news_id, e)
             # Block 5: ошибка LLM/apply_event → error_log + processed=0 (не теряем новость)

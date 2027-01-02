@@ -296,6 +296,8 @@
                 <button class="tab-btn" data-tab="tops" data-i18n="admin_tab_tops" onclick="switchAdminTab('tops')">🏆 Топы</button>
                 <button class="tab-btn" data-tab="research" onclick="switchAdminTab('research')">🔬 Исследования</button>
                 <button class="tab-btn" data-tab="assistant" onclick="switchAdminTab('assistant')">🤖 Запросы ассистента</button>
+                <button class="tab-btn" data-tab="logs" onclick="switchAdminTab('logs')">🧾 Логи</button>
+                <button class="tab-btn" data-tab="settings" onclick="switchAdminTab('settings')">⚙️ Настройки</button>
             </div>
 
             <section id="tab-countries" class="tab-panel active">
@@ -411,6 +413,30 @@
                         </table>
                     </div>
                     <div id="assistant-pager" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"></div>
+                </div>
+            </section>
+
+            <section id="tab-logs" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header">
+                        <h2>🧾 Логи</h2>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap">
+                            <button class="btn btn-secondary" style="width:auto" onclick="loadAdminLogs('security_log')">🔐 Security</button>
+                            <button class="btn btn-secondary" style="width:auto" onclick="loadAdminLogs('error_log')">💥 Errors</button>
+                            <button class="btn btn-secondary" style="width:auto" onclick="loadAdminLogs('changes_log')">📝 Changes</button>
+                        </div>
+                    </div>
+                    <div id="admin-logs-wrap"><p class="empty-state">Выберите тип лога.</p></div>
+                </div>
+            </section>
+
+            <section id="tab-settings" class="tab-panel inactive">
+                <div class="card-section">
+                    <div class="section-header">
+                        <h2>⚙️ Настройки</h2>
+                        <button class="btn btn-secondary" style="width:auto" onclick="loadAdminSettings()">Обновить</button>
+                    </div>
+                    <div id="admin-settings-wrap"><p class="empty-state">Загрузка...</p></div>
                 </div>
             </section>
         </main>
@@ -628,6 +654,103 @@
             if(tabName==='tops') loadTops();
             if(tabName==='research') loadResearchTab();
             if(tabName==='assistant') loadAssistantRequests();
+            if(tabName==='logs') loadAdminLogs('error_log');
+            if(tabName==='settings') loadAdminSettings();
+        }
+        // Block 1: разделы «Логи» и «Настройки», действия стран/группировок
+        async function loadAdminLogs(logType) {
+            var wrap = document.getElementById('admin-logs-wrap');
+            if(!wrap) return;
+            wrap.innerHTML = '<div class="skeleton skeleton-row"></div>';
+            try {
+                var rows = await api('/api/admin/logs/' + encodeURIComponent(logType), 'GET');
+                rows = Array.isArray(rows) ? rows : [];
+                if(!rows.length) { wrap.innerHTML = '<p class="empty-state">Записей нет.</p>'; return; }
+                var cols = Object.keys(rows[0]);
+                var html = '<div class="table-wrap"><table class="countries-table"><thead><tr>' +
+                    cols.map(function(c){ return '<th>'+escapeHtml(c)+'</th>'; }).join('') +
+                    '</tr></thead><tbody>' + rows.slice(0, 100).map(function(r){
+                        return '<tr>' + cols.map(function(c){
+                            return '<td>'+escapeHtml(String(r[c]==null?'':r[c]).slice(0, 300))+'</td>';
+                        }).join('') + '</tr>';
+                    }).join('') + '</tbody></table></div>';
+                wrap.innerHTML = html;
+            } catch(err) {
+                wrap.innerHTML = '<p class="empty-state">'+escapeHtml(tr("error_load_prefix",{v:err.message}))+'</p>';
+            }
+        }
+        async function loadAdminSettings() {
+            var wrap = document.getElementById('admin-settings-wrap');
+            if(!wrap) return;
+            wrap.innerHTML = '<div class="skeleton skeleton-row"></div>';
+            try {
+                var s = await api('/api/admin/settings', 'GET');
+                var notifyOn = String(s.admin_notifications) === '1';
+                var autoOn = String(s.auto_publish_cards) === '1';
+                wrap.innerHTML =
+                    '<div style="display:flex;flex-direction:column;gap:10px">' +
+                    '<button class="btn btn-secondary" style="width:auto" onclick="toggleAdminSetting(\'admin_notifications\','+(notifyOn?'0':'1')+')">🔔 Уведомления админу: '+(notifyOn?'включены':'выключены')+'</button>' +
+                    '<button class="btn btn-secondary" style="width:auto" onclick="toggleAdminSetting(\'auto_publish_cards\','+(autoOn?'0':'1')+')">🃏 Авто-публикация карточек: '+(autoOn?'включена':'выключена')+'</button>' +
+                    '<button class="btn btn-primary" style="width:auto" onclick="loadAdminTokens()">📊 Отчёт по токенам</button>' +
+                    '<div id="admin-tokens-wrap"></div></div>';
+            } catch(err) {
+                wrap.innerHTML = '<p class="empty-state">'+escapeHtml(tr("error_load_prefix",{v:err.message}))+'</p>';
+            }
+        }
+        async function toggleAdminSetting(key, value) {
+            try {
+                var body = {}; body[key] = value;
+                await api('/api/admin/settings', 'POST', body);
+                notify('✅ Настройки сохранены', 'success');
+                await loadAdminSettings();
+            } catch(err) { notify(tr("error_save_prefix",{v:err.message})); }
+        }
+        async function loadAdminTokens() {
+            var wrap = document.getElementById('admin-tokens-wrap');
+            if(!wrap) return;
+            wrap.innerHTML = '<div class="skeleton skeleton-row"></div>';
+            try {
+                var data = await api('/api/admin/tokens', 'GET');
+                var rows = (data && data.by_route) || [];
+                if(!rows.length) { wrap.innerHTML = '<p class="empty-state">Нет данных по токенам.</p>'; return; }
+                wrap.innerHTML = '<p style="font-size:0.85rem;color:var(--muted)">Всего токенов: '+Number(data.total_tokens||0).toLocaleString()+'</p>' +
+                    '<div class="table-wrap"><table class="countries-table"><thead><tr><th>Маршрут</th><th>Вызовов</th><th>Вход</th><th>Выход</th><th>Кэш</th></tr></thead><tbody>' +
+                    rows.map(function(r){
+                        return '<tr><td>'+escapeHtml(String(r.route||'—'))+'</td><td>'+Number(r.calls||0)+'</td><td>'+Number(r.tokens_in||0).toLocaleString()+'</td><td>'+Number(r.tokens_out||0).toLocaleString()+'</td><td>'+Number(r.cached||0)+'</td></tr>';
+                    }).join('') + '</tbody></table></div>';
+            } catch(err) {
+                wrap.innerHTML = '<p class="empty-state">'+escapeHtml(tr("error_load_prefix",{v:err.message}))+'</p>';
+            }
+        }
+        async function renameCountryPrompt(name) {
+            var nn = prompt('Новое название для «'+name+'»:', name);
+            if(!nn || !nn.trim() || nn.trim()===name) return;
+            try { await apiRenameCountry(name, nn.trim()); ADMIN_CACHE.countries=null; await loadCountries(); }
+            catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
+        }
+        async function setCountryStatusPrompt(name) {
+            var st = prompt('Новый статус для «'+name+'» (active, inactive, afk, neutral, not_accepted, anreg):', 'active');
+            if(!st || !st.trim()) return;
+            try { await apiSetCountryStatus(name, st.trim()); ADMIN_CACHE.countries=null; await loadCountries(); }
+            catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
+        }
+        async function publishCountryCard(name) {
+            try { var res = await api('/api/admin/country/'+encodeURIComponent(name)+'/publish_card','POST'); notify((res&&res.message)||'Готово','success'); }
+            catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
+        }
+        async function publishFactionCard(factionId) {
+            try { var res = await api('/api/admin/faction/'+Number(factionId)+'/publish_card','POST'); notify((res&&res.message)||'Готово','success'); }
+            catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
+        }
+        async function anregFactionConfirm(factionId, factionName) {
+            if(!confirm('Анрегнуть группировку «'+factionName+'»? Она будет помечена status=invalid и скрыта.')) return;
+            try { var res = await api('/api/admin/faction/'+Number(factionId)+'/anreg','POST'); notify((res&&res.message)||'Готово','success'); ADMIN_CACHE.factions=null; ADMIN_CACHE.tops=null; await loadFactions(); }
+            catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
+        }
+        async function banUser(userId) {
+            if(!confirm('Заблокировать пользователя #'+userId+'?')) return;
+            try { await api('/api/admin/users/'+Number(userId)+'/ban','POST'); ADMIN_CACHE.users=null; await loadUsers(); }
+            catch(err){ notify(tr("error_save_prefix",{v:err.message})); }
         }
         var RESEARCH_ACTIVE_COUNTRY = '';
         async function loadResearchTab() {
@@ -770,6 +893,9 @@
                     '<td><span class="status-chip status-'+c.status+'">'+escapeHtml(UI ? UI.statusLabel(c.status,true) : c.status)+'</span></td>'+
                     '<td>'+
                     '<button class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" onclick="openEditCountryModal(this.dataset.name)">'+escapeHtml(tr("edit_short"))+'</button> '+
+                    '<button class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" onclick="renameCountryPrompt(this.dataset.name)">📝</button> '+
+                    '<button class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" onclick="setCountryStatusPrompt(this.dataset.name)">🔄</button> '+
+                    '<button class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" onclick="publishCountryCard(this.dataset.name)">🃏 Карточка</button> '+
                     '<a class="btn btn-sm btn-action" data-name="'+escapeHtml(c.name)+'" href="/dashboard.html?country='+encodeURIComponent(c.name)+'" title="Открыть дашборд этой страны с правами редактирования">✏️ Редактировать как страну</a> '+
                     '<button class="btn btn-sm btn-danger" data-name="'+escapeHtml(c.name)+'" onclick="deleteCountryConfirm(this.dataset.name)">'+escapeHtml(tr("delete_short"))+'</button>'+
                     '</td></tr>';
@@ -902,7 +1028,9 @@
                     '<td>'+(f.reputation||0).toLocaleString()+'</td>'+
                     '<td>'+escapeHtml(relLabels[rel]||rel)+'</td>'+
                     '<td><span class="status-chip status-'+escapeHtml(f.status||'')+'">'+escapeHtml(f.status||'')+'</span></td>'+
-                    '<td><button class="btn btn-sm btn-action" onclick="openEditFactionModal('+Number(f.id)+')">Редактировать</button></td>'+
+                    '<td><button class="btn btn-sm btn-action" onclick="openEditFactionModal('+Number(f.id)+')">Редактировать</button> '+
+                    '<button class="btn btn-sm btn-action" data-fid="'+Number(f.id)+'" data-fname="'+escapeHtml(f.name||'')+'" onclick="publishFactionCard(this.dataset.fid)">🃏 Карточка</button> '+
+                    '<button class="btn btn-sm btn-danger" data-fid="'+Number(f.id)+'" data-fname="'+escapeHtml(f.name||'')+'" onclick="anregFactionConfirm(this.dataset.fid,this.dataset.fname)">🗑 Анрег</button></td>'+
                     '</tr>';
             }).join('');
         }
@@ -1011,6 +1139,7 @@
                     '<td><span class="status-chip '+(u.role==='admin'?'status-active':'')+'">'+escapeHtml(tr(u.role==='admin'?'role_admin':'role_user'))+'</span></td>'+
                     '<td><span class="status-chip '+(u.is_confirmed?'status-active':'status-afk')+'">'+escapeHtml(tr(u.is_confirmed?'status_confirmed':'status_pending'))+'</span></td>'+
                     '<td><button class="btn btn-sm btn-action" onclick="makeAdminUser('+u.id+')">'+escapeHtml(tr(u.role==='admin'?'btn_remove_admin':'btn_make_admin'))+'</button> '+
+                    '<button class="btn btn-sm btn-action" onclick="banUser('+u.id+')">🚫 Бан</button> '+
                     '<button class="btn btn-sm btn-danger" onclick="deleteUser('+u.id+')">'+escapeHtml(tr("btn_delete"))+'</button></td>'+
                     '</tr>';
             }).join('')+'</tbody></table>';

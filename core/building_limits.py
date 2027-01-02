@@ -861,6 +861,7 @@ def complete_due_settlements(country_data: dict[str, Any], now: datetime | None 
     industry = _load_industry(country_data)
     completed: list[dict[str, Any]] = []
     changed = False
+    prev_capacity: int | None = None
 
     sc = industry.get("settlement_construction")
     if isinstance(sc, list):
@@ -878,8 +879,9 @@ def complete_due_settlements(country_data: dict[str, Any], now: datetime | None 
             if not name:
                 continue
             if settlements is None:
-                from core.population import parse_settlements
+                from core.population import calculate_capacity_from_settlements, parse_settlements
 
+                prev_capacity = int(calculate_capacity_from_settlements(country_data.get("settlements_json")) or 380)
                 settlements = parse_settlements(country_data.get("settlements_json"))
             storage_type = SETTLEMENT_STORAGE_TYPES.get(kind, "посёлок")
             if not any(
@@ -892,6 +894,23 @@ def complete_due_settlements(country_data: dict[str, Any], now: datetime | None 
         industry["settlement_construction"] = remaining_np
         if settlements is not None:
             country_data["settlements_json"] = json.dumps(settlements, ensure_ascii=False)
+            # Block 4: вместимость = сумма НП; при постройке НП capacity += вместимость НП
+            try:
+                from core.population import calculate_capacity_from_settlements
+
+                new_capacity = int(calculate_capacity_from_settlements(settlements) or 380)
+                old_capacity = int(
+                    prev_capacity if prev_capacity is not None
+                    else (country_data.get("population_capacity") or 380)
+                )
+                if new_capacity != old_capacity:
+                    country_data["population_capacity"] = new_capacity
+                    for stl in completed:
+                        if not stl.get("is_road"):
+                            stl["cap_old"] = old_capacity
+                            stl["cap_new"] = new_capacity
+            except Exception:  # noqa: BLE001
+                pass
 
     rc = industry.get("road_construction")
     if isinstance(rc, list):

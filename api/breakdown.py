@@ -81,13 +81,12 @@ def _last_army_clamp_reason(country_name: str) -> str | None:
 
 def _population_breakdown(country: dict[str, Any]) -> dict[str, Any]:
     population = max(0, _int(country.get("population")))
-    capacity = _int(country.get("population_capacity"))
-    if capacity <= 0:
-        try:
-            from bot.growth import calculate_capacity
-            capacity = int(calculate_capacity(country) or 0)
-        except Exception:  # noqa: BLE001
-            capacity = 380
+    # Block 4: вместимость = сумма НП по settlements_json (пусто → 380), не сохранённое значение
+    try:
+        from core.population import country_capacity
+        capacity = int(country_capacity(country) or 380)
+    except Exception:  # noqa: BLE001
+        capacity = 380
     status = str(country.get("status") or "active").strip().lower()
     components = population_growth_components(country)
     act = int(components.get("act", 0))

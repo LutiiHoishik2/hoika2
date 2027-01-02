@@ -545,6 +545,21 @@ class Scheduler:
                     )
                 except Exception:  # noqa: BLE001
                     pass
+                # Block 4: отдельная запись changes_log reason=capacity_change
+                if stl.get("cap_new") is not None and not stl.get("is_road"):
+                    try:
+                        await self.db.save_change_log(
+                            name,
+                            f"population_capacity: {stl.get('cap_old')} → {stl.get('cap_new')} "
+                            f"(reason=capacity_change, object={stl.get('kind')}, name={stl.get('name')})",
+                            event_type="capacity_change",
+                            field="population_capacity",
+                            old_value=stl.get("cap_old"),
+                            new_value=stl.get("cap_new"),
+                            reason="capacity_change",
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
                 try:
                     from bot.config import NEWS_TOPIC_ID
 

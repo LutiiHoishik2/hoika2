@@ -999,6 +999,135 @@ def api_admin_stats(user: dict[str, Any] = Depends(get_admin_user)) -> dict[str,
     return get_project_stats()
 
 
+# =====================================================================
+# Block 1: действия разделов админки (карточки, анрег группировки,
+# настройки, отчёт по токенам)
+# =====================================================================
+
+@router.post("/country/{name}/publish_card")
+def api_admin_publish_country_card(
+    name: str,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Опубликовать/обновить карточку страны в теме карточек."""
+    _refresh_country_card(name)
+    return {"ok": True, "message": f"Карточка страны «{name}» опубликована"}
+
+
+@router.post("/faction/{faction_id}/anreg")
+def api_admin_faction_anreg(
+    faction_id: int,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Анрег группировки: status='invalid' (скрывается из списков)."""
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT id, name, status FROM factions WHERE id = ?", (faction_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Группировка не найдена")
+        old_status = row["status"]
+        conn.execute("UPDATE factions SET status = 'invalid' WHERE id = ?", (faction_id,))
+        try:
+            from bot.db import _now_iso
+            conn.execute(
+                "INSERT INTO changes_log (country_name, content, event_type, field, old_value, new_value, "
+                "reason, entity, admin_id, created_at) VALUES (?, ?, 'admin_faction_anreg', 'status', ?, 'invalid', "
+                "'admin_faction_anreg', 'faction', ?, ?)",
+                (
+                    row["name"],
+                    f"[admin_faction_anreg] admin_id={user.get('id')}: {row['name']} {old_status} -> invalid",
+                    str(old_status),
+                    user.get("id"),
+                    _now_iso(),
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True, "message": f"Группировка «{row['name']}» анрегнута (status=invalid)"}
+
+
+@router.post("/faction/{faction_id}/publish_card")
+def api_admin_publish_faction_card(
+    faction_id: int,
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Опубликовать/обновить карточку группировки в теме карточек."""
+    _refresh_faction_card(faction_id)
+    return {"ok": True, "message": f"Карточка группировки #{faction_id} опубликована"}
+
+
+@router.get("/settings")
+def api_admin_settings_get(user: dict[str, Any] = Depends(get_admin_user)) -> dict[str, Any]:
+    """Настройки бота (уведомления, авто-публикация)."""
+    from bot.db import get_admin_settings
+
+    s = get_admin_settings()
+    return {
+        "admin_notifications": str(s.get("admin_notifications", "1")),
+        "auto_publish_cards": str(s.get("auto_publish_cards", "1")),
+    }
+
+
+@router.post("/settings")
+def api_admin_settings_set(
+    body: dict[str, Any],
+    user: dict[str, Any] = Depends(get_admin_user),
+) -> dict[str, Any]:
+    """Изменить настройки бота: {key, value} или {admin_notifications, auto_publish_cards}."""
+    from bot.db import get_admin_settings, set_admin_setting
+
+    body = body or {}
+    allowed = {"admin_notifications", "auto_publish_cards"}
+    changed: list[str] = []
+    for key in allowed:
+        if key in body:
+            val = "1" if str(body[key]) in ("1", "true", "True", "on", "yes") else "0"
+            set_admin_setting(key, val)
+            changed.append(key)
+    if not changed:
+        raise HTTPException(status_code=400, detail="Нет настроек для изменения")
+    s = get_admin_settings()
+    return {
+        "ok": True,
+        "message": "Настройки сохранены",
+        "admin_notifications": str(s.get("admin_notifications", "1")),
+        "auto_publish_cards": str(s.get("auto_publish_cards", "1")),
+    }
+
+
+@router.get("/tokens")
+def api_admin_tokens(user: dict[str, Any] = Depends(get_admin_user)) -> dict[str, Any]:
+    """Отчёт по токенам: агрегаты по маршрутам и последние записи."""
+    conn = _connect()
+    try:
+        try:
+            rows = conn.execute(
+                "SELECT route, COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS tokens_in, "
+                "COALESCE(SUM(output_tokens), 0) AS tokens_out, COALESCE(SUM(cached), 0) AS cached "
+                "FROM token_usage GROUP BY route ORDER BY calls DESC"
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            rows = []
+        try:
+            recent = conn.execute(
+                "SELECT model, route, input_tokens, output_tokens, cached, timestamp "
+                "FROM token_usage ORDER BY id DESC LIMIT 20"
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            recent = []
+    finally:
+        conn.close()
+    total = sum(int(r["tokens_in"] or 0) + int(r["tokens_out"] or 0) for r in rows)
+    return {
+        "by_route": [dict(r) for r in rows],
+        "recent": [dict(r) for r in recent],
+        "total_tokens": total,
+    }
+
+
 @router.get("/tops")
 def api_admin_list_tops(
     entity: str | None = None,

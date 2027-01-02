@@ -505,8 +505,56 @@ def _is_template_garbage(name: str) -> bool:
     return False
 
 
+# Block 3: стоп-лист мусорных группировок (МВД/ФСБ/ФСО/полиция/министерства,
+# а также «МВО»/«ЧВК»/«ОПГ» без названия). Реальные группировки (МВО Ратич,
+# Легион Фраусваффен) остаются.
+_GARBAGE_FACTION_AGENCY_RE = re.compile(
+    r"(?<![а-яёa-z])(мвд|фсб|фсо|фсин|гибдд|полици[а-яё]*|прокуратур[а-яё]*|"
+    r"росгварди[а-яё]*|министерств[а-яё]*|ведомств[а-яё]*|администраци[а-яё]*)(?![а-яёa-z])",
+    re.IGNORECASE,
+)
+_BARE_FACTION_PREFIX_RE = re.compile(
+    r"^(мво|чвк|опг|мвд|фсб|фсо|полиция|министерство|отряд|группировка|фракция)"
+    r"[\s\-—:.,!]*(?:без названия)?[\s\-—:.,!]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_garbage_faction(
+    name: str,
+    commander: str | None = None,
+    base_country: str | None = None,
+) -> bool:
+    """Block 3: True, если название — мусорная/неполная группировка (стоп-лист)."""
+    raw = str(name or "").strip()
+    if not raw:
+        return True
+    if _is_template_garbage(raw):
+        return True
+    norm = re.sub(r"\s+", " ", raw).strip(" .,;:!?\"'«»")
+    if _BARE_FACTION_PREFIX_RE.match(norm):
+        return True
+    if _GARBAGE_FACTION_AGENCY_RE.search(norm):
+        return True
+    return False
+
+
+def _is_incomplete_faction_anketa(prefix: str, title: str, commander: str, base_country: str) -> list[str]:
+    """Block 3: для импорта анкеты требуем префикс + название + командир + страна базирования."""
+    missing: list[str] = []
+    if not str(prefix or "").strip():
+        missing.append("префикс")
+    if not str(title or "").strip():
+        missing.append("название")
+    if not str(commander or "").strip():
+        missing.append("командир")
+    if not str(base_country or "").strip():
+        missing.append("страна базирования")
+    return missing
+
+
 def cleanup_wrong_factions() -> int:
-    """Удалить из factions записи, которые на самом деле страны (существуют в countries)."""
+    """Удалить factions-страны и пометить status='invalid' мусорные группировки (Block 3)."""
     from .db import _connect, get_active_countries
 
     countries = get_active_countries()
@@ -514,11 +562,16 @@ def cleanup_wrong_factions() -> int:
 
     conn = _connect()
     try:
-        rows = conn.execute("SELECT id, name FROM factions").fetchall()
+        rows = conn.execute("SELECT id, name, status FROM factions").fetchall()
         removed = 0
         for row in rows:
-            if row["name"].lower() in country_names:
+            name = str(row["name"] or "")
+            if name.lower() in country_names:
                 conn.execute("DELETE FROM factions WHERE id = ?", (row["id"],))
+                removed += 1
+                continue
+            if _is_garbage_faction(name) and str(row["status"] or "") != "invalid":
+                conn.execute("UPDATE factions SET status = 'invalid' WHERE id = ?", (row["id"],))
                 removed += 1
         conn.commit()
         return removed
@@ -1332,10 +1385,29 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
     # Очищаем название от мусора
     faction_name = _clean_name(faction_name)
 
-    # Фильтруем шаблонный мусор
-    if _is_template_garbage(faction_name):
-        log.warning("Пропущен шаблонный мусор вместо группировки: '%s'", faction_name)
-        return {"ok": False, "faction_name": None, "action": "skipped", "message": "Шаблонный мусор, пропущен"}
+    # Фильтруем шаблонный мусор и мусорные группировки (Block 3)
+    if _is_template_garbage(faction_name) or _is_garbage_faction(faction_name):
+        log.warning("Пропущена мусорная группировка из анкеты: '%s'", faction_name)
+        return {"ok": False, "faction_name": None, "action": "skipped", "message": "Мусорная группировка, пропущена"}
+
+    # Block 3: требовать префикс + название + командир + страна базирования
+    commander = _clean_name(_extract_after_label(text, "позывной командира") or "")
+    if not commander:
+        commander = _clean_name(_extract_after_label(text, "командир") or "")
+    if not commander:
+        commander = _clean_name(_extract_after_label(text, "лидер") or "")
+    base_country = _clean_name(_extract_after_label(text, "страна базирования") or "")
+    if not base_country:
+        base_country = _clean_name(_extract_after_label(text, "базирование") or "")
+    missing_fields = _is_incomplete_faction_anketa(prefix, title, commander, base_country)
+    if missing_fields:
+        log.warning("Анкета группировки '%s' отклонена: не хватает %s", faction_name, ", ".join(missing_fields))
+        return {
+            "ok": False,
+            "faction_name": None,
+            "action": "skipped",
+            "message": "Анкета группировки неполная: нужны " + ", ".join(missing_fields),
+        }
 
     # --- Извлекаем описание ---
     description = ""
@@ -1380,9 +1452,17 @@ def parse_anketa_and_create_faction(text: str) -> dict[str, Any]:
             from datetime import datetime
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             conn.execute(
-                """INSERT INTO factions (name, strength, budget, status, description, created_at)
-                   VALUES (?, 10, 30000, 'active', ?, ?)""",
-                (faction_name, description or f"Группировка '{faction_name}'", now),
+                """INSERT INTO factions (name, strength, budget, status, description, created_at,
+                       commander, base_country, base)
+                   VALUES (?, 10, 30000, 'active', ?, ?, ?, ?, ?)""",
+                (
+                    faction_name,
+                    description or f"Группировка '{faction_name}'",
+                    now,
+                    commander,
+                    base_country,
+                    base_country,
+                ),
             )
             conn.commit()
             save_change_log(

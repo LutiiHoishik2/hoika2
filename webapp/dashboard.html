@@ -976,9 +976,10 @@
                         </div>
                     </div>
                     <div class="updated-at" id="d-updated" data-i18n="updated_dash">Обновлено: —</div>
+                    <button type="button" class="btn btn-secondary" id="d-factions-toggle" style="width:auto;margin-top:10px" onclick="toggleCountryFactions()" data-i18n="factions_on_territory">🛡 Группировки на территории</button>
                 </div>
-                <div class="faction-section" id="d-factions-block">
-                    <h3 data-i18n="factions_heading">🏛 Группировки</h3>
+                <div class="faction-section" id="d-factions-block" style="display:none">
+                    <h3 data-i18n="factions_on_territory">🛡 Группировки на территории</h3>
                     <div id="d-factions-list" class="faction-list"></div>
                 </div>
             </section>
@@ -1166,6 +1167,22 @@
             } catch(e){ LAST.factions=[]; }
             renderFactions();
         }
+        // Block 2: список группировок на территории — только по явному запросу
+        function toggleCountryFactions(){
+            var block=document.getElementById('d-factions-block');
+            if(!block) return;
+            var hidden=(block.style.display==='none' || !block.style.display);
+            if(hidden){
+                block.style.display='block';
+                loadFactions();
+            } else {
+                block.style.display='none';
+            }
+        }
+        function hideCountryFactions(){
+            var block=document.getElementById('d-factions-block');
+            if(block) block.style.display='none';
+        }
         var LAST = { country:null, faction:null, list:null, tops:null, topsEntity:'country', modalCountry:null, metric:null, noCountry:false, factions:null };
         console.log("DASHBOARD LOADED, APP_BASE=" + APP_BASE);
         function esc(str){ return String(str==null?'':str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
@@ -1284,7 +1301,7 @@
                 var myUrl="/api/my_country?include=breakdown";
                 if(AUTH.isAdmin && ADMIN_TARGET) myUrl+="&country="+encodeURIComponent(ADMIN_TARGET);
                 var c=await api(myUrl,"GET");
-                LAST.country=c; LAST.faction=null;
+                LAST.country=c; LAST.faction=null; LAST.factions=null;
                 renderCountry(c);
                 return;
             } catch(err){
@@ -1318,6 +1335,10 @@
         function renderFaction(f){
             LAST.noCountry=false;
             finishLoading(); hideNoCountryBanner();
+            // Block 2: карточка группировки — только её поля, без списка чужих группировок
+            var fToggle=document.getElementById('d-factions-toggle');
+            if(fToggle) fToggle.style.display='none';
+            hideCountryFactions();
             document.getElementById('d-name').textContent=f.name||tr("unknown");
             document.getElementById('d-ruler').textContent=tr("type_faction");
             document.getElementById('d-party').textContent=tr("description_template",{v:(f.description||"—")});
@@ -1408,6 +1429,10 @@
         function renderCountry(c){
             LAST.noCountry=false;
             finishLoading(); hideNoCountryBanner();
+            // Block 2: по умолчанию список группировок скрыт; кнопка — для явного запроса
+            var cToggle=document.getElementById('d-factions-toggle');
+            if(cToggle) cToggle.style.display='';
+            hideCountryFactions();
             document.getElementById('d-name').textContent=c.name||tr("unknown");
             document.getElementById('d-ruler').textContent=tr("ruler_template",{v:(c.ruler||"—")});
             document.getElementById('d-party').textContent=tr("party_ideology_template",{party:(c.party||"—"),ideology:(c.ideology||"—")});
@@ -2083,7 +2108,8 @@
 
         async function initDashboard(){
             await loadAuthState();
-            loadMyCountry(); loadFactions(); setInterval(loadMyCountry,60000);
+            hideCountryFactions();
+            loadMyCountry(); setInterval(loadMyCountry,60000);
         }
     </script>
     <script src="/blocks.js" defer></script>
